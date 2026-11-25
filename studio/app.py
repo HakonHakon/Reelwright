@@ -1861,6 +1861,13 @@ def claude_bridge_job(request_id: str, request: Request, body: dict = Body(...))
     return _bridge(claude_bridge.note_job, request_id, str(body.get("higgsfield_job_id") or ""))
 
 
+@app.post("/api/claude-bridge/takes/{request_id}/upload_audio")
+def claude_bridge_upload_audio(request_id: str, request: Request, body: dict = Body(...)):
+    _require_loopback(request)
+    return _bridge(claude_bridge.upload_audio, request_id, str(body.get("upload_url") or ""),
+                   str(body.get("content_type") or ""))
+
+
 @app.post("/api/claude-bridge/takes/{request_id}/progress")
 def claude_bridge_progress(request_id: str, request: Request, body: dict = Body(...)):
     _require_loopback(request)

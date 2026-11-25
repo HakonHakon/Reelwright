@@ -1741,13 +1741,33 @@ def job_takes(job, sid, eid, shot_ids=None, takes=None, force=False, engine_over
         if engine == claude_bridge.ENGINE:
             model = model_override or sh.get("video_model") or claude_bridge.DEFAULT_MODEL
             aspect_ratio = "9:16" if s["video"]["height"] > s["video"]["width"] else "16:9"
+            # Seedance omni_reference can take the shot's audio and sing-sync the mouth at generation time.
+            # Attach the shot's window of the song so Higgsfield drives the lips instead of a local pass.
+            audio_path, mode, voiced = "", "", False
+            songrel = song_file(e)
+            win = song_windows(e, int(s["video"]["fps"])).get(sh["id"]) if songrel else None
+            if songrel and win and model.startswith("seedance"):
+                song = store.abs_media(songrel)
+                a, z = win
+                start, secs = a / int(s["video"]["fps"]), (z - a) / int(s["video"]["fps"])
+                if secs > 0 and os.path.exists(song):
+                    out_dir = _ep_path(sid, eid, "takes", sh["id"])
+                    os.makedirs(out_dir, exist_ok=True)
+                    # Higgsfield's media_upload wants audio as mp3 (it signs the slot for audio/mpeg), so encode mp3.
+                    audio_path = os.path.join(out_dir, f"{sh['id']}_hf_audio.mp3")
+                    media._run([s["ffmpeg"], "-y", "-v", "error", "-ss", f"{start:.3f}",
+                                "-t", f"{min(secs, claude_bridge.MAX_SECONDS):.3f}", "-i", song,
+                                "-ac", "2", "-ar", "44100", "-b:a", "192k", audio_path])
+                    mode, voiced = "omni_reference", True
             for _ in range(n_takes):
                 claude_bridge.enqueue(sid, eid, sh["id"], first, prompts.motion_prompt(sh, b, engine),
                                       min(float(sh.get("duration_s") or 5), claude_bridge.MAX_SECONDS),
-                                      aspect_ratio, model, store.bible_signature(b, sh))
+                                      aspect_ratio, model, store.bible_signature(b, sh),
+                                      audio=audio_path, mode=mode)
             done += n_takes
             job.progress = [done, len(todo) * n_takes]
-            job.say(f"{sh['id']}: {n_takes} take(s) queued for Higgsfield via Claude chat ({model}). "
+            job.say(f"{sh['id']}: {n_takes} take(s) queued for Higgsfield via Claude chat ({model}"
+                    f"{', with the song for lip-sync' if voiced else ''}). "
                     "Ask Claude chat to render pending RealWright takes.")
             continue
         cloud_engine = engine in CLOUD_ENGINES

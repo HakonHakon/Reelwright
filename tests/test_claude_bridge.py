@@ -89,6 +89,34 @@ def test_upload_frame_puts_bytes_to_higgsfield_only(shot, monkeypatch):
             claude_bridge.upload_frame(req["id"], bad)
 
 
+def test_audio_is_listed_and_uploaded_for_lip_sync(shot, monkeypatch):
+    sid, eid, frame = shot
+    audio = os.path.join(os.path.dirname(frame), "window.wav")
+    with open(audio, "wb") as f:
+        f.write(b"RIFFfake")
+    req = claude_bridge.enqueue(sid, eid, "S01_SH01", frame, "sing", 4, "9:16", "seedance_2_5", "s",
+                                audio=audio, mode="omni_reference")
+    assert req["audio_role"] == "audio_references" and req["mode"] == "omni_reference"
+    listed = claude_bridge.listing()[0]
+    assert listed["audio_filename"] == "window.wav" and listed["audio_content_type"] == "audio/wav"
+    assert listed["audio_exists"] and listed["mode"] == "omni_reference"
+    sent = {}
+
+    class Ok:
+        ok, status_code = True, 200
+
+    def put(url, data, headers, **_):
+        sent.update(url=url, body=data.read())
+        return Ok()
+    monkeypatch.setattr(claude_bridge.requests, "put", put)
+    claude_bridge.upload_audio(req["id"], "https://upload.higgsfield.ai/a/x.wav?sig=1")
+    assert sent["body"] == b"RIFFfake" and "upload.higgsfield.ai" in sent["url"]
+    # a take with no audio refuses the audio upload
+    plain = claude_bridge.enqueue(sid, eid, "S01_SH01", frame, "p", 4, "9:16", "seedance_2_5", "s")
+    with pytest.raises(claude_bridge.BridgeError, match="no driving audio"):
+        claude_bridge.upload_audio(plain["id"], "https://upload.higgsfield.ai/a/y.wav")
+
+
 def test_private_address_is_refused(shot, monkeypatch):
     req = _queue(shot)
     monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **k: [(None, None, None, "", ("10.0.0.5", 443))])
@@ -153,7 +181,8 @@ def test_mcp_server_protocol(monkeypatch):
     assert mcp_server.handle({"jsonrpc": "2.0", "method": "notifications/initialized"}) is None
     assert "render EVERY queued take" in init["result"]["instructions"]
     names = {t["name"] for t in mcp_server.handle({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})["result"]["tools"]}
-    assert {"list_pending_takes", "upload_take_frame", "report_take_progress", "complete_take", "fail_take"} <= names
+    assert {"list_pending_takes", "upload_take_frame", "upload_take_audio", "report_take_progress",
+            "complete_take", "fail_take"} <= names
 
     calls = []
 

@@ -58,8 +58,14 @@ def _age_s(stamp: str) -> float:
 
 
 def enqueue(sid: str, eid: str, shot_id: str, first_frame: str, prompt: str, seconds: float,
-            aspect_ratio: str, model: str, sig: str = "") -> dict:
-    """Queue one take for Claude chat; returns the request."""
+            aspect_ratio: str, model: str, sig: str = "", audio: str = "", mode: str = "",
+            audio_role: str = "audio_references") -> dict:
+    """Queue one take for Claude chat; returns the request.
+
+    `audio` (a path) is the shot's driving audio for lip-sync: the chat uploads it and passes it to
+    Higgsfield as an `audio_references` media with `mode` (e.g. seedance's 'omni_reference'), so the
+    mouth follows the track at generation time instead of a local correction pass.
+    """
     model = model or DEFAULT_MODEL
     if not valid_model(model):
         raise BridgeError("Choose a Higgsfield model id such as seedance_2_5.")
@@ -77,6 +83,10 @@ def enqueue(sid: str, eid: str, shot_id: str, first_frame: str, prompt: str, sec
         "percent": 0,
         "created": _now().isoformat(timespec="seconds"),
     }
+    if audio:
+        request["audio"] = store.rel(audio)
+        request["audio_role"] = audio_role or "audio_references"
+        request["mode"] = mode or "omni_reference"
 
     def add(ep):
         takes = store.find_shot(ep, shot_id)["takes"]
@@ -125,15 +135,20 @@ def _update(request_id: str, fn) -> dict:
     return found
 
 
+_AUDIO_TYPES = {".wav": "audio/wav", ".mp3": "audio/mpeg", ".m4a": "audio/mp4", ".aac": "audio/aac",
+                ".flac": "audio/flac", ".ogg": "audio/ogg"}
+
+
 def _public(sid, eid, series, e, sh, req) -> dict:
     frame = store.abs_media(req["first_frame"])
-    return {
+    out = {
         "request_id": req["id"],
         "status": req.get("status", "queued"),
         "project": series.get("name") or sid,
         "episode": e.get("title") or eid,
         "shot": sh["id"],
         "model": req["model"],
+        "mode": req.get("mode", ""),
         "duration_seconds": max(1, round(req["seconds"])),
         "aspect_ratio": req["aspect_ratio"],
         "prompt": req["prompt"],
@@ -146,6 +161,15 @@ def _public(sid, eid, series, e, sh, req) -> dict:
         "error": req.get("error", ""),
         "created": req.get("created", ""),
     }
+    if req.get("audio"):
+        audio = store.abs_media(req["audio"])
+        out.update({
+            "audio_filename": os.path.basename(audio),
+            "audio_content_type": _AUDIO_TYPES.get(os.path.splitext(audio)[1].lower(), "audio/wav"),
+            "audio_role": req.get("audio_role", "audio_references"),
+            "audio_exists": os.path.isfile(audio),
+        })
+    return out
 
 
 def listing(include_failed: bool = False) -> list[dict]:
@@ -225,17 +249,37 @@ def upload_frame(request_id: str, upload_url: str, content_type: str = "") -> di
     if not os.path.isfile(frame):
         raise BridgeError("The shot's first frame is missing on disk. Cancel this take and render it again.")
     content_type = content_type or ("image/jpeg" if frame.lower().endswith((".jpg", ".jpeg")) else "image/png")
-    with open(frame, "rb") as source:
+    _put_to_higgsfield(upload_url, frame, content_type, "frame")
+    progress(request_id, "uploading", 20)
+    return {"request_id": request_id, "uploaded_bytes": os.path.getsize(frame), "content_type": content_type}
+
+
+def upload_audio(request_id: str, upload_url: str, content_type: str = "") -> dict:
+    """PUT the shot's driving audio to a Higgsfield presigned upload slot (for audio-driven lip-sync)."""
+    sid, eid, shot_id = _locate(request_id)
+    e = store.get_episode(sid, eid)
+    req = next(r for r in store.find_shot(e, shot_id)["takes"]["remote_pending"] if r["id"] == request_id)
+    if not req.get("audio"):
+        raise BridgeError("This take has no driving audio.")
+    audio = store.abs_media(req["audio"])
+    if not os.path.isfile(audio):
+        raise BridgeError("The shot's audio is missing on disk. Cancel this take and render it again.")
+    content_type = content_type or _AUDIO_TYPES.get(os.path.splitext(audio)[1].lower(), "audio/wav")
+    _put_to_higgsfield(upload_url, audio, content_type, "audio")
+    return {"request_id": request_id, "uploaded_bytes": os.path.getsize(audio), "content_type": content_type}
+
+
+def _put_to_higgsfield(upload_url: str, path: str, content_type: str, what: str) -> None:
+    _check_https(upload_url, lambda host: host in _UPLOAD_HOSTS)
+    with open(path, "rb") as source:
         try:
             response = requests.put(upload_url, data=source, headers={"Content-Type": content_type},
                                     timeout=120, allow_redirects=False)
         except requests.RequestException as exc:
-            raise BridgeError(f"Uploading the frame failed: {exc.__class__.__name__}") from exc
+            raise BridgeError(f"Uploading the {what} failed: {exc.__class__.__name__}") from exc
     if not response.ok:
-        raise BridgeError(f"Higgsfield refused the frame upload (HTTP {response.status_code}). "
+        raise BridgeError(f"Higgsfield refused the {what} upload (HTTP {response.status_code}). "
                           "Get a fresh upload slot with media_upload and try again.")
-    progress(request_id, "uploading", 20)
-    return {"request_id": request_id, "uploaded_bytes": os.path.getsize(frame), "content_type": content_type}
 
 
 def complete(s: dict, request_id: str, video_url: str, remote_job_id: str = "", model: str = "") -> dict:

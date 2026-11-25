@@ -36,10 +36,17 @@ For one request:
 3. upload_take_frame(request_id, upload_url) with the exact upload_url from step 2. RealWright PUTs \
 the frame from the user's disk; do not upload it yourself.
 4. Higgsfield media_confirm with that media_id and type "image".
+4b. If the request has audio_filename (the shot's audio, so the mouth follows the track): Higgsfield \
+media_upload with filename = audio_filename and content_type = audio_content_type; upload_take_audio(\
+request_id, that upload_url, content_type = the content_type media_upload returned for that slot); \
+Higgsfield media_confirm with that media_id and type "audio". Add it to medias as {"value": \
+audio_media_id, "role": audio_role} and set params.mode to the request's "mode" (e.g. "omni_reference") \
+and params.generate_audio = false (the studio plays the real song).
 5. Higgsfield generate_video with params: model, prompt, duration = duration_seconds, aspect_ratio, \
-medias = [{"value": media_id, "role": "start_image"}] (use the model's image role if it differs), \
-use_unlim = true. Never fall back to paid credits unless the user says so. If Higgsfield says the \
-model is not in the trial, call fail_take with that reason and move on.
+mode (from step 4b if given), generate_audio (from step 4b if given), medias = [{"value": media_id, \
+"role": "start_image"}] plus the audio media from step 4b when present (use the model's image role if \
+it differs), use_unlim = true. Never fall back to paid credits unless the user says so. If Higgsfield \
+says the model is not in the trial, call fail_take with that reason and move on.
 6. record_higgsfield_job(request_id, job_id) right away.
 7. Higgsfield jobs_wait; each time it returns, call report_take_progress(request_id, "generating", \
 percent) with any progress Higgsfield gives (otherwise omit percent). When it is terminal, call \
@@ -70,6 +77,15 @@ TOOLS = [
             "request_id": {"type": "string"},
             "upload_url": {"type": "string", "description": "https://upload.higgsfield.ai/... presigned URL"},
             "content_type": {"type": "string", "description": "Defaults to the frame's own type."}}},
+    },
+    {
+        "name": "upload_take_audio",
+        "description": "RealWright uploads the take's driving audio (for audio lip-sync) from disk to a Higgsfield "
+                       "presigned upload_url. Only for requests whose list entry has audio_filename.",
+        "inputSchema": {"type": "object", "required": ["request_id", "upload_url"], "properties": {
+            "request_id": {"type": "string"},
+            "upload_url": {"type": "string", "description": "https://upload.higgsfield.ai/... presigned URL"},
+            "content_type": {"type": "string", "description": "Defaults to the audio's own type."}}},
     },
     {
         "name": "record_higgsfield_job",
@@ -136,6 +152,9 @@ def call_tool(name: str, args: dict):
         return _call_studio("POST", f"/api/claude-bridge/takes/{rid}/claim", {})
     if name == "upload_take_frame":
         return _call_studio("POST", f"/api/claude-bridge/takes/{rid}/upload_frame",
+                            {"upload_url": args.get("upload_url", ""), "content_type": args.get("content_type", "")})
+    if name == "upload_take_audio":
+        return _call_studio("POST", f"/api/claude-bridge/takes/{rid}/upload_audio",
                             {"upload_url": args.get("upload_url", ""), "content_type": args.get("content_type", "")})
     if name == "record_higgsfield_job":
         return _call_studio("POST", f"/api/claude-bridge/takes/{rid}/job",

@@ -182,3 +182,32 @@ def test_song_lipsync_correct_needs_a_take(film, monkeypatch):
     monkeypatch.setattr(jobs, '_gpu_prepare', lambda *a: None)
     with pytest.raises(ValueError, match="No shots to correct"):
         jobs.job_song_lipsync_correct(jobs.Job('takes', 'fix', None, {}), sid, eid)
+
+
+def test_higgsfield_claude_attaches_song_audio_for_seedance(film, monkeypatch, tmp_path):
+    from studio import claude_bridge
+    client, sid, eid, shots, music = film
+    frame = tmp_path / 'f.png'; frame.write_bytes(b'x')
+    def plan(ep):
+        for sh in ep['shots']:
+            sh['duration_s'] = 1.0; sh['engine'] = 'higgsfield_claude'
+            sh['video_model'] = 'seedance_2_5'; sh['takes'] = {'items': []}
+    store.update_episode(sid, eid, plan)
+    s = settings.load()
+
+    class NoComfy:
+        def upload(self, *a): raise AssertionError('no comfy for a queued cloud take')
+        def free(self): pass
+    monkeypatch.setattr(jobs, '_ctx', lambda: (s, NoComfy()))
+    monkeypatch.setattr(jobs, '_gpu_prepare', lambda *a: (_ for _ in ()).throw(AssertionError('no gpu')))
+    monkeypatch.setattr(jobs, '_first_frame_for', lambda *a: str(frame))
+    monkeypatch.setattr(jobs.store, 'bible_signature', lambda *a: 'sig')
+    monkeypatch.setattr(jobs.prompts, 'motion_prompt', lambda *a: 'sing to the song')
+
+    jobs.job_takes(jobs.Job('takes', 't', None, {}), sid, eid, takes=1,
+                   engine_override='higgsfield_claude', model_override='seedance_2_5')
+    e = store.get_episode(sid, eid)
+    for sh in e['shots']:
+        req = sh['takes']['remote_pending'][0]
+        assert req['mode'] == 'omni_reference' and req['audio_role'] == 'audio_references'
+        assert os.path.exists(store.abs_media(req['audio']))      # the shot's window of the song, sliced

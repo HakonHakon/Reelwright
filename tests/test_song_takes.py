@@ -137,3 +137,48 @@ def test_song_route_validates_and_submits(film, monkeypatch):
     assert client.post(url, json={'shot_ids': 'S01_SH01'}).status_code == 400
     value = client.post(url, json={'shot_ids': [shots[0]['id']]}).json()
     assert value == {'kind': 'takes', 'fn': 'job_song_takes', 'sid': sid, 'eid': eid, 'shot_ids': [shots[0]['id']]}
+
+
+def test_song_lipsync_correct_keeps_take_and_adds_corrected_one(film, monkeypatch, tmp_path):
+    import shutil as _sh
+    from studio import lipsync
+    client, sid, eid, shots, music = film
+    # give each shot a real planned window in the song
+    def plan(ep):
+        for sh, d in zip(ep['shots'], (1.0, 1.0)):
+            sh['duration_s'] = d
+    store.update_episode(sid, eid, plan)
+    s = settings.load()
+
+    class OnlyProbe:
+        def free(self): pass
+    monkeypatch.setattr(jobs, '_ctx', lambda: (s, OnlyProbe()))
+    monkeypatch.setattr(jobs, '_gpu_prepare', lambda *a: None)
+    monkeypatch.setattr(jobs, 'song_vocals', lambda job, s, c, sid, eid, song: str(music))
+    # Stand in for the GPU LatentSync pass: copy the source take to the destination.
+    def fake_correct(job, cfg, c, source, voice, dest, frames, w, h, fps, prefix):
+        assert os.path.exists(source) and os.path.exists(voice)
+        _sh.copy(source, dest); return dest
+    monkeypatch.setattr(lipsync, 'correct_clip', fake_correct)
+
+    jobs.job_song_lipsync_correct(jobs.Job('takes', 'fix', None, {}), sid, eid)
+    e = store.get_episode(sid, eid)
+    for i, sh in enumerate(e['shots']):
+        items = sh['takes']['items']
+        assert len(items) == 2 and sh['takes']['selected'] == 1       # original kept, corrected selected
+        fixed = items[1]
+        assert fixed['model'].endswith('+ song lip-sync') and fixed['raw'] == items[0]['file']
+        assert fixed['song_window'] == [round(i * 1.0, 3), round(i * 1.0 + 1.0, 3)]
+        assert os.path.exists(store.abs_media(fixed['file']))
+
+
+def test_song_lipsync_correct_needs_a_take(film, monkeypatch):
+    client, sid, eid, shots, music = film
+    def strip(ep):
+        for sh in ep['shots']:
+            sh['takes'] = {'items': []}
+            sh['duration_s'] = 1.0
+    store.update_episode(sid, eid, strip)
+    monkeypatch.setattr(jobs, '_gpu_prepare', lambda *a: None)
+    with pytest.raises(ValueError, match="No shots to correct"):
+        jobs.job_song_lipsync_correct(jobs.Job('takes', 'fix', None, {}), sid, eid)

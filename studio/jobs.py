@@ -2058,6 +2058,93 @@ def job_song_takes(job, sid, eid, shot_ids=None):
     job.say("Song lip-sync finished. The song plays under the muted clips on the Cut page.")
 
 
+def job_song_lipsync_correct(job, sid, eid, shot_ids=None):
+    """Keep each shot's existing take (e.g. a Higgsfield clip) but correct its mouth to the song's isolated
+    vocals for that shot's window, with a local LatentSync pass. Adds a corrected take, selects it and places it
+    on the timeline (muted, so the song plays). Use when a cloud take looks right but doesn't lip-sync to the song."""
+    from . import timeline
+    s, c = _ctx()
+    b = store.bible(sid)
+    e = store.get_episode(sid, eid)
+    s = settings_mod.for_episode(s, e)
+    rel = song_file(e)
+    if not rel:
+        raise ValueError("This episode has no song. Upload the song on the Cut page (Music) first.")
+    song = store.abs_media(rel)
+    if not os.path.exists(song):
+        raise ValueError(f"The song file is missing: {rel}")
+    fps = int(s["video"]["fps"])
+    windows = song_windows(e, fps)
+    ids = list(shot_ids or []) or [sh["id"] for sh in e["shots"]
+                                   if _selected_take(sh) and windows.get(sh["id"])]
+    if not ids:
+        raise ValueError("No shots to correct: these need a selected take and a planned window in the song. "
+                         "Tick the shots whose takes should lip-sync to the song.")
+    known = {sh["id"] for sh in e["shots"]}
+    unknown = [i for i in ids if i not in known]
+    if unknown:
+        raise ValueError(f"Unknown shots: {', '.join(unknown)}")
+    _gpu_prepare(job, s, c)
+    vocals = song_vocals(job, s, c, sid, eid, song)
+    song_len = media.probe(s["ffprobe"], vocals)["duration"]
+    job.progress = [1, len(ids) + 1]
+    done = 0
+    for n, shot_id in enumerate(ids, 1):
+        job.check()
+        e = store.get_episode(sid, eid)
+        sh = store.find_shot(e, shot_id)
+        take = _selected_take(sh)
+        win = windows.get(shot_id)
+        if not take:
+            job.say(f"{shot_id}: no selected take to correct; skipped.")
+        elif not win:
+            job.say(f"{shot_id}: no planned window in the song; skipped.")
+        else:
+            a, z = win
+            start, seconds = a / fps, (z - a) / fps
+            src = store.abs_media(take["file"])
+            if seconds <= 0:
+                job.say(f"{shot_id}: no planned duration; skipped.")
+            elif start >= song_len:
+                job.say(f"{shot_id}: starts at {start:.2f}s, after the song ends ({song_len:.2f}s); skipped.")
+            elif not os.path.exists(src):
+                job.say(f"{shot_id}: its selected take file is missing; skipped.")
+            else:
+                out_dir = _ep_path(sid, eid, "takes", shot_id)
+                os.makedirs(out_dir, exist_ok=True)
+                voice = slice_song(s, vocals, start, seconds,
+                                   os.path.join(out_dir, f"{shot_id}_song_vocals16k.wav"))
+                info0 = media.probe(s["ffprobe"], src)
+                frames = max(1, round(info0["duration"] * fps))
+                synced = os.path.join(out_dir, f"{shot_id}_songsync_{uuid.uuid4().hex[:8]}.mp4")
+                job.say(f"[{n}/{len(ids)}] {shot_id}: lip-sync to {start:.2f}-{start + seconds:.2f}s of the song "
+                        f"({frames} frames)...")
+                started = time.monotonic()
+                lipsync.correct_clip(job, s, c, src, voice, synced, frames,
+                                     info0["width"], info0["height"], fps, f"studio_{eid}_{shot_id}_songsync")
+                info = media.probe(s["ffprobe"], synced)
+                item = {"file": store.rel(synced), "engine": take.get("engine", "higgsfield_claude"),
+                        "model": (take.get("model") or "take") + " + song lip-sync",
+                        "seed": None, "frames": frames, "seconds": round(info["duration"], 2),
+                        "render_s": round(time.monotonic() - started),
+                        "flags": media.qc_video(synced, seconds, info["duration"]),
+                        "first_frame": take.get("first_frame"), "raw": take["file"],
+                        "sig": take.get("sig", ""), "created": store.now(),
+                        "song_window": [round(start, 3), round(start + seconds, 3)]}
+
+                def add(ep, item=item, shot_id=shot_id):
+                    t = store.find_shot(ep, shot_id)["takes"]
+                    t["items"].append(item)
+                    t["selected"] = len(t["items"]) - 1
+                store.update_episode(sid, eid, add)
+                e = store.get_episode(sid, eid)
+                timeline.save(sid, eid, place_song_clip(e, s, shot_id, item["file"], z - a), s)
+                job.say(f"  done in {item['render_s']}s, selected and placed on the timeline (muted)")
+        done += 1
+        job.progress = [done + 1, len(ids) + 1]
+    job.say(f"Song lip-sync correction finished for {done} shot(s).")
+
+
 def _first_frame_for(job, s, sid, eid, e, sh):
     if sh.get("start_mode") == "chain":
         prev = _prev_shot(e, sh)

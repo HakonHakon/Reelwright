@@ -1536,6 +1536,24 @@ def ep_song_takes(sid: str, eid: str, body: dict = Body(default={})):
     return _submit("takes", f"Song lip-sync {eid}", jobs.job_song_takes, sid=sid, eid=eid, shot_ids=shot_ids)
 
 
+@app.post("/api/s/{sid}/e/{eid}/takes/song_correct")
+def ep_song_lipsync_correct(sid: str, eid: str, body: dict = Body(default={})):
+    """Keep each shot's selected take but correct its mouth to the song's vocals (local LatentSync pass).
+    {shot_ids?: [...]} - default: every shot that has a selected take and a planned window in the song."""
+    e = _ep(sid, eid)
+    shot_ids = body.get("shot_ids") or []
+    if not isinstance(shot_ids, list) or not all(isinstance(x, str) for x in shot_ids):
+        raise HTTPException(400, "shot_ids must be a list of shot ids")
+    if not jobs.song_file(e):
+        raise HTTPException(400, "This episode has no song. Upload the song on the Cut page (Music) first.")
+    known = {sh["id"] for sh in e["shots"]}
+    unknown = [x for x in shot_ids if x not in known]
+    if unknown:
+        raise HTTPException(400, f"Unknown shots: {', '.join(unknown)}")
+    return _submit("takes", f"Song lip-sync fix {eid}", jobs.job_song_lipsync_correct, sid=sid, eid=eid,
+                   shot_ids=shot_ids)
+
+
 @app.post("/api/s/{sid}/e/{eid}/shots/{shot_id}/take")
 def shot_take(sid: str, eid: str, shot_id: str, body: dict = Body(...)):
     """{select: idx} | {lock: bool} | {trim_in, trim_out} | {remove: idx}"""

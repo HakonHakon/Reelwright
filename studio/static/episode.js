@@ -66,6 +66,7 @@ async function viewEpisode(view, sid, eid, tab) {
         if (root) { $$(".bulk-actions, .bulk-check", root).forEach((x) => x.remove()); root.classList.remove("bulk-off"); App.selecting = false; setupBulk(); }
       }
       $$("[data-gate]", el).forEach((b) => { b.outerHTML = gateBtn(ctx, b.dataset.gate, b.dataset.label); });
+      const overall = $("#claude-overall", el); if (overall) overall.innerHTML = claudeOverall(ctx.e);
       App.timelineEditor?.draw();
     };
     App.soft = () => (chain = chain.then(run, run));
@@ -1003,6 +1004,7 @@ async function tabTakes(el, ctx) {
   el.innerHTML = `
     ${ctx.e.reference_rebuild?.source ? `<div class="card"><div class="row"><b class="grow">Reference film</b><button class="primary" id="reference-render">Resume reference render</button><button id="reference-activity">Show queue</button></div><p class="muted small">Recreate the reference performance with this project's characters. Completed shots are kept; dialogue and timing follow the original. ${ctx.e.reference_rebuild.shots_done || 0}/${ctx.e.shots.length} shots saved · ${esc(ctx.e.reference_rebuild.status || "ready")}</p></div>` : !ctx.e.gates.frames ? `<div class="notice">First frames aren't approved yet. Shots without a selected frame are skipped.</div>` : ""}
     <div id="take-history"></div>
+    <div id="claude-overall">${claudeOverall(ctx.e)}</div>
     <details class="take-editor-panel" ${editorOpen ? "open" : ""}><summary>Takes editor</summary><div id="take-timeline"></div></details>
     <details class="take-library-panel" open><summary>Take library &amp; batch generation</summary>
     <div class="card row">
@@ -1113,13 +1115,51 @@ async function tabTakes(el, ctx) {
     if (ds.next && ds.shot) { await POST(`${ctx.base}/shots/${ds.shot}/next_from_last`); toast("Next shot's first frame set from this take."); reload(); }
     if (ds.trim && ds.shot) { await POST(`${ctx.base}/shots/${ds.shot}/take`, { trim_in: parseFloat($(`#ti-${ds.shot}`).value) || 0, trim_out: parseFloat($(`#to-${ds.shot}`).value) || 0 }); App.dirty = false; toast("Trim saved."); }
   };
-  // Takes queued for Claude chat finish outside any Studio job, so look for them while some are waiting.
+  // Takes queued for Claude chat finish outside any Studio job, so poll while some are waiting. Poll quickly
+  // when a render is actually in flight (a request past "queued"), slowly when takes are only waiting.
+  let claudeTick = 0;
   const claudePoll = setInterval(() => {
     if (!document.body.contains(el)) return clearInterval(claudePoll);
     if (document.hidden || App.dirty || App.selecting || App.interactionBusy) return;
-    if (ctx.e.shots.some((sh) => (sh.takes.remote_pending || []).length)) reload();
-  }, 15000);
+    const reqs = ctx.e.shots.flatMap((sh) => sh.takes.remote_pending || []);
+    if (!reqs.length) return;
+    const fast = reqs.some((r) => !["queued", "failed"].includes(r.stage || r.status));
+    if (++claudeTick % (fast ? 1 : 3) === 0) reload();  // ~4s while rendering, ~12s while only waiting
+    const banner = $("#claude-overall", el); if (banner) banner.innerHTML = claudeOverall(ctx.e);
+  }, 4000);
   App.refreshers.push(reload);
+}
+
+// A single "Higgsfield via Claude chat" request on a take card: stage, a progress bar and controls.
+const CLAUDE_STAGE_LABELS = { queued: "waiting for Claude chat", preparing: "preparing", uploading: "uploading frame",
+  generating: "generating video", downloading: "downloading", failed: "failed" };
+function claudeQueueRow(r) {
+  const stage = r.stage || (r.status === "failed" ? "failed" : "queued");
+  const failed = stage === "failed";
+  const active = !failed && stage !== "queued";
+  const pct = Math.max(0, Math.min(100, r.percent || 0));
+  return `<div class="row small claude-req">
+      <span class="chip ${failed ? "bad" : active ? "accent" : ""}">${esc(CLAUDE_STAGE_LABELS[stage] || stage)}</span>
+      <span class="muted">${esc(r.model)}, ${r.seconds}s${r.remote_job_id ? ` · job ${esc(r.remote_job_id.slice(0, 8))}` : ""}${r.error ? ` · ${esc(r.error)}` : ""}</span>
+      <span class="grow"></span>
+      ${active ? `<span class="claude-bar"><span style="width:${pct}%"></span></span><span class="muted small">${pct}%</span>` : ""}
+      ${failed ? `<button data-claude-retry="${esc(r.id)}">Retry</button>` : ""}
+      <button class="danger" data-claude-cancel="${esc(r.id)}" title="Remove this request from the queue">Cancel</button></div>`;
+}
+
+// One-line summary across every shot's Claude-chat queue, shown above the take library.
+function claudeOverall(e) {
+  const reqs = e.shots.flatMap((sh) => sh.takes.remote_pending || []);
+  if (!reqs.length) return "";
+  const failed = reqs.filter((r) => (r.stage || r.status) === "failed");
+  const active = reqs.filter((r) => (r.stage || r.status) !== "failed");
+  const avg = active.length ? Math.round(active.reduce((s, r) => s + Math.max(0, Math.min(100, r.percent || 0)), 0) / active.length) : 0;
+  const parts = [];
+  if (active.length) parts.push(`${pl(active.length, "take")} rendering with Claude chat · ~${avg}%`);
+  if (failed.length) parts.push(`${failed.length} failed`);
+  return `<div class="card claude-overall"><div class="row small"><b class="grow">${parts.join(" · ")}</b></div>
+    ${active.length ? `<span class="claude-bar big"><span style="width:${avg}%"></span></span>` : ""}
+    <p class="muted small" style="margin:6px 0 0">Keep a Claude chat open on "render pending RealWright takes"; new takes appear here as they finish.</p></div>`;
 }
 
 // The episode's song (music videos): uploaded with the episode, or placed on the Cut timeline.
@@ -1151,11 +1191,7 @@ function takeCard(ctx, sh) {
         <button data-timeline-overlay="${k}" data-shot="${sh.id}" title="Picture-in-picture / B-roll on top of the main track">Add as overlay</button>
         <button data-face="${k}" data-shot="${sh.id}">Correct faces</button>
         <button class="danger" data-rm="${k}" data-shot="${sh.id}">✕</button></div></div>`).join("") || (pending.length ? "" : `<p class="muted" style="padding:20px">No takes yet.</p>`)}</div></div>
-    ${pending.length ? `<div class="claude-queue">${pending.map((r) => `<div class="row small">
-      <span class="chip ${r.status === "failed" ? "bad" : "accent"}">${r.status === "failed" ? "failed" : r.status === "claimed" ? "rendering in Claude chat" : "waiting for Claude chat"}</span>
-      <span>${esc(r.model)}, ${r.seconds}s${r.remote_job_id ? ` · Higgsfield job ${esc(r.remote_job_id.slice(0, 8))}` : ""}${r.error ? ` · ${esc(r.error)}` : ""}</span><span class="grow"></span>
-      ${r.status === "failed" ? `<button data-claude-retry="${esc(r.id)}">Retry</button>` : ""}
-      <button class="danger" data-claude-cancel="${esc(r.id)}" title="Remove this request from the queue">Cancel</button></div>`).join("")}
+    ${pending.length ? `<div class="claude-queue">${pending.map(claudeQueueRow).join("")}
       <p class="muted small">Queued takes render when you ask Claude chat to "render pending RealWright takes".</p></div>` : ""}
     ${items.length ? `<div class="row small" style="margin-top:8px">Trim selected take: in <input id="ti-${sh.id}" type="number" step="0.05" min="0" value="${sh.takes.trim_in || 0}" style="width:70px">s
       out <input id="to-${sh.id}" type="number" step="0.05" min="0" value="${sh.takes.trim_out || 0}" style="width:70px">s (cut from end)

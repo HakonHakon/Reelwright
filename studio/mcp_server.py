@@ -22,21 +22,30 @@ VERSION = "1.0.0"
 PROTOCOLS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 
 INSTRUCTIONS = """RealWright is the user's local film studio. Its Takes tab queues image-to-video takes \
-for you to render with the user's Higgsfield connector. When the user asks you to render pending \
-RealWright takes, for each request from list_pending_takes, one at a time:
+for you to render with the user's Higgsfield connector, because Higgsfield's unlimited trial works \
+here but not in the RealWright app itself.
+
+When the user asks you to render pending RealWright takes, render EVERY queued take without stopping \
+to ask, then report which shots got new takes. Call list_pending_takes, then for each request work \
+through these steps, and when you finish one call list_pending_takes again and keep going until it is \
+empty. You may run several takes at once, but give each its own request_id throughout.
+
+For one request:
 1. claim_take(request_id).
 2. Higgsfield media_upload with filename = frame_filename and content_type = frame_content_type.
 3. upload_take_frame(request_id, upload_url) with the exact upload_url from step 2. RealWright PUTs \
-the frame from the user's disk. Do not try to upload it yourself.
+the frame from the user's disk; do not upload it yourself.
 4. Higgsfield media_confirm with that media_id and type "image".
 5. Higgsfield generate_video with params: model, prompt, duration = duration_seconds, aspect_ratio, \
 medias = [{"value": media_id, "role": "start_image"}] (use the model's image role if it differs), \
-use_unlim = true. Never fall back to paid credits unless the user says so.
+use_unlim = true. Never fall back to paid credits unless the user says so. If Higgsfield says the \
+model is not in the trial, call fail_take with that reason and move on.
 6. record_higgsfield_job(request_id, job_id) right away.
-7. Higgsfield jobs_wait until the job is terminal, then complete_take(request_id, video_url, job_id) \
-with the finished video's https URL. On failure call fail_take(request_id, reason).
-If a request already has higgsfield_job_id, skip to step 7 with that job instead of generating again. \
-Finish with a short summary of which shots got new takes."""
+7. Higgsfield jobs_wait; each time it returns, call report_take_progress(request_id, "generating", \
+percent) with any progress Higgsfield gives (otherwise omit percent). When it is terminal, call \
+complete_take(request_id, video_url, job_id) with the finished video's https URL. On failure call \
+fail_take(request_id, reason).
+If a request already has higgsfield_job_id, skip to step 7 with that job instead of generating again."""
 
 TOOLS = [
     {
@@ -68,6 +77,15 @@ TOOLS = [
                        "later chat can resume waiting instead of generating again.",
         "inputSchema": {"type": "object", "required": ["request_id", "higgsfield_job_id"], "properties": {
             "request_id": {"type": "string"}, "higgsfield_job_id": {"type": "string"}}},
+    },
+    {
+        "name": "report_take_progress",
+        "description": "Update a take's progress in RealWright while it renders: stage is preparing, "
+                       "uploading, generating or downloading; percent is 0-100 if Higgsfield gives one.",
+        "inputSchema": {"type": "object", "required": ["request_id", "stage"], "properties": {
+            "request_id": {"type": "string"},
+            "stage": {"type": "string", "enum": ["preparing", "uploading", "generating", "downloading"]},
+            "percent": {"type": "number", "description": "0-100; omit if unknown."}}},
     },
     {
         "name": "complete_take",
@@ -122,6 +140,9 @@ def call_tool(name: str, args: dict):
     if name == "record_higgsfield_job":
         return _call_studio("POST", f"/api/claude-bridge/takes/{rid}/job",
                             {"higgsfield_job_id": args.get("higgsfield_job_id", "")})
+    if name == "report_take_progress":
+        return _call_studio("POST", f"/api/claude-bridge/takes/{rid}/progress",
+                            {"stage": args.get("stage", ""), "percent": args.get("percent")})
     if name == "complete_take":
         return _call_studio("POST", f"/api/claude-bridge/takes/{rid}/complete", {
             "video_url": args.get("video_url", ""), "higgsfield_job_id": args.get("higgsfield_job_id", ""),

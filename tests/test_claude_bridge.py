@@ -46,6 +46,24 @@ def test_queue_listing_and_claim(shot):
         claude_bridge.claim(req["id"])           # a second chat can't take it
 
 
+def test_progress_stages_and_percent(shot):
+    req = _queue(shot)
+    claude_bridge.claim(req["id"])
+    assert _pending(*shot[:2])[0]["stage"] == "preparing"
+    claude_bridge.progress(req["id"], "generating", 73)
+    r = _pending(*shot[:2])[0]
+    assert r["stage"] == "generating" and r["percent"] == 73 and r["status"] == "claimed"
+    claude_bridge.note_job(req["id"], "job-9")   # keeps a higher percent, moves to generating
+    assert _pending(*shot[:2])[0]["percent"] == 73
+    with pytest.raises(claude_bridge.BridgeError):
+        claude_bridge.progress(req["id"], "teleporting", 10)
+    claude_bridge.fail(req["id"], "boom")
+    assert claude_bridge.listing(include_failed=True)[0]["stage"] == "failed"
+    claude_bridge.retry(req["id"])
+    back = claude_bridge.listing()[0]
+    assert back["stage"] == "queued" and back["percent"] == 0
+
+
 def test_stale_claim_returns_to_queue(shot, monkeypatch):
     req = _queue(shot)
     claude_bridge.claim(req["id"])
@@ -133,8 +151,9 @@ def test_mcp_server_protocol(monkeypatch):
     assert init["result"]["protocolVersion"] == "2025-06-18"
     assert "use_unlim" in init["result"]["instructions"]
     assert mcp_server.handle({"jsonrpc": "2.0", "method": "notifications/initialized"}) is None
+    assert "render EVERY queued take" in init["result"]["instructions"]
     names = {t["name"] for t in mcp_server.handle({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})["result"]["tools"]}
-    assert {"list_pending_takes", "upload_take_frame", "complete_take", "fail_take"} <= names
+    assert {"list_pending_takes", "upload_take_frame", "report_take_progress", "complete_take", "fail_take"} <= names
 
     calls = []
 
@@ -162,6 +181,8 @@ def test_bridge_endpoints_are_loopback_only(shot, monkeypatch):
     remote = TestClient(app_mod.app, client=("203.0.113.9", 5000))
     assert remote.post(f"/api/claude-bridge/takes/{req['id']}/claim").status_code == 403
     assert client.post(f"/api/claude-bridge/takes/{req['id']}/claim").status_code == 200
+    assert client.post(f"/api/claude-bridge/takes/{req['id']}/progress",
+                       json={"stage": "generating", "percent": 50}).json()["percent"] == 50
     assert client.post("/api/claude-bridge/takes/hfc_nope/fail", json={"error": "x"}).status_code == 400
 
 

@@ -73,6 +73,8 @@ def enqueue(sid: str, eid: str, shot_id: str, first_frame: str, prompt: str, sec
         "first_frame": store.rel(first_frame),
         "sig": sig,
         "status": "queued",
+        "stage": "queued",
+        "percent": 0,
         "created": _now().isoformat(timespec="seconds"),
     }
 
@@ -139,6 +141,8 @@ def _public(sid, eid, series, e, sh, req) -> dict:
         "frame_content_type": "image/jpeg" if frame.lower().endswith((".jpg", ".jpeg")) else "image/png",
         "frame_exists": os.path.isfile(frame),
         "higgsfield_job_id": req.get("remote_job_id", ""),
+        "stage": req.get("stage", req.get("status", "queued")),
+        "percent": int(req.get("percent", 0)),
         "error": req.get("error", ""),
         "created": req.get("created", ""),
     }
@@ -161,8 +165,34 @@ def claim(request_id: str) -> dict:
         if req.get("status") == "claimed" and _age_s(req.get("claimed_at", "")) <= CLAIM_TIMEOUT_S:
             raise BridgeError(f"Take {request_id} is already being rendered.")
         req["status"] = "claimed"
+        req["stage"] = "preparing"
+        req["percent"] = 5
         req["claimed_at"] = _now().isoformat(timespec="seconds")
         req.pop("error", None)
+    return _update(request_id, mark)
+
+
+STAGES = ("preparing", "uploading", "generating", "downloading")
+
+
+def progress(request_id: str, stage: str, percent=None) -> dict:
+    """Claude reports where a take is: preparing / uploading / generating / downloading, with a percent."""
+    stage = (stage or "generating").strip().lower()
+    if stage not in STAGES:
+        raise BridgeError(f"Stage must be one of {', '.join(STAGES)}.")
+    try:
+        pct = max(0, min(100, int(float(percent)))) if percent is not None else None
+    except (TypeError, ValueError):
+        pct = None
+
+    def mark(req):
+        req["status"] = "claimed"
+        req["stage"] = stage
+        req["claimed_at"] = _now().isoformat(timespec="seconds")
+        if pct is not None:
+            req["percent"] = pct
+        elif stage == "generating":
+            req["percent"] = max(int(req.get("percent", 0)), 40)
     return _update(request_id, mark)
 
 
@@ -204,6 +234,7 @@ def upload_frame(request_id: str, upload_url: str, content_type: str = "") -> di
     if not response.ok:
         raise BridgeError(f"Higgsfield refused the frame upload (HTTP {response.status_code}). "
                           "Get a fresh upload slot with media_upload and try again.")
+    progress(request_id, "uploading", 20)
     return {"request_id": request_id, "uploaded_bytes": os.path.getsize(frame), "content_type": content_type}
 
 
@@ -268,6 +299,8 @@ def note_job(request_id: str, remote_job_id: str) -> dict:
     def mark(req):
         req["remote_job_id"] = remote_job_id
         req["status"] = "claimed"
+        req["stage"] = "generating"
+        req["percent"] = max(int(req.get("percent", 0)), 40)
         req["claimed_at"] = _now().isoformat(timespec="seconds")
     return _update(request_id, mark)
 
@@ -275,6 +308,7 @@ def note_job(request_id: str, remote_job_id: str) -> dict:
 def fail(request_id: str, error: str) -> dict:
     def mark(req):
         req["status"] = "failed"
+        req["stage"] = "failed"
         req["error"] = str(error or "Failed")[:500]
     return _update(request_id, mark)
 
@@ -282,6 +316,8 @@ def fail(request_id: str, error: str) -> dict:
 def retry(request_id: str) -> dict:
     def mark(req):
         req["status"] = "queued"
+        req["stage"] = "queued"
+        req["percent"] = 0
         for key in ("error", "claimed_at", "remote_job_id"):
             req.pop(key, None)
     return _update(request_id, mark)

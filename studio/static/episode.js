@@ -1105,12 +1105,20 @@ async function tabTakes(el, ctx) {
     if (ds.gate) setGate(ctx, ds.gate, ds.val === "1");
     if (ds.pick != null && ds.shot) { await POST(`${ctx.base}/shots/${ds.shot}/take`, { select: +ds.pick }); reload(); }
     if (ds.rm != null && ds.shot) { if (await ask("Remove this take from the list?", "Remove", true)) { await POST(`${ctx.base}/shots/${ds.shot}/take`, { remove: +ds.rm }); reload(); } }
+    if (ds.claudeRetry) { await POST(`/api/claude-bridge/takes/${encodeURIComponent(ds.claudeRetry)}/retry`, {}); reload(); }
+    if (ds.claudeCancel) { if (await ask("Remove this take from the Claude chat queue?", "Cancel take", true)) { await api("DELETE", `/api/claude-bridge/takes/${encodeURIComponent(ds.claudeCancel)}`); reload(); } }
     if (ds.lock && ds.shot) { await POST(`${ctx.base}/shots/${ds.shot}/take`, { lock: ds.lock === "1" }); reload(); }
     if (ds.more && ds.shot) startJob(`${ctx.base}/takes`, { shot_ids: [ds.shot], takes: n(), force: true, ...modelChoice() });
     if (ds.face != null && ds.shot) startJob(`${ctx.base}/shots/${ds.shot}/face_correction`, { index: +ds.face, model: $(`#face-${ds.shot}`).value });
     if (ds.next && ds.shot) { await POST(`${ctx.base}/shots/${ds.shot}/next_from_last`); toast("Next shot's first frame set from this take."); reload(); }
     if (ds.trim && ds.shot) { await POST(`${ctx.base}/shots/${ds.shot}/take`, { trim_in: parseFloat($(`#ti-${ds.shot}`).value) || 0, trim_out: parseFloat($(`#to-${ds.shot}`).value) || 0 }); App.dirty = false; toast("Trim saved."); }
   };
+  // Takes queued for Claude chat finish outside any Studio job, so look for them while some are waiting.
+  const claudePoll = setInterval(() => {
+    if (!document.body.contains(el)) return clearInterval(claudePoll);
+    if (document.hidden || App.dirty || App.selecting || App.interactionBusy) return;
+    if (ctx.e.shots.some((sh) => (sh.takes.remote_pending || []).length)) reload();
+  }, 15000);
   App.refreshers.push(reload);
 }
 
@@ -1120,9 +1128,10 @@ const songFile = (e) => (e.music && e.music.file) || (e.timeline && e.timeline.m
 function takeCard(ctx, sh) {
   const f = selFrame(sh);
   const items = sh.takes.items || [];
+  const pending = sh.takes.remote_pending || [];
   const folded = !openCards.takes.has(sh.id);
   return `<div class="shot-card ${sh.takes.locked ? "locked" : ""} ${folded ? "folded" : ""}" data-card="${esc(sh.id)}">
-    <div class="shot-head">${foldBtn("takes", sh.id)}<input type="checkbox" data-chk="${sh.id}" aria-label="Select ${esc(sh.id)} for batch render" title="Select for batch render"><span class="id" data-card-fold="${esc(sh.id)}">${esc(sh.id)}</span>${folded && items.length ? `<span class="muted small">${pl(items.length, "take")}</span>` : ""}
+    <div class="shot-head">${foldBtn("takes", sh.id)}<input type="checkbox" data-chk="${sh.id}" aria-label="Select ${esc(sh.id)} for batch render" title="Select for batch render"><span class="id" data-card-fold="${esc(sh.id)}">${esc(sh.id)}</span>${folded && items.length ? `<span class="muted small">${pl(items.length, "take")}</span>` : ""}${pending.length ? `<span class="chip accent" title="Queued for Higgsfield via Claude chat">${pending.length} via Claude</span>` : ""}
       <span class="chip accent">${esc(sh._engine)}</span><span class="muted">${fmtDur(sh.duration_s)} · ${esc(sh.start_mode)}</span>
       ${f ? `<img src="${media(f.file)}" style="height:40px;border-radius:4px" data-zoom="${media(f.file)}">` : sh.start_mode === "chain" ? `<span class="chip">frame from previous take</span>` : `<span class="chip bad">no frame</span>`}
       ${sh.end_frame ? `<span class="chip">end frame</span>` : ""}<span class="grow"></span>
@@ -1141,7 +1150,13 @@ function takeCard(ctx, sh) {
         <button data-timeline-replace="${k}" data-shot="${sh.id}">Replace selected clip</button>
         <button data-timeline-overlay="${k}" data-shot="${sh.id}" title="Picture-in-picture / B-roll on top of the main track">Add as overlay</button>
         <button data-face="${k}" data-shot="${sh.id}">Correct faces</button>
-        <button class="danger" data-rm="${k}" data-shot="${sh.id}">✕</button></div></div>`).join("") || `<p class="muted" style="padding:20px">No takes yet.</p>`}</div></div>
+        <button class="danger" data-rm="${k}" data-shot="${sh.id}">✕</button></div></div>`).join("") || (pending.length ? "" : `<p class="muted" style="padding:20px">No takes yet.</p>`)}</div></div>
+    ${pending.length ? `<div class="claude-queue">${pending.map((r) => `<div class="row small">
+      <span class="chip ${r.status === "failed" ? "bad" : "accent"}">${r.status === "failed" ? "failed" : r.status === "claimed" ? "rendering in Claude chat" : "waiting for Claude chat"}</span>
+      <span>${esc(r.model)}, ${r.seconds}s${r.remote_job_id ? ` · Higgsfield job ${esc(r.remote_job_id.slice(0, 8))}` : ""}${r.error ? ` · ${esc(r.error)}` : ""}</span><span class="grow"></span>
+      ${r.status === "failed" ? `<button data-claude-retry="${esc(r.id)}">Retry</button>` : ""}
+      <button class="danger" data-claude-cancel="${esc(r.id)}" title="Remove this request from the queue">Cancel</button></div>`).join("")}
+      <p class="muted small">Queued takes render when you ask Claude chat to "render pending RealWright takes".</p></div>` : ""}
     ${items.length ? `<div class="row small" style="margin-top:8px">Trim selected take: in <input id="ti-${sh.id}" type="number" step="0.05" min="0" value="${sh.takes.trim_in || 0}" style="width:70px">s
       out <input id="to-${sh.id}" type="number" step="0.05" min="0" value="${sh.takes.trim_out || 0}" style="width:70px">s (cut from end)
       <button data-trim="1" data-shot="${sh.id}">Save trim</button></div>` : ""}</div>`;

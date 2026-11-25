@@ -14,7 +14,7 @@ from collections import deque
 from contextlib import nullcontext
 
 from . import comfy as comfy_mod
-from . import blocking, cloud, higgsfield, llm, media, planner, prompts, store, workflows, providers, lipsync_engine, lipsync, blender
+from . import blocking, claude_bridge, cloud, higgsfield, llm, media, planner, prompts, store, workflows, providers, lipsync_engine, lipsync, blender
 from . import settings as settings_mod
 
 
@@ -1683,6 +1683,9 @@ def _anchor_end(s, sh) -> bool:
     return sh.get("start_mode") == "punch_in" or (sh.get("framing") or "").lower() in prompts.CLOSE_FRAMINGS
 
 
+CLOUD_ENGINES = {"minimax", "higgsfield", "higgsfield_claude"}
+
+
 def job_takes(job, sid, eid, shot_ids=None, takes=None, force=False, engine_override="", model_override=""):
     s, c = _ctx()
     b = store.bible(sid)
@@ -1691,12 +1694,15 @@ def job_takes(job, sid, eid, shot_ids=None, takes=None, force=False, engine_over
     shots = sorted(e["shots"], key=lambda x: x["order"])
     todo = [sh for sh in shots if (not shot_ids or sh["id"] in shot_ids)
             and not (sh["takes"].get("locked") and not force)
-            and (force or shot_ids or not sh["takes"].get("items"))]
+            and (force or shot_ids or not (sh["takes"].get("items") or sh["takes"].get("remote_pending")))]
     if not todo:
         job.say("Nothing to render.")
         return
     engines = {engine_override or sh.get("engine") or b["style"].get("default_engine") or "ltx" for sh in todo}
     for engine in engines:
+        if engine == claude_bridge.ENGINE:
+            providers.validate_model(engine, model_override if engine_override else "")
+            continue
         if engine == "higgsfield":
             requested = [model_override] if engine_override and model_override else [
                 sh.get("video_model") for sh in todo if sh.get("engine") == engine and sh.get("video_model")
@@ -1710,7 +1716,7 @@ def job_takes(job, sid, eid, shot_ids=None, takes=None, force=False, engine_over
         problem = providers.engine_problem(s, engine)
         if problem:  # say so now, before any model is unloaded
             raise ValueError(problem)
-    if engines - {"minimax", "higgsfield"}:
+    if engines - CLOUD_ENGINES:
         _gpu_prepare(job, s, c)
     n_takes = int(takes or s["takes_per_shot"])
     job.progress = [0, len(todo) * n_takes]
@@ -1721,7 +1727,7 @@ def job_takes(job, sid, eid, shot_ids=None, takes=None, force=False, engine_over
         e = store.get_episode(sid, eid)  # refresh: chained shots need the latest previous take
         sh = store.find_shot(e, sh["id"])
         engine = engine_override or sh.get("engine") or b["style"].get("default_engine") or "ltx"
-        if last_engine and engine != last_engine and last_engine not in ("minimax", "higgsfield"):
+        if last_engine and engine != last_engine and last_engine not in CLOUD_ENGINES:
             c.free()
         last_engine = engine
 
@@ -1732,9 +1738,22 @@ def job_takes(job, sid, eid, shot_ids=None, takes=None, force=False, engine_over
         if engine == "ltx_lipsync" and lipsync_engine.square_portrait(s):
             first = lipsync_engine.pad_square(s, first, os.path.join(store.ep_dir(sid, eid), "takes", sh["id"],
                                                                      f"{sh['id']}_first_square.png"))
-        first_name = None if engine == "minimax" else c.upload(first, f"studio_{eid}_{sh['id']}_first.png")
+        if engine == claude_bridge.ENGINE:
+            model = model_override or sh.get("video_model") or claude_bridge.DEFAULT_MODEL
+            aspect_ratio = "9:16" if s["video"]["height"] > s["video"]["width"] else "16:9"
+            for _ in range(n_takes):
+                claude_bridge.enqueue(sid, eid, sh["id"], first, prompts.motion_prompt(sh, b, engine),
+                                      min(float(sh.get("duration_s") or 5), claude_bridge.MAX_SECONDS),
+                                      aspect_ratio, model, store.bible_signature(b, sh))
+            done += n_takes
+            job.progress = [done, len(todo) * n_takes]
+            job.say(f"{sh['id']}: {n_takes} take(s) queued for Higgsfield via Claude chat ({model}). "
+                    "Ask Claude chat to render pending RealWright takes.")
+            continue
+        cloud_engine = engine in CLOUD_ENGINES
+        first_name = None if cloud_engine else c.upload(first, f"studio_{eid}_{sh['id']}_first.png")
         end_name = None
-        if engine != "minimax" and sh.get("end_frame"):
+        if not cloud_engine and sh.get("end_frame"):
             end_name = c.upload(store.abs_media(sh["end_frame"]), f"studio_{eid}_{sh['id']}_end.png")
         elif engine == "ltx" and _anchor_end(s, sh):
             end_name = first_name

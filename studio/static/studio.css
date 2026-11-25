@@ -1310,3 +1310,6 @@ label.btn.file-pick, label.btn { font-size: 13.5px; margin: 0; }
 }
 .assistant-chips{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}
 .assistant-chip{display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:999px;background:var(--panel-2,#2a2a33);font-size:.85em;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+.claude-queue { margin-top: 8px; display: grid; gap: 4px; }
+.claude-queue .row { gap: 8px; align-items: center; }

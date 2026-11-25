@@ -18,7 +18,7 @@ from fastapi.staticfiles import StaticFiles
 from PIL import Image
 
 from . import comfy as comfy_mod
-from . import assistant, beats, blocking, chatgpt_plan, cloud, dialogue, higgsfield, jobs, llm, media, planner, prompts, store, providers, timeline, voices, blender
+from . import assistant, beats, blocking, chatgpt_plan, claude_bridge, cloud, dialogue, higgsfield, jobs, llm, media, planner, prompts, store, providers, timeline, voices, blender
 from . import settings as settings_mod
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -1798,7 +1798,75 @@ def video_models(refresh: bool = False):
             "note": ("Higgsfield is connected, but its image-to-video model list could not be loaded. Refresh status and models."
                      if connected else "Connect Higgsfield to load the video models available to your account."),
         })
+    # The same Higgsfield models, rendered by the user's Claude chat through the RealWright MCP server.
+    via_claude = [m for m in remote_models if m["id"] == claude_bridge.DEFAULT_MODEL] or [
+        {"id": claude_bridge.DEFAULT_MODEL, "name": "Seedance 2.5 · Higgsfield"}]
+    via_claude += [m for m in remote_models if m["id"] != claude_bridge.DEFAULT_MODEL]
+    for m in via_claude:
+        result.append({"engine": claude_bridge.ENGINE, "id": m["id"],
+                       "name": m["name"].replace(" · Higgsfield", "") + " · Higgsfield via Claude chat",
+                       "available": True, "note": ""})
     return result
+
+
+# ── Higgsfield via Claude chat (the local MCP server calls these) ───────
+
+def _bridge(fn, *args, **kwargs):
+    try:
+        return fn(*args, **kwargs)
+    except claude_bridge.BridgeError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@app.get("/api/claude-bridge/takes")
+def claude_bridge_list(request: Request, include_failed: bool = False):
+    _require_local_studio_origin(request)
+    return claude_bridge.listing(include_failed=include_failed)
+
+
+@app.post("/api/claude-bridge/takes/{request_id}/claim")
+def claude_bridge_claim(request_id: str, request: Request):
+    _require_loopback(request)
+    return _bridge(claude_bridge.claim, request_id)
+
+
+@app.post("/api/claude-bridge/takes/{request_id}/upload_frame")
+def claude_bridge_upload(request_id: str, request: Request, body: dict = Body(...)):
+    _require_loopback(request)
+    return _bridge(claude_bridge.upload_frame, request_id, str(body.get("upload_url") or ""),
+                   str(body.get("content_type") or ""))
+
+
+@app.post("/api/claude-bridge/takes/{request_id}/job")
+def claude_bridge_job(request_id: str, request: Request, body: dict = Body(...)):
+    _require_loopback(request)
+    return _bridge(claude_bridge.note_job, request_id, str(body.get("higgsfield_job_id") or ""))
+
+
+@app.post("/api/claude-bridge/takes/{request_id}/complete")
+def claude_bridge_complete(request_id: str, request: Request, body: dict = Body(...)):
+    _require_loopback(request)
+    return _bridge(claude_bridge.complete, _s(), request_id, str(body.get("video_url") or ""),
+                   str(body.get("higgsfield_job_id") or ""), str(body.get("model") or ""))
+
+
+@app.post("/api/claude-bridge/takes/{request_id}/fail")
+def claude_bridge_fail(request_id: str, request: Request, body: dict = Body(default={})):
+    _require_loopback(request)
+    return _bridge(claude_bridge.fail, request_id, str(body.get("error") or ""))
+
+
+@app.post("/api/claude-bridge/takes/{request_id}/retry")
+def claude_bridge_retry(request_id: str, request: Request):
+    _require_local_studio_origin(request)
+    return _bridge(claude_bridge.retry, request_id)
+
+
+@app.delete("/api/claude-bridge/takes/{request_id}")
+def claude_bridge_cancel(request_id: str, request: Request):
+    _require_local_studio_origin(request)
+    _bridge(claude_bridge.cancel, request_id)
+    return {"ok": True}
 
 
 

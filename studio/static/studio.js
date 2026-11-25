@@ -110,8 +110,8 @@ function pageMenu(view, actions) {
 document.addEventListener("click", (e) => { $$(".more-menu[open]").forEach((m) => { if (!m.contains(e.target) || e.target.closest(".more-pop button")) m.open = false; }); });
 // Seconds for humans: 1.1666667 -> "1.2s".
 const fmtDur = (s) => `${Math.round((+s || 0) * 10) / 10}s`;
-const VIDEO_ENGINES = ["infinitetalk", "minimax_local", "ltx", "ltx_lipsync", "wan", "minimax", "higgsfield"];
-const ENGINE_NAMES = {infinitetalk: "InfiniteTalk (local, lip-sync)", minimax_local: "MiniMax H3 (local)", ltx: "LTX-2.3", ltx_lipsync: "LTX-2.3 lip-sync", wan: "Wan 2.2", minimax: "MiniMax (cloud)", higgsfield: "Higgsfield (cloud)"};
+const VIDEO_ENGINES = ["infinitetalk", "minimax_local", "ltx", "ltx_lipsync", "wan", "minimax", "higgsfield", "higgsfield_claude"];
+const ENGINE_NAMES = {infinitetalk: "InfiniteTalk (local, lip-sync)", minimax_local: "MiniMax H3 (local)", ltx: "LTX-2.3", ltx_lipsync: "LTX-2.3 lip-sync", wan: "Wan 2.2", minimax: "MiniMax (cloud)", higgsfield: "Higgsfield (cloud)", higgsfield_claude: "Higgsfield via Claude chat"};
 const engineOptions = (current) => VIDEO_ENGINES.map(x => `<option value="${x}" ${x === current ? "selected" : ""}>${esc(ENGINE_NAMES[x])}</option>`).join("");
 
 // ── toasts ───────────────────────────────────────────────────────────────

@@ -45,6 +45,11 @@ def engine_problem(s, engine):
 
 
 def validate_model(engine, model=""):
+    if engine == "higgsfield_claude":
+        from . import claude_bridge
+        if model and not claude_bridge.valid_model(model):
+            raise ValueError("Choose a Higgsfield model id such as seedance_2_5.")
+        return
     if engine == "higgsfield":
         from . import higgsfield
         if not model:

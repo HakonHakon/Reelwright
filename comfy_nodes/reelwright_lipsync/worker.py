@@ -6,6 +6,58 @@ from pathlib import Path
 import sys
 import subprocess
 
+# Printed in the worker log when a clip has no usable face; Studio keeps the original clip when it sees this.
+NO_FACE = 'REELWRIGHT_NO_FACE'
+
+
+def tolerate_small_and_missing_faces():
+    """Patch LatentSync 1.6 so wide shots and brief face dropouts do not abort the run.
+
+    Upstream rejects any face under 50x80 px, so a singer in a full-body 9:16 shot (face ~64x75 px) raised
+    "Face not detected" on frame 0. When that happens, detect on an upscaled copy and scale the result back.
+    Frames that still have no face reuse the alignment of the nearest frame that had one."""
+    import cv2
+    import numpy as np
+    import torch
+    from latentsync.utils.face_detector import FaceDetector
+    from latentsync.pipelines.lipsync_pipeline import LipsyncPipeline
+
+    detect = FaceDetector.__call__
+
+    def detect_small(self, frame, threshold=0.5):
+        bbox, landmarks = detect(self, frame, threshold)
+        for scale in (2, 3):
+            if bbox is not None:
+                break
+            bbox, landmarks = detect(self, cv2.resize(frame, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC), threshold)
+            if bbox is not None:
+                bbox = tuple(int(round(v / scale)) for v in bbox)
+                landmarks = np.round(landmarks / scale).astype(np.int_)
+        return bbox, landmarks
+
+    def align_all(self, video_frames):
+        aligned = []
+        print(f'Affine transforming {len(video_frames)} faces...')
+        for frame in video_frames:
+            try:
+                aligned.append(self.image_processor.affine_transform(frame))
+            except RuntimeError as error:
+                if 'Face not detected' not in str(error):
+                    raise
+                aligned.append(None)
+        found = [i for i, item in enumerate(aligned) if item is not None]
+        if not found:
+            raise RuntimeError(f'{NO_FACE}: no face found in any of {len(video_frames)} frames')
+        if len(found) < len(aligned):
+            print(f'No face in {len(aligned) - len(found)}/{len(aligned)} frames; reusing the nearest detected alignment')
+            aligned = [item if item is not None else aligned[min(found, key=lambda j: abs(j - i))]
+                       for i, item in enumerate(aligned)]
+        faces, boxes, matrices = zip(*aligned)
+        return torch.stack(faces), list(boxes), list(matrices)
+
+    FaceDetector.__call__ = detect_small
+    LipsyncPipeline.affine_transform_video = align_all
+
 
 def main():
     parser = argparse.ArgumentParser()
@@ -52,6 +104,7 @@ def main():
     from latentsync.models.unet import UNet3DConditionModel
     from latentsync.pipelines.lipsync_pipeline import LipsyncPipeline
     from latentsync.whisper.audio2feature import Audio2Feature
+    tolerate_small_and_missing_faces()
     config = OmegaConf.load(upstream / 'configs/unet/stage2_512.yaml')
     dtype = torch.float16
     scheduler = DDIMScheduler.from_pretrained(str(upstream / 'configs'))

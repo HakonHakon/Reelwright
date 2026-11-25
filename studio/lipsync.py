@@ -12,6 +12,22 @@ from . import comfy, media, settings, store, workflows
 RETIME_VERSION = 'mci2'  # mci2: the takes fed to lip-sync are interpolated to the project rate too
 
 
+NO_FACE = 'REELWRIGHT_NO_FACE'  # marker printed by comfy_nodes/reelwright_lipsync/worker.py
+
+
+class NoFace(RuntimeError):
+    """The clip has no face LatentSync can find, so it cannot be lip-synced; callers keep the original."""
+
+
+def run_sync(client, workflow, cancel):
+    try:
+        return client.run(workflow, cancel=cancel)
+    except Exception as error:
+        if NO_FACE in str(error):
+            raise NoFace('no face found for lip-sync') from error
+        raise
+
+
 def to_project_rate(fps):
     return media.to_frame_rate(fps, 25)
 
@@ -61,7 +77,7 @@ def correct_clip(job, cfg, client, source, voice, destination, frames, width, he
     with tempfile.TemporaryDirectory(prefix='reelwright_clip_sync_') as work:
         video_name = client.upload(source, prefix + '.mp4')
         audio_name = client.upload(voice, prefix + '.wav')
-        result = client.run(workflows.lipsync_video(video_name, audio_name, **settings.lipsync_params(cfg)), cancel=lambda: job.cancel_flag)
+        result = run_sync(client, workflows.lipsync_video(video_name, audio_name, **settings.lipsync_params(cfg)), lambda: job.cancel_flag)
         if not result['videos']:
             raise RuntimeError('Lip-sync produced no video')
         rendered = str(Path(work) / 'model.mp4')
@@ -119,7 +135,12 @@ def render(job, sid, eid, timeline, audio_file, audio_offset=0, isolate_vocals=T
                         '-t', str(clip['duration']), '-ar', '16000', '-ac', '1', str(voice)])
             video_name = client.upload(str(source), f'lipsync_{token}_{i}.mp4')
             audio_name = client.upload(str(voice), f'lipsync_{token}_{i}.wav')
-            result = client.run(workflows.lipsync_video(video_name, audio_name, **settings.lipsync_params(cfg)), cancel=lambda: job.cancel_flag)
+            try:
+                result = run_sync(client, workflows.lipsync_video(video_name, audio_name, **settings.lipsync_params(cfg)), lambda: job.cancel_flag)
+            except NoFace:
+                result = None
+                job.say(f"{clip['shot_id']}: no face found for lip-sync; keeping the original clip")
+        if clip['sync'] and result is not None:
             if not result['videos']:
                 raise RuntimeError(f"{clip['shot_id']}: lip-sync produced no video")
             rendered = out / f'{i:03d}_model.mp4'

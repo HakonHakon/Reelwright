@@ -1860,9 +1860,12 @@ def job_takes(job, sid, eid, shot_ids=None, takes=None, force=False, engine_over
                 job.say(f"  lip-sync pass (LatentSync) on the speaker's face...")
                 info0 = media.probe(s["ffprobe"], path)
                 synced = os.path.splitext(path)[0] + "_ls.mp4"
-                lipsync.correct_clip(job, s, c, path, voice, synced, round(info0["video_duration"] * fps),
-                                     info0["width"], info0["height"], fps, f"studio_{eid}_{sh['id']}_ls")
-                raw_take, path = path, synced
+                try:
+                    lipsync.correct_clip(job, s, c, path, voice, synced, round(info0["video_duration"] * fps),
+                                         info0["width"], info0["height"], fps, f"studio_{eid}_{sh['id']}_ls")
+                    raw_take, path = path, synced
+                except lipsync.NoFace:
+                    job.say("  no face found for the lip-sync pass; keeping the take as rendered")
             info = media.probe(s["ffprobe"], path)
             flags = media.qc_video(path, seconds, info["duration"])
             spf = res["seconds"] / max(1, frames)

@@ -144,6 +144,12 @@ def test_environment_key_wins(s, monkeypatch):
     assert cloud.api_key(s, "openai") == "sk-from-env" and cloud.key_source(s, "openai") == "env"
 
 
+def test_chatgpt_plan_is_not_exposed_as_a_generic_render_picker(s, monkeypatch):
+    monkeypatch.setattr("studio.chatgpt_plan.status", lambda: {"status": "connected", "sharing": True})
+    assert cloud.get_conn(s, "chatgpt_plan")["type"] == "chatgpt_plan"
+    assert not any(item["conn"] == "chatgpt_plan" for item in cloud.choices(s, [])["text"])
+
+
 def test_llm_routes_planner_to_the_chosen_provider(s, monkeypatch):
     seen = {}
     monkeypatch.setattr(cloud, "chat_json", lambda s_, p, *a, **k: seen.update(p=p) or {"x": 1})
@@ -284,7 +290,10 @@ def test_outfit_reference_leads_and_drops_full_body_views(client):
 
 def test_ai_page_adds_a_connection_and_stores_its_key_privately(client):
     view = client.get("/api/ai").json()
-    assert [c["id"] for c in view["connections"]] == ["openai", "gemini", "claude", "codex", "claude_code", "fal"] and view["presets"]
+    assert [c["id"] for c in view["connections"]] == [
+        "openai", "gemini", "claude", "codex", "chatgpt_plan", "claude_code", "fal"
+    ] and view["presets"]
+    assert not any(choice["conn"] == "chatgpt_plan" for choice in view["choices"]["text"])
     conns = view["connections"] + [{"id": "openrouter", "name": "OpenRouter", "type": "openai_compatible",
                                     "base_url": "https://openrouter.ai/api/v1", "text_model": "some/model",
                                     "extra_models": "other/model, some/image-model"}]
@@ -423,6 +432,35 @@ def test_qwen2511_refs_pick_face_photos_and_share_three_slots(client, monkeypatc
     kinds = {n["class_type"] for n in wf.values()}
     assert {"FluxKontextMultiReferenceLatentMethod", "CFGNorm", "TextEncodeQwenImageEditPlus"} <= kinds
     assert "LoraLoaderModelOnly" not in kinds and wf["9"]["inputs"]["steps"] == 4 and wf["8"]["inputs"]["batch_size"] == 2
+
+
+def test_qwen2511_keeps_approved_character_reference_when_face_detector_cannot_detect_it(client, monkeypatch):
+    sid = client.post("/api/series", json={"name": "Dance"}).json()["id"]
+    child, child_photo, _ = _sheet_character(sid, "Child in the reference photos", [])
+    sonic = store.save_character(sid, {**store.new_character("Sonic", appearance="animated hedgehog"),
+                                       "id": ""}, bump=False)
+    sonic_path = os.path.join(store.char_dir(sid, sonic["id"]), "refs", "sonic.png")
+    os.makedirs(os.path.dirname(sonic_path), exist_ok=True)
+    with open(sonic_path, "wb") as output:
+        output.write(png())
+    sonic_photo = store.rel(sonic_path)
+    sonic["refs"] = [sonic_photo]
+    store.save_character(sid, sonic, bump=False)
+
+    monkeypatch.setattr(jobs, "_face_size", lambda rel: 0 if rel == sonic_photo else 120)
+    b = store.bible(sid)
+    shot = {"framing": "wide", "action": "Both characters dance.",
+            "characters": [{"id": child["id"]}, {"id": sonic["id"]}]}
+
+    refs = jobs._qwen2511_refs(shot, b)
+
+    assert [(character["name"], photo) for character, photo in refs] == [
+        ("Child in the reference photos", child_photo),
+        ("Sonic", sonic_photo),
+    ]
+    prompt = jobs.qwen2511_prompt(shot, b, refs)
+    assert "Image 2 is a photo of Sonic." in prompt
+    assert "Do not humanize or redesign animated or nonhuman characters." in prompt
 
 
 def test_pasted_threshold_is_higher_for_sources_that_draw_from_the_photo():

@@ -64,6 +64,12 @@ The Studio status panel shows whether VoiceStudio is reachable. On Linux the eng
 
 **AI models** in the sidebar connects OpenAI, Google Gemini or any OpenAI-compatible service (OpenRouter, Groq, DeepSeek, Mistral, xAI, Together, LM Studio …). A connection can write the bible draft, scenes and shots, check frames, and render first frames, character sheets and location plates from reference photos. Local Ollama remains the default. API keys come from the connection's environment variable, else `secrets.json` in the Studio data folder (owner-only); keys never appear in errors, logs or API responses.
 
+### Create with Assistant
+
+**AI assistant** accepts a written story brief, an optional MP3/video soundtrack and up to 12 reference photos. Reelwright creates a new project and episode, drafts characters and locations, plans scenes and shots, attaches the photos to the lead character, and places the soundtrack on the timeline. It does not start video or image renders automatically; review the generated plan first. If the soundtrack is shorter than the planned runtime, **Loop a shorter soundtrack** controls whether it repeats to fill the cut.
+
+On the **AI models** page, **Sign in with ChatGPT** can authorize eligible ChatGPT plan usage for Assistant text requests. Consent is explicit; model calls use the Responses API without storing responses. OAuth credentials stay in the operating system keyring; the account mapping is owner-only in the per-user Reelwright application-data directory, outside the project media server. Credentials are never sent to the browser or returned by the API. Sign-in and plan-funded Assistant requests are restricted to the computer hosting Studio; remote devices can still use other configured connections. Story text is sent only to the selected planner. Music and reference files are kept in the local project.
+
 Upload character portraits in the project's **Characters** pages, then assign those characters to shots. **First frames** supports uploaded images, reference-conditioned Qwen Image Edit, Flux with LoRAs and Z-Image. Review and pick candidates before generating takes.
 
 ![The current First frames tab with candidate review, upload, correction and selection controls](docs/img/frames-review.png)

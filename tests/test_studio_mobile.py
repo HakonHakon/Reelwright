@@ -43,6 +43,91 @@ def photo():
     return {'name': 'phone.jpg', 'mimeType': 'image/jpeg', 'buffer': data.getvalue()}
 
 
+def test_assistant_chat_turn_populates_story_for_project_creation(mobile_server):
+    base, _sid, _eid = mobile_server
+    with playwright.sync_playwright() as p:
+        browser = p.chromium.launch(headless=True)
+        page = browser.new_page(viewport={'width': 390, 'height': 844}, is_mobile=True, has_touch=True)
+        page.route('**/api/status', lambda route: route.fulfill(json={'comfy': False, 'comfy_host': 'local',
+                   'ollama_models': [], 'loras': [], 'missing': []}))
+        page.route('**/api/ai', lambda route: route.fulfill(json={
+            'connections': [], 'types': {}, 'presets': [], 'defaults': {'planner': 'ollama:qwen3.6', 'vision': 'ollama:qwen2.5vl'},
+            'labels': {'planner': 'Ollama planner', 'vision': 'Ollama vision'},
+            'choices': {'text': [{'ref': 'ollama:qwen3.6', 'label': 'Ollama · qwen3.6'}], 'image': []},
+            'chatgpt_plan': {'status': 'disconnected', 'sharing': False},
+        }))
+        page.route('**/api/chatgpt/status', lambda route: route.fulfill(json={'status': 'disconnected', 'sharing': False}))
+        page.route('**/api/models', lambda route: route.fulfill(json=[
+            {'engine': 'infinitetalk', 'id': 'infinitetalk', 'name': 'InfiniteTalk · local', 'available': True},
+        ]))
+        page.route('**/api/assistant/chat', lambda route: route.fulfill(json={
+            'reply': 'Great—here is a draft you can review.',
+            'story_draft': 'A musician walks through the rain and performs a confident final chorus.',
+            'project_name': 'Rain Notes', 'episode_title': 'The Hook', 'ready_to_build': True,
+        }))
+        page.goto(f'{base}/#/assistant')
+        playwright.expect(page.get_by_role('heading', name='Create with Assistant')).to_be_visible()
+        page.locator('#assistant-message').fill('A music video about a musician walking in rain.')
+        page.locator('#assistant-send').tap()
+        playwright.expect(page.locator('#assistant-story')).to_have_value(
+            'A musician walks through the rain and performs a confident final chorus.')
+        playwright.expect(page.locator('#assistant-build')).to_be_enabled()
+        browser.close()
+
+
+def test_ai_models_chatgpt_plan_sign_in_flow(mobile_server):
+    base, _sid, _eid = mobile_server
+    state = {"connected": False, "started": False}
+    ai_view = {
+        "connections": [{"id": "chatgpt_plan", "name": "ChatGPT plan", "type": "chatgpt_plan",
+                        "base_url": "https://api.openai.com/v1", "api_key_env": "", "text_model": "",
+                        "image_model": "", "max_refs": 0, "extra_models": "", "enabled": True,
+                        "key": "ChatGPT plan" if state["connected"] else ""}],
+        "types": {"chatgpt_plan": "ChatGPT plan (sign in)"}, "presets": [],
+        "defaults": {"planner": "ollama:qwen3.6", "vision": "ollama:qwen2.5vl"},
+        "labels": {"planner": "Ollama planner", "vision": "Ollama vision"},
+        "choices": {"text": [{"ref": "ollama:qwen3.6", "label": "Ollama · qwen3.6"}], "image": []},
+        "chatgpt_plan": {"status": "connected" if state["connected"] else "disconnected",
+                         "sharing": state["connected"], "identity": {"email": "user@example.test"} if state["connected"] else {},
+                             "profile_id": "profile-1" if state["connected"] else "",
+                             "profiles": [{"id": "profile-1", "label": "user@example.test", "sharing": True,
+                                           "status": "connected"}] if state["connected"] else []},
+    }
+    def current_ai():
+        return {
+            **ai_view,
+            "connections": [{**ai_view["connections"][0], "key": "ChatGPT plan" if state["connected"] else ""}],
+            "chatgpt_plan": {"status": "connected" if state["connected"] else "disconnected",
+                             "sharing": state["connected"],
+                             "identity": {"email": "user@example.test"} if state["connected"] else {},
+                             "profile_id": "profile-1" if state["connected"] else "",
+                             "profiles": [{"id": "profile-1", "label": "user@example.test", "sharing": True,
+                                           "status": "connected"}] if state["connected"] else []},
+        }
+    with playwright.sync_playwright() as p:
+        browser = p.chromium.launch(headless=True)
+        page = browser.new_page(viewport={"width": 1024, "height": 768})
+        page.route("**/api/status", lambda route: route.fulfill(json={"comfy": False, "comfy_host": "local",
+                   "ollama_models": [], "loras": [], "missing": []}))
+        page.route("**/api/ai", lambda route: route.fulfill(json=current_ai()))
+        page.route("**/api/chatgpt/status", lambda route: route.fulfill(json=current_ai()["chatgpt_plan"]))
+        page.route("**/api/chatgpt/connect", lambda route: (state.update(started=True) or route.fulfill(json={
+            "attempt_id": "attempt", "status": "pending", "authorization_url": "https://auth.openai.com/authorize",
+        })))
+        page.route("**/api/chatgpt/connect/attempt", lambda route: (state.update(connected=True) or route.fulfill(json={
+            "status": "connected", "error": "",
+        })))
+        page.route("**/api/chatgpt/models", lambda route: route.fulfill(json={"models": [{"slug": "gpt-test", "display_name": "GPT test"}]}))
+        page.route("https://auth.openai.com/**", lambda route: route.fulfill(status=200, body="Sign in mock"))
+        page.goto(f"{base}/#/ai")
+        button = page.get_by_role("button", name="Continue with ChatGPT")
+        playwright.expect(button).to_be_visible()
+        button.click()
+        playwright.expect(page.get_by_role("button", name="Reconnect selected account")).to_be_visible(timeout=5000)
+        assert state["started"] and state["connected"]
+        browser.close()
+
+
 def test_frames_identity_source_and_composition_preview(mobile_server, tmp_path):
     from studio import store
     base, sid, eid = mobile_server

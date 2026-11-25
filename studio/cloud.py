@@ -25,6 +25,7 @@ import requests
 from PIL import Image, ImageOps
 
 TYPES = {"openai": "OpenAI", "gemini": "Google Gemini", "anthropic": "Anthropic Claude", "codex": "ChatGPT app (Codex on this PC)",
+         "chatgpt_plan": "ChatGPT plan (sign in)",
          "claude_code": "Claude Code on this PC",
          "openai_compatible": "OpenAI-compatible"}
 DEFAULT_CONNECTIONS = [
@@ -42,6 +43,10 @@ DEFAULT_CONNECTIONS = [
     {"id": "codex", "name": "ChatGPT (Codex on this PC)", "type": "codex", "base_url": "http://localhost/codex",
      "api_key_env": "", "text_model": "gpt-6.1-sol", "image_model": "", "max_refs": 0, "extra_models": "",
      "enabled": True},
+    # Open-source Sign in with ChatGPT: the user explicitly authorizes plan usage in the browser.
+    {"id": "chatgpt_plan", "name": "ChatGPT plan (sign in)", "type": "chatgpt_plan",
+     "base_url": "https://api.openai.com/v1", "api_key_env": "", "text_model": "",
+     "image_model": "", "image_quality": "", "max_refs": 0, "extra_models": "", "enabled": True},
     # Claude through the Claude Code CLI, on the user's Claude subscription (no API key).
     {"id": "claude_code", "name": "Claude (Claude Code on this PC)", "type": "claude_code",
      "base_url": "http://localhost/claude-code", "api_key_env": "", "text_model": "opus", "image_model": "",
@@ -94,7 +99,11 @@ class CloudError(RuntimeError):
 def connections(s: dict) -> list[dict]:
     """The configured connections (defaults + user list), with legacy openai/gemini sections applied."""
     if s.get("ai_connections") is not None:
-        return copy.deepcopy(s["ai_connections"])
+        conns = copy.deepcopy(s["ai_connections"])
+        # The local sign-in connection is managed by its own account controls, not as an API-key preset.
+        if not any(c.get("id") == "chatgpt_plan" for c in conns if isinstance(c, dict)):
+            conns.append(copy.deepcopy(next(c for c in DEFAULT_CONNECTIONS if c["id"] == "chatgpt_plan")))
+        return conns
     conns = copy.deepcopy(DEFAULT_CONNECTIONS)
     for c in conns:                        # settings saved before connections existed
         legacy = s.get(c["id"])
@@ -137,6 +146,10 @@ def validate_connections(conns) -> list[dict]:
         if c["type"] not in TYPES:
             raise ValueError(f"{cid}: unknown type '{c['type']}'")
         url = str(c["base_url"] or "").strip().rstrip("/")
+        if c["type"] == "chatgpt_plan":
+            url = "https://api.openai.com/v1"
+            c["api_key_env"] = ""
+            c["image_model"] = ""
         p = urlparse(url)
         local = p.hostname in ("localhost", "127.0.0.1", "::1") or (p.hostname or "").endswith(".local")
         if p.scheme != "https" and not (p.scheme == "http" and local):
@@ -196,6 +209,8 @@ def api_key(s: dict, conn_id: str) -> str:
         c = get_conn(s, conn_id)
     except CloudError:
         return ""
+    if c["type"] == "chatgpt_plan":
+        return ""
     if c.get("api_key_env") and os.environ.get(c["api_key_env"]):
         return os.environ[c["api_key_env"]].strip()
     stored = _read_secrets().get(conn_id)
@@ -211,6 +226,12 @@ def key_source(s: dict, conn_id: str) -> str:
         c = get_conn(s, conn_id)
     except CloudError:
         return ""
+    if c["type"] == "chatgpt_plan":
+        try:
+            from . import chatgpt_plan
+            return "ChatGPT plan" if chatgpt_plan.status().get("sharing") else ""
+        except Exception:
+            return ""
     if c.get("api_key_env") and os.environ.get(c["api_key_env"]):
         return "env"
     return "saved" if api_key(s, conn_id) else ""
@@ -366,6 +387,10 @@ def choices(s: dict, ollama_models: list[str]) -> dict:
     for c in connections(s):
         if not c.get("enabled", True):
             continue
+        if c["type"] == "chatgpt_plan":
+            # Plan-funded inference is intentionally available only in the new
+            # local Assistant flow, not on every render/check action.
+            continue
         ready = bool(api_key(s, c["id"])) or _is_local(c)
         for m in dict.fromkeys([c.get("text_model")] + [x for x in _extras(c) if "image" not in x.lower()]):
             if m:
@@ -391,6 +416,12 @@ def chat_json(s: dict, conn_id: str, system: str, user: str, schema: dict,
         return _codex_chat(s, c, model, system, user, schema)
     if c["type"] == "claude_code":
         return _claude_code_chat(s, c, model, system, user, schema)
+    if c["type"] == "chatgpt_plan":
+        from . import chatgpt_plan
+        try:
+            return chatgpt_plan.chat_json(model, system, user, schema, images=images or [])
+        except chatgpt_plan.ChatGPTPlanError as exc:
+            raise CloudError(str(exc)) from exc
     return _openai_chat(s, c, model, system, user, schema, images or [], temperature)
 
 
@@ -698,6 +729,12 @@ def list_models(s: dict, conn_id: str) -> list[str]:
     c = get_conn(s, conn_id)
     if c["type"] in ("codex", "claude_code"):        # CLIs on this PC: no model listing endpoint
         return [m for m in [c.get("text_model"), *(c.get("extra_models") or "").split(",")] if m and m.strip()]
+    if c["type"] == "chatgpt_plan":
+        from . import chatgpt_plan
+        try:
+            return [m["slug"] for m in chatgpt_plan.list_models()]
+        except chatgpt_plan.ChatGPTPlanError as exc:
+            raise CloudError(str(exc)) from exc
     key = _need_key(s, c)
     if c["type"] == "anthropic":
         import anthropic

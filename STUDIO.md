@@ -285,6 +285,19 @@ This integration uses first frames only; end frames, local LoRAs and voice sampl
 not passed to MiniMax. Cancelling stops local polling; an already submitted cloud job
 may continue and incur charges.
 
+### Higgsfield MCP video generation
+
+On **Models**, select **Connect Higgsfield** and authorize the account in the browser
+tab that opens. The connected account's video models then appear in **Takes** and the
+project's engine list as **Higgsfield (cloud)**. A take uploads its approved first
+frame and motion prompt to Higgsfield, downloads the completed video into the episode,
+and records the remote job ID. OAuth tokens are stored in the owner-only
+`studio_data/secrets.json` file; disconnecting removes this connection. Higgsfield
+uses its own credits. The selected frame and prompt leave the local computer; audio
+generation is disabled, so use the episode's Cut timeline for its soundtrack. If a
+local Reelwright job is cancelled after Higgsfield accepts a render, the remote render
+may continue and may still consume credits.
+
 Face correction defaults to **Qwen Image Edit · every frame**. In First frames,
 **Correct face · Qwen** edits an existing image using its shot's uploaded character
 portrait. In Takes, **Correct faces** edits every decoded frame with Qwen and

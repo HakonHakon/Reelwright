@@ -3,6 +3,8 @@ ollama
 opencv-python
 Pillow
 requests
+PyJWT[crypto]>=2.10.0
+keyring>=25.6.0
 sv_ttk
 fastapi
 uvicorn

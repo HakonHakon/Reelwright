@@ -143,6 +143,46 @@ def shot_audio(cfg, episode, shot, row, seconds, path):
     return path
 
 
+def speaker_audio(cfg, episode, shot, row, speaker_id, seconds, path):
+    """One speaker's turn-timed dialogue, with silence throughout the other speaker's turns."""
+    speaker_shot = {**shot, "characters": [{"id": speaker_id}]}
+    speaker_row = {**row, "lines": [line for line in row["lines"] if line[0] == speaker_id]}
+    return shot_audio(cfg, episode, speaker_shot, speaker_row, seconds, path)
+
+
+def speaker_masks(image_path, characters, speaker_ids, directory):
+    """Create two white speaker regions (left/right halves) for InfiniteTalk's spatial attention masks."""
+    import cv2
+    import numpy as np
+    image = cv2.imread(image_path)
+    if image is None:
+        raise ValueError(f"Cannot read first frame for speaker masks: {image_path}")
+    height, width = image.shape[:2]
+    os.makedirs(directory, exist_ok=True)
+    by_id = {ch.get("id"): ch for ch in characters}
+    result = []
+    for index, speaker_id in enumerate(speaker_ids):
+        position = (by_id.get(speaker_id, {}).get("position") or "").lower()
+        if position in ("left", "left side", "screen left"):
+            side = "left"
+        elif position in ("right", "right side", "screen right"):
+            side = "right"
+        else:
+            # Character order in a two-person frame defaults to left-to-right.
+            side = "left" if index == 0 else "right"
+        mask = np.zeros((height, width), dtype=np.uint8)
+        split = width // 2
+        if side == "left":
+            mask[:, :split] = 255
+        else:
+            mask[:, split:] = 255
+        path = os.path.join(directory, f"speaker_{index + 1}_mask.png")
+        if not cv2.imwrite(path, mask):
+            raise RuntimeError(f"Could not write speaker mask: {path}")
+        result.append(path)
+    return result
+
+
 def dialogue_track(cfg, episode, shot, row, seconds, path):
     """Every voiced line of the shot at its place (on-screen and off-screen speakers), for the take's sound."""
     speakers = [{"id": x[0]} for x in row["lines"]]

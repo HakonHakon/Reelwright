@@ -1,7 +1,7 @@
 // Reelwright - episode views: story, shots, frames, animatic, takes, cut.
 "use strict";
 
-const TABS = [["story", "1. Story", null, "Story"], ["shots", "2. Shot list", "shots", "Shots"], ["frames", "3. First frames", "frames", "Frames"],
+const TABS = [["story", "1. Story", null, "Story"], ["shots", "2. Shot list", "shots", "Shots"], ["frames", "3. Multi-shot video", "frames", "Create"],
   ["animatic", "4. Animatic", "animatic", "Animatic"], ["previz", "5. Previz", "previz", "Previz"], ["takes", "6. Takes", "takes", "Takes"], ["cut", "7. Cut", null, "Cut"]];
 const FRAMINGS = ["extreme wide", "wide", "full", "medium wide", "medium", "medium close-up", "close-up", "extreme close-up", "over-the-shoulder", "two-shot", "insert"];
 const POSITIONS = ["left", "right", "center", "background", "foreground"];
@@ -54,6 +54,7 @@ async function viewEpisode(view, sid, eid, tab) {
     const run = async () => {
       let fresh;
       try { fresh = await GET(ctx.base); } catch { return route(); }
+      if (App.dirty) return;  // Keep prompt and cast edits in the multi-shot composer until the user saves them.
       const old = ctx.e;
       if (fresh.shots.length !== old.shots.length || fresh.shots.some((s, i) => s.id !== old.shots[i].id)) return route();  // shots added or removed
       const changed = fresh.shots.filter((s, i) => JSON.stringify(s) !== JSON.stringify(old.shots[i])).map((s) => s.id);
@@ -123,6 +124,7 @@ async function tabStory(el, ctx) {
       <textarea id="story" class="story-text">${esc(e.story)}</textarea>
       <div class="row story-save"><button id="save">Save</button><span class="muted small" id="story-count"></span></div>
     </div>
+    ${e.source_video_analysis?.source ? `<div class="card"><b>Analyzed source video</b><p class="muted small">${esc(e.source_video_analysis.filename || "Source video")}${e.source_video_analysis.video?.durationSeconds ? ` · ${fmtDur(e.source_video_analysis.video.durationSeconds)}` : ""}</p><a class="btn" href="${media(e.source_video_analysis.source)}" download>Download source video</a></div>` : ""}
     <div class="card story-flow">
       <div class="flow-steps">
         <button class="${e.scenes.length ? "" : "primary"}" id="plan-cards" title="Story spine (theme, arcs, setups and payoffs, continuity) and one card per scene">1. Write spine and scene cards</button>
@@ -184,6 +186,67 @@ function textToDlg(t) {
     if (m && m[2].trim()) d.emotion = m[2].trim();
     return d;
   });
+}
+
+function entityMentionPicker(root, entities, onChoose) {
+  const menu = document.createElement("div");
+  menu.className = "entity-mention-menu";
+  menu.hidden = true;
+  document.body.append(menu);
+  let target = null, range = null, matches = [], active = 0;
+  const close = () => { menu.hidden = true; target = null; range = null; };
+  const update = (field) => {
+    if (!field || field.tagName !== "TEXTAREA") return close();
+    const caret = field.selectionStart, before = field.value.slice(0, caret);
+    const found = before.match(/(^|\s)@([\w-]*)$/u);
+    if (!found) return close();
+    target = field;
+    range = { start: caret - found[2].length - 1, end: caret };
+    const query = found[2].toLocaleLowerCase();
+    matches = entities().filter((item) => {
+      const name = String(item.name || "").toLocaleLowerCase(), id = String(item.id || "").toLocaleLowerCase();
+      return !query || name.includes(query) || id.includes(query);
+    }).slice(0, 10);
+    if (!matches.length) return close();
+    active = 0;
+    menu.innerHTML = matches.map((item, i) => `<button type="button" class="entity-mention-option ${i === active ? "active" : ""}" data-mention-index="${i}"><span>${esc(item.name)}</span><small>${item.kind === "character" ? "Character" : "Location"}</small></button>`).join("");
+    const rect = field.getBoundingClientRect();
+    menu.style.left = `${Math.max(8, Math.min(rect.left, innerWidth - 300))}px`;
+    menu.style.top = `${Math.min(rect.bottom + 4, innerHeight - 220)}px`;
+    menu.hidden = false;
+  };
+  const choose = (index) => {
+    if (!target || !range || !matches[index]) return;
+    const field = target, item = matches[index];
+    const token = /^[\w-]+$/u.test(item.name) ? item.name : item.id;
+    const next = `${field.value.slice(0, range.start)}@${token} ${field.value.slice(range.end)}`;
+    const caret = range.start + token.length + 2;
+    field.value = next;
+    field.setSelectionRange(caret, caret);
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+    close();
+    onChoose(item, field, caret);
+  };
+  root.addEventListener("input", (ev) => { if (ev.target.matches("[data-entity-mentions]")) update(ev.target); });
+  root.addEventListener("click", (ev) => { if (ev.target.matches("[data-entity-mentions]")) update(ev.target); });
+  root.addEventListener("keydown", (ev) => {
+    if (ev.target !== target || menu.hidden) return;
+    if (ev.key === "ArrowDown" || ev.key === "ArrowUp") {
+      ev.preventDefault(); active = (active + (ev.key === "ArrowDown" ? 1 : matches.length - 1)) % matches.length;
+      menu.querySelectorAll(".entity-mention-option").forEach((button, i) => button.classList.toggle("active", i === active));
+    } else if (ev.key === "Enter" || ev.key === "Tab") { ev.preventDefault(); choose(active); }
+    else if (ev.key === "Escape") close();
+  });
+  menu.addEventListener("mousedown", (ev) => {
+    const button = ev.target.closest("[data-mention-index]");
+    if (button) { ev.preventDefault(); choose(+button.dataset.mentionIndex); }
+  });
+  document.addEventListener("click", (ev) => { if (!menu.contains(ev.target) && !root.contains(ev.target)) close(); });
+}
+
+function projectMentionEntities(ctx) {
+  return [...Object.entries(ctx.chars || {}).map(([id, item]) => ({ kind: "character", id, name: item.name || id })),
+    ...Object.entries(ctx.locs || {}).map(([id, item]) => ({ kind: "location", id, name: item.name || id }))];
 }
 
 async function tabShots(el, ctx) {
@@ -334,13 +397,14 @@ async function tabShots(el, ctx) {
             ${f("Location", known("location_id", i, sh.location_id, locIds, locIds.map((l) => ctx.locs[l]?.name || l)))}
             ${f("Time of day", known("time_of_day", i, sh.time_of_day || todValues(sh)[0], todValues(sh)))}
             ${f("Characters", castEditor(sh, i), "span2")}
-            ${f("Action", `<textarea data-i="${i}" data-f="action" rows="3">${esc(sh.action)}</textarea>`, "span2 tall")}
+            ${f("Action", `<textarea data-i="${i}" data-f="action" data-entity-mentions rows="3" placeholder="Use @ to mention a project character or location">${esc(sh.action)}</textarea>`, "span2 tall")}
             ${f("Dialogue", dlgEditor(sh, i), "span2")}
             ${f("Sound", `<input data-i="${i}" data-f="sound" value="${esc(sh.sound)}" placeholder="sound" list="shot-sounds">`, "span2")}
             ${f(`Duration ${sh.duration_locked ? `<button class="link" data-unlock="${i}" title="Locked - click to auto-compute">🔒 locked</button>` : ""}`, `<input data-i="${i}" data-f="duration_s" type="number" step="0.1" value="${Math.round((+sh.duration_s || 0) * 100) / 100}" aria-label="Duration in seconds">`)}
             ${f("Start", sel("start_mode", i, sh.start_mode, ["new", "punch_in", "reuse", "chain"], ["New frame (master)", "Punch-in from scene master", "Reuse master angle", "Chain: last frame of prev take"]))}
             ${f("Frame source", sel("frame_source", i, sh.frame_source, frameSourceValues(sh.frame_source), frameSourceValues(sh.frame_source).map((v) => v ? sourceLabel(v) : "Inherit (" + sourceLabel(sh._source) + ")")))}
             ${f("Video engine", sel("engine", i, sh.engine, ["", ...VIDEO_ENGINES], ["Project default", ...VIDEO_ENGINES.map(x => ENGINE_NAMES[x])]))}
+            ${f("Speaking face · InfiniteTalk", sel("face", i, typeof sh.face === "string" ? sh.face : "", ["", ...(sh.characters || []).map(ch => ch.id)], ["Auto (one speaker)", ...(sh.characters || []).map(ch => charName(ctx, ch.id))]))}
           </div>
           <details class="sr-blocking"><summary>First-frame blocking${sh.first_frame ? " · planned" : " · legacy prompt"}</summary>
             ${sh.first_frame ? `<p class="muted small">The opening instant controls the still image. Action describes what happens afterward. Each character appears once in the declared zone.</p>
@@ -350,6 +414,7 @@ async function tabShots(el, ctx) {
             <label>Required details · one per line</label><textarea data-i="${i}" data-f="first_frame.constraints" rows="3">${esc(sh.first_frame.constraints.join("\n"))}</textarea>`
             : `<p class="muted small">This shot uses a legacy prompt. Re-plan the scene to create explicit camera, position, gaze, prop and visibility plans.</p>`}
           </details>
+          ${sh.source_analysis ? `<details class="sr-prompts"><summary>Source video analysis · full shot properties</summary><pre class="prompt">${esc(JSON.stringify(sh.source_analysis, null, 2))}</pre></details>` : ""}
           <details class="sr-prompts"><summary>Prompts${sh.image_prompt_override || sh.motion_prompt_override ? " (overridden)" : ""}</summary>
             <label>Image prompt (auto)</label><pre class="prompt">${esc(sh._image_prompt)}</pre>
             <label>Extra for image${sh.first_frame ? " · edit the blocking plan instead" : ""}</label><input data-i="${i}" data-f="image_prompt_extra" value="${esc(sh.image_prompt_extra)}" ${sh.first_frame ? "disabled" : ""}>
@@ -368,6 +433,25 @@ async function tabShots(el, ctx) {
     if (jump) jump.onchange = () => { const h = document.getElementById("scene-" + jump.value); jump.value = ""; if (h) h.scrollIntoView({ behavior: "smooth", block: "start" }); };
   };
   render();
+  entityMentionPicker(el, () => projectMentionEntities(ctx), (item, field, caret) => {
+    const index = +field.dataset.i, sh = shots[index];
+    if (!sh) return;
+    if (item.kind === "character") {
+      sh.characters ||= [];
+      if (!sh.characters.some((entry) => entry.id === item.id)) {
+        const ch = ctx.chars[item.id];
+        sh.characters.push({ id: item.id, position: "center", outfit: ch?.default_outfit || Object.keys(ch?.outfits || {})[0] || "default" });
+        syncCast(sh);
+      }
+    } else {
+      sh.location_id = item.id;
+      const variants = Object.keys(ctx.locs[item.id]?.variants || {});
+      if (variants.length && !variants.includes(sh.time_of_day)) sh.time_of_day = variants[0];
+    }
+    App.dirty = true; render();
+    const next = el.querySelector(`[data-i="${index}"][data-f="action"]`);
+    if (next) { next.focus(); next.setSelectionRange(caret, caret); }
+  });
   const payload = () => shots.map((sh) => {
     const out = { ...sh };
     delete out._camera_custom;
@@ -613,10 +697,104 @@ function framesStatus(ctx) {
 
 async function tabFrames(el, ctx) {
   const shots = ctx.e.shots;
+  let activeShotId = shots[0]?.id || "";
+  let composerDirty = false;
   const needs = shots.filter((s) => s.start_mode !== "chain" && s.frame.selected == null).length;
+  const aspectOf = () => {
+    const v = ctx.e._settings.video || {};
+    const current = ctx.e.style_override?.aspect || ctx.e.reference_rebuild?.style_override?.aspect || ctx.d.bible.style?.aspect;
+    if (["16:9", "9:16", "1:1", "4:5", "4:3", "3:4"].includes(current)) return current;
+    const ratio = (+v.width || 16) / (+v.height || 9);
+    return ratio > 1.6 ? "16:9" : ratio > 1.2 ? "4:3" : ratio < 0.75 ? "9:16" : ratio < 0.9 ? "4:5" : ratio < 1.15 ? "1:1" : "3:4";
+  };
+  const resolutionOf = () => (Math.max(ctx.e._settings.video?.width || 0, ctx.e._settings.video?.height || 0) >= 1200 ? "720p" : "standard");
+  const cleanShots = () => shots.map((shot) => {
+    const out = { ...shot };
+    Object.keys(out).filter((key) => key.startsWith("_")).forEach((key) => delete out[key]);
+    return out;
+  });
+  const saveComposer = async () => {
+    const updated = await PUT(`${ctx.base}/shots`, cleanShots());
+    shots.splice(0, shots.length, ...updated.shots);
+    composerDirty = false;
+    App.dirty = false;
+    toast("Shot prompts and elements saved.");
+    reload();
+  };
+  const syncComposerCast = (shot) => {
+    if (!shot.first_frame) return;
+    const ids = (shot.characters || []).map((c) => c.id);
+    const previous = Object.fromEntries((shot.first_frame.subjects || []).map((s) => [s.id, s]));
+    shot.first_frame.subjects = ids.map((id) => previous[id] || {
+      id, position: "center", depth: "midground", space: "inside", zone: "center of frame", pose: "standing",
+      facing: "toward camera", gaze_target: "camera", gaze_direction: "forward", expression: "neutral",
+      visibility: "full_body", wardrobe_state: "as dressed",
+    });
+    const valid = new Set([...ids, ...(shot.first_frame.props || []).map((p) => p.id), "camera", "offscreen"]);
+    for (const subject of shot.first_frame.subjects) if (!valid.has(subject.gaze_target)) subject.gaze_target = "camera";
+    for (const prop of shot.first_frame.props || []) if (prop.holder !== "none" && !ids.includes(prop.holder)) prop.holder = "none";
+  };
+  const shotLabel = (_shot, index) => `Shot ${index + 1}`;
+  const renderComposer = () => {
+    const root = $("#ms-composer", el);
+    if (!root) return;
+    const index = Math.max(0, shots.findIndex((shot) => shot.id === activeShotId));
+    const shot = shots[index];
+    if (!shot) { root.innerHTML = `<div class="card ms-empty"><p class="muted">Add a shot to begin your sequence.</p><button type="button" class="primary" data-ms-add>＋ Add shot</button></div>`; return; }
+    activeShotId = shot.id;
+    const selected = shot.frame?.selected != null ? shot.frame.candidates?.[shot.frame.selected] : null;
+    const characters = Object.entries(ctx.chars || {});
+    const locations = Object.entries(ctx.locs || {});
+    const activeCharacters = new Set((shot.characters || []).map((ch) => ch.id));
+    const activeLoc = shot.location_id || "";
+    const thumbs = (shot.frame?.candidates || []).map((candidate, k) => `<button class="ms-candidate ${shot.frame.selected === k ? "selected" : ""}" data-pick="${k}" data-shot="${esc(shot.id)}" title="${shot.frame.selected === k ? "Selected first frame" : "Use as first frame"}"><img src="${media(candidate.file)}" alt="First frame candidate ${k + 1}" loading="lazy"><span>${shot.frame.selected === k ? "Selected" : `Frame ${k + 1}`}</span></button>`).join("");
+    const charCards = characters.map(([id, ch]) => {
+      const thumb = charThumb(ch), on = activeCharacters.has(id);
+      return `<button type="button" class="ms-element ${on ? "active" : ""}" data-ms-char="${esc(id)}" aria-pressed="${on}">${thumb ? `<img src="${thumb}" alt="" loading="lazy">` : `<span class="ms-element-ph">${esc((ch.name || id).slice(0, 1))}</span>`}<span>${esc(ch.name || id)}</span></button>`;
+    }).join("");
+    const locCards = locations.map(([id, loc]) => {
+      const thumb = locThumb(loc), on = activeLoc === id;
+      return `<button type="button" class="ms-element ${on ? "active" : ""}" data-ms-location="${esc(id)}" aria-pressed="${on}">${thumb ? `<img src="${thumb}" alt="" loading="lazy">` : `<span class="ms-element-ph">${esc((loc.name || id).slice(0, 1))}</span>`}<span>${esc(loc.name || id)}</span></button>`;
+    }).join("");
+    const aspect = aspectOf(), resolution = resolutionOf();
+    const outputDims = { standard: { "16:9": "1024 × 576", "9:16": "576 × 1024", "1:1": "1024 × 1024", "4:5": "800 × 1000", "4:3": "1024 × 768", "3:4": "768 × 1024" },
+      "720p": { "16:9": "1280 × 720", "9:16": "720 × 1280", "1:1": "1280 × 1280", "4:5": "1024 × 1280", "4:3": "1280 × 960", "3:4": "960 × 1280" } };
+    const standardValue = outputDims.standard[aspect], hdValue = outputDims["720p"][aspect];
+    root.innerHTML = `
+      <div class="ms-topline"><div><p class="eyebrow">MULTI-SHOT VIDEO</p><h2>Build the sequence</h2><p class="muted small">Describe each shot, cast project elements, then choose its opening and ending frames.</p></div>
+        <a class="ms-link-button" href="#/s/${ctx.sid}/e/${ctx.eid}/shots">Detailed shot controls</a></div>
+      <div class="ms-shot-tabs" role="tablist" aria-label="Shots">
+        ${shots.map((s, i) => `<button type="button" role="tab" aria-selected="${s.id === activeShotId}" class="${s.id === activeShotId ? "on" : ""}" data-ms-shot="${esc(s.id)}">${esc(shotLabel(s, i))}</button>`).join("")}
+        <button type="button" class="ms-add-shot" data-ms-add>＋ Add shot</button>
+      </div>
+      <section class="ms-prompt card">
+        <label for="ms-action">Prompt · ${esc(shotLabel(shot, index))}</label>
+        <textarea id="ms-action" data-ms-action data-entity-mentions placeholder="Define this shot. Type @ to mention a character or location." rows="4">${esc(shot.action || "")}</textarea>
+        <div class="ms-prompt-meta"><span class="muted small">${esc(shot.framing || "medium")} · ${esc(shot.camera || "camera not set")} · ${fmtDur(shot.duration_s)}</span><button type="button" data-ms-save>Save prompt &amp; elements</button></div>
+      </section>
+      <section class="ms-elements card"><div class="ms-section-head"><div><h3>Elements</h3><p class="muted small">Tap a character to add or remove it. Choose a location for this shot.</p></div><a href="#/s/${ctx.sid}/style">Manage</a></div>
+        <div class="ms-element-strip">${locCards}${charCards || `<span class="muted small">Add characters in the project bible.</span>`}</div>
+      </section>
+      <section class="ms-frames card"><div class="ms-section-head"><div><h3>Frames</h3><p class="muted small">The first frame anchors the shot. Add an optional end frame to guide its final image.</p></div><span class="chip ${selected ? "good" : "warn"}">${selected ? "First frame selected" : shot.start_mode === "chain" ? "Continues previous take" : "First frame needed"}</span></div>
+        <div class="ms-frame-slots">
+          <label class="ms-frame-slot ${selected ? "has-image" : ""}">${selected ? `<img src="${media(selected.file)}" alt="Selected first frame">` : `<span class="ms-frame-empty"><b>＋</b><span>First frame</span><small>Upload or generate options</small></span>`}
+            <span class="ms-frame-label">First frame</span><input type="file" accept="image/*,.heic,.heif" data-upframe="${esc(shot.id)}" aria-label="Upload first frame for ${esc(shot.id)}"></label>
+          <label class="ms-frame-slot ${shot.end_frame ? "has-image" : ""}">${shot.end_frame ? `<img src="${media(shot.end_frame)}" alt="Selected end frame">` : `<span class="ms-frame-empty"><b>＋</b><span>Last frame</span><small>Optional ending image</small></span>`}
+            <span class="ms-frame-label">Last frame</span><input type="file" accept="image/*,.heic,.heif" data-upend="${esc(shot.id)}" aria-label="Upload end frame for ${esc(shot.id)}"></label>
+        </div>
+        ${thumbs ? `<div class="ms-candidates" aria-label="First frame candidates">${thumbs}</div>` : ""}
+        ${shot.start_mode === "chain" ? `<p class="muted small">This shot uses the previous take’s last frame as its opening image.</p>` : ""}
+      </section>
+      <section class="ms-output card"><div><h3>Output</h3><p class="muted small">These settings apply to this episode.</p></div>
+        <label>Aspect ratio<select id="ms-aspect"><option value="16:9" ${aspect === "16:9" ? "selected" : ""}>Widescreen (16:9)</option><option value="9:16" ${aspect === "9:16" ? "selected" : ""}>Portrait (9:16)</option><option value="1:1" ${aspect === "1:1" ? "selected" : ""}>Square (1:1)</option><option value="4:5" ${aspect === "4:5" ? "selected" : ""}>Portrait (4:5)</option><option value="4:3" ${aspect === "4:3" ? "selected" : ""}>Classic landscape (4:3)</option><option value="3:4" ${aspect === "3:4" ? "selected" : ""}>Portrait (3:4)</option></select></label>
+        <label>Resolution<select id="ms-resolution"><option value="standard" ${resolution === "standard" ? "selected" : ""}>Standard (${esc(standardValue)})</option><option value="720p" ${resolution === "720p" ? "selected" : ""}>HD · ${esc(hdValue)}</option></select></label>
+        <button class="primary ms-generate" type="button" data-ms-generate>${selected || shot.start_mode === "chain" ? "Generate video take" : "Generate first frame"}</button>
+      </section>`;
+  };
   el.innerHTML = `
+    <div id="ms-composer"></div>
     ${!ctx.e.gates.shots ? `<div class="notice">The shot list isn't approved yet. You can still render frames, but edits to shots later will mark them stale.</div>` : ""}
-    <div class="toolbar">
+    <details class="ms-library"><summary>All frames &amp; advanced tools</summary><div class="toolbar">
       <div class="tb-group">
         <button class="${needs ? "primary" : ""}" id="render-missing" ${needs ? "" : "disabled title=\"Every shot already has a frame\""}>Render missing frames</button>
         <select id="src-override" aria-label="Frame source"><option value="">Per-shot source</option><option value="flux_lora">Force Flux + LoRA</option><option value="zimage">Force Z-Image</option><option value="qwen_refs">Force Z-Image + Qwen identity</option><option value="qwen_2511">Force Qwen 2511 from photos</option>${imageOptions("Force ")}</select>
@@ -632,9 +810,30 @@ async function tabFrames(el, ctx) {
     <p class="status-line">${framesStatus(ctx).html}</p>
     <p class="muted small">Z-Image + Qwen identity: Z-Image Turbo composes the shot from text, then Qwen Edit applies the reference faces while preserving pose, gaze and framing.</p>
     <div class="list-bar"><button data-fold-all="1">${foldAllLabel("frames")}</button><label class="row small" style="margin:0"><input type="checkbox" id="only-needs"> Only shots that still need a frame</label></div>
-    <div id="frames-list">${shots.map((sh) => frameCard(ctx, sh)).join("")}</div>`;
+    <div id="frames-list">${shots.map((sh) => frameCard(ctx, sh)).join("")}</div></details>`;
+  renderComposer();
+  entityMentionPicker(el, () => projectMentionEntities(ctx), (item, _field, caret) => {
+    const shot = shots.find((s) => s.id === activeShotId);
+    if (!shot) return;
+    if (item.kind === "character") {
+      shot.characters ||= [];
+      if (!shot.characters.some((entry) => entry.id === item.id)) {
+        const ch = ctx.chars[item.id];
+        shot.characters.push({ id: item.id, position: "center", outfit: ch?.default_outfit || Object.keys(ch?.outfits || {})[0] || "default" });
+        syncComposerCast(shot);
+      }
+    } else {
+      shot.location_id = item.id;
+      const variants = Object.keys(ctx.locs[item.id]?.variants || {});
+      if (variants.length && !variants.includes(shot.time_of_day)) shot.time_of_day = variants[0];
+    }
+    App.dirty = true; composerDirty = true; renderComposer();
+    const next = $("#ms-action", el);
+    if (next) { next.focus(); next.setSelectionRange(caret, caret); }
+  });
   ctx.repaint = (ids) => {
     repaintCards($("#frames-list", el), ctx, ids, frameCard);
+    renderComposer();
     const s = framesStatus(ctx), b = $("#render-missing", el);
     $(".status-line", el).innerHTML = s.html; b.disabled = !s.needs; b.className = s.needs ? "primary" : ""; b.title = s.needs ? "" : "Every shot already has a frame";
   };
@@ -650,8 +849,44 @@ async function tabFrames(el, ctx) {
     toast(`Matched ${r.matched.length}${r.skipped.length ? `, skipped ${r.skipped.join(", ")}` : ""}`); reload();
   };
   el.onclick = async (ev) => {
+    const ms = ev.target.closest("[data-ms-shot], [data-ms-add], [data-ms-char], [data-ms-location], [data-ms-save], [data-ms-generate]");
+    if (ms?.dataset.msShot) { activeShotId = ms.dataset.msShot; renderComposer(); return; }
+    if (ms?.dataset.msChar) {
+      const shot = shots.find((s) => s.id === activeShotId), id = ms.dataset.msChar;
+      if (!shot) return;
+      const at = (shot.characters || []).findIndex((c) => c.id === id);
+      if (at >= 0) shot.characters.splice(at, 1);
+      else { const ch = ctx.chars[id]; (shot.characters ||= []).push({ id, position: "center", outfit: ch?.default_outfit || Object.keys(ch?.outfits || {})[0] || "default" }); }
+      syncComposerCast(shot); App.dirty = true; composerDirty = true; renderComposer(); return;
+    }
+    if (ms?.dataset.msLocation) {
+      const shot = shots.find((s) => s.id === activeShotId), id = ms.dataset.msLocation;
+      if (!shot) return;
+      shot.location_id = id;
+      const variants = Object.keys(ctx.locs[id]?.variants || {});
+      if (variants.length && !variants.includes(shot.time_of_day)) shot.time_of_day = variants[0];
+      App.dirty = true; composerDirty = true; renderComposer(); return;
+    }
+    if (ms?.hasAttribute("data-ms-add")) {
+      const prev = shots.at(-1), location_id = prev?.location_id || Object.keys(ctx.locs)[0] || "";
+      const variants = Object.keys(ctx.locs[location_id]?.variants || {});
+      shots.push({ id: "", scene_id: prev?.scene_id || ctx.e.scenes[0]?.id || "S01", location_id, framing: "medium", camera: "", characters: [], action: "", dialogue: [], sound: "", action_seconds: 3, duration_s: 0, duration_locked: false, start_mode: "new", frame_source: "", engine: "", time_of_day: prev?.time_of_day || variants[0] || "", end_frame: "", first_frame: null, frame: { candidates: [], selected: null, locked: false, bible_sig: "" }, takes: { items: [], selected: null, locked: false, trim_in: 0, trim_out: 0 } });
+      activeShotId = ""; App.dirty = true; composerDirty = true;
+      const created = await PUT(`${ctx.base}/shots`, cleanShots());
+      shots.splice(0, shots.length, ...created.shots); activeShotId = shots.at(-1)?.id || ""; App.dirty = false; composerDirty = false;
+      await reload(); return;
+    }
+    if (ms?.hasAttribute("data-ms-save")) { await saveComposer(); return; }
+    if (ms?.hasAttribute("data-ms-generate")) {
+      const shot = shots.find((s) => s.id === activeShotId); if (!shot) return;
+      if (App.dirty) await saveComposer();
+      if (shot.frame?.selected == null && shot.start_mode !== "chain") startJob(`${ctx.base}/frames`, { shot_ids: [shot.id], force: true, source: "", check_model: checker() });
+      else startJob(`${ctx.base}/takes`, { shot_ids: [shot.id], takes: 1 });
+      return;
+    }
     if (foldClick(ev, el, ctx, "frames", $("#frames-list", el), frameCard)) return;
-    const t = ev.target, ds = t.dataset;
+    const t = ev.target.closest("[data-pick], [data-zoom], [data-gate], [data-lock], [data-clearend], [data-render], [data-qwenface], [data-refine], [data-asend]") || ev.target, ds = t.dataset;
+    if (composerDirty && t.matches("[data-pick], [data-rm], [data-gate], [data-lock], [data-clearend], [data-render], [data-qwenface], [data-refine], [data-asend]")) await saveComposer();
     if (ds.zoom) zoom(ds.zoom);
     if (t.classList.contains("shot-desc")) t.classList.toggle("open");
     if (ds.gate) setGate(ctx, ds.gate, ds.val === "1");
@@ -664,10 +899,25 @@ async function tabFrames(el, ctx) {
     if (ds.clearend && ds.shot) { await POST(`${ctx.base}/shots/${ds.shot}/frame`, { clear_end: true }); reload(); }
     if (ds.asend && ds.shot) { await POST(`${ctx.base}/shots/${ds.shot}/frame`, { set_end: ds.asend }); toast("Set as end frame."); reload(); }
   };
-  el.onchange = (ev) => {
+  el.onchange = async (ev) => {
     const t = ev.target;
-    if (t.dataset.upframe) { const f = t.files[0]; if (f) uploadFrame(ctx, t.dataset.upframe, f, false); t.value = ""; }
-    if (t.dataset.upend) { const f = t.files[0]; if (f) uploadFrame(ctx, t.dataset.upend, f, true); t.value = ""; }
+    if (t.dataset.upframe) { const f = t.files[0]; if (f) { if (composerDirty) await saveComposer(); uploadFrame(ctx, t.dataset.upframe, f, false); } t.value = ""; }
+    if (t.dataset.upend) { const f = t.files[0]; if (f) { if (composerDirty) await saveComposer(); uploadFrame(ctx, t.dataset.upend, f, true); } t.value = ""; }
+    if (t.id === "ms-aspect" || t.id === "ms-resolution") {
+      const aspect = $("#ms-aspect").value, resolution = $("#ms-resolution").value;
+      if (composerDirty) await saveComposer();
+      PUT(`${ctx.base}/output`, { aspect, resolution }).then((updated) => {
+      const freshShots = updated.shots || [];
+      Object.assign(ctx.e, updated); ctx.e.shots = shots; shots.splice(0, shots.length, ...freshShots); App.dirty = composerDirty; renderComposer(); toast("Episode output settings saved.");
+      }).catch((error) => { App.dirty = composerDirty; renderComposer(); toast(error.message || "Could not save output settings.", true); });
+    }
+  };
+  el.oninput = (ev) => {
+    const t = ev.target;
+    if (t.id === "ms-action") {
+      const shot = shots.find((s) => s.id === activeShotId);
+      if (shot) { shot.action = t.value; App.dirty = true; composerDirty = true; }
+    }
   };
   App.refreshers.push(reload);
 }

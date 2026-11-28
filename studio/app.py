@@ -20,8 +20,10 @@ from PIL import Image
 from . import comfy as comfy_mod
 from . import assistant, beats, blocking, chatgpt_plan, claude_bridge, cloud, dialogue, higgsfield, jobs, llm, media, planner, prompts, store, providers, timeline, voices, blender
 from . import settings as settings_mod
+from . import shotparser_import
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+SHOT_PARSER_URL = os.environ.get("SHOT_PARSER_URL", "http://127.0.0.1:8765").rstrip("/")
 app = FastAPI(title="Reelwright")
 app.mount("/static", StaticFiles(directory=os.path.join(HERE, "static")), name="static")
 
@@ -30,8 +32,9 @@ EDITABLE_SHOT_FIELDS = {
     "sound", "action_seconds", "duration_s", "duration_locked", "start_mode", "frame_source", "engine",
     "video_model", "image_prompt_extra", "motion_prompt_extra", "image_prompt_override", "motion_prompt_override", "notes",
     "cover", "cutaway", "cue_line", "frame_from", "post_sync", "face",
-    "first_frame", "screen_text",
+    "first_frame", "screen_text", "source_analysis", "source_video_props",
 }
+
 
 
 def _s():
@@ -701,7 +704,34 @@ def ai_test(conn_id: str, request: Request, body: dict = Body(default={})):
 
 @app.get("/api/jobs")
 def list_jobs():
-    return jobs.QUEUE.list()
+    local_jobs = jobs.QUEUE.list()
+    try:
+        response = requests.get(f"{SHOT_PARSER_URL}/api/jobs", timeout=1.5)
+        response.raise_for_status()
+        shotparser_jobs = response.json().get("jobs", [])
+    except (requests.RequestException, ValueError, AttributeError):
+        shotparser_jobs = []
+    external_active, external_recent = [], []
+    status_map = {"queued": "queued", "processing": "running", "complete": "done", "failed": "error"}
+    for item in shotparser_jobs:
+        status = status_map.get(item.get("status"))
+        if not status:
+            continue
+        mapped = {
+            "id": f"shotparser_{item.get('id', '')}",
+            "kind": "shotparser",
+            "title": f"Analyze video · {item.get('name') or 'uploaded video'}",
+            "status": status,
+            "progress": item.get("progress") or ([100, 100] if status == "done" else [0, 100]),
+            "error": item.get("error", ""),
+            "log": item.get("log") or [],
+            "external": True,
+        }
+        if status in {"queued", "running"}:
+            external_active.append(mapped)
+        elif status in {"done", "error"} and not external_recent:
+            external_recent.append(mapped)
+    return external_active + local_jobs + external_recent
 
 
 @app.post("/api/jobs/{job_id}/cancel")
@@ -889,6 +919,28 @@ def char_refs(sid: str, cid: str, body: dict = Body(...)):
     return store.save_character(sid, c, bump=False)
 
 
+@app.post("/api/s/{sid}/characters/{cid}/describe-reference")
+def char_describe_reference(sid: str, cid: str):
+    """Suggest editable character fields from the most recently uploaded reference image."""
+    c = store.get_character(sid, cid) or _404("character")
+    refs = c.get("refs") or []
+    if not refs:
+        raise HTTPException(400, "Upload a character reference picture first.")
+    schema = {"type": "object", "properties": {
+        "name": {"type": "string"}, "trigger": {"type": "string"},
+        "appearance": {"type": "string"}, "outfit": {"type": "string"}},
+        "required": ["name", "trigger", "appearance", "outfit"]}
+    prompt = ("Inspect this character reference image. Fill concise, useful fields for a visual production bible. "
+              "Name: a short relevant label, 1-3 words. Trigger: a simple unique token based on the name. "
+              "Appearance: detailed stable visible identity only (age range, face, hair, skin tone, build, distinguishing features); "
+              "do not invent backstory. Outfit: describe the visible clothing. Return only the requested JSON fields.")
+    try:
+        return llm.chat(_s(), "vision", "You describe visual references accurately.", prompt, schema,
+                        images=[store.abs_media(refs[-1])], temperature=0.2)
+    except Exception as exc:
+        raise HTTPException(502, f"Reference analysis failed: {exc}") from exc
+
+
 @app.post("/api/s/{sid}/characters/{cid}/voice")
 def char_voice(sid: str, cid: str, body: dict = Body(default={})):
     """Design the character's reference voice from {description} (or its saved voice description)."""
@@ -978,6 +1030,28 @@ async def loc_upload(sid: str, lid: str, variant: str = Form("day"), file: Uploa
     return store.save_location(sid, loc, bump=False)
 
 
+@app.post("/api/s/{sid}/locations/{lid}/describe-reference")
+def loc_describe_reference(sid: str, lid: str):
+    """Suggest editable location fields from the most recently uploaded establishing picture."""
+    loc = store.get_location(sid, lid) or _404("location")
+    candidates = [item for item in (loc.get("candidates") or []) if item.get("source") == "upload"]
+    if not candidates:
+        raise HTTPException(400, "Upload a location reference picture first.")
+    schema = {"type": "object", "properties": {
+        "name": {"type": "string"}, "description": {"type": "string"},
+        "palette": {"type": "string"}, "day_variant": {"type": "string"}},
+        "required": ["name", "description", "palette", "day_variant"]}
+    prompt = ("Inspect this location reference image and describe only visible facts. "
+              "Name: short relevant label, 1-3 words. Description: useful set description covering layout, materials, "
+              "architecture and visible key objects. Palette: concise dominant colors. Day variant: describe visible "
+              "lighting as a production-ready day lighting variant. Do not infer unseen areas or sounds. Return the requested JSON.")
+    try:
+        return llm.chat(_s(), "vision", "You describe visual references accurately.", prompt, schema,
+                        images=[store.abs_media(candidates[-1]["file"])], temperature=0.2)
+    except Exception as exc:
+        raise HTTPException(502, f"Reference analysis failed: {exc}") from exc
+
+
 @app.post("/api/s/{sid}/locations/{lid}/approve")
 def loc_approve(sid: str, lid: str, body: dict = Body(...)):
     loc = store.get_location(sid, lid) or _404("location")
@@ -990,6 +1064,49 @@ def loc_approve(sid: str, lid: str, body: dict = Body(...)):
 @app.post("/api/s/{sid}/episodes")
 def ep_create(sid: str, body: dict = Body(...)):
     return store.create_episode(sid, body.get("title", "").strip() or "Episode 1")
+
+
+@app.post("/api/s/{sid}/shotparser_import")
+def ep_import_shotparser(sid: str, body: dict = Body(...)):
+    """Import local ShotParser output as a new Reelwright episode and retain the video."""
+    store.get_series(sid) or _404("series")
+    analysis = body.get("analysis")
+    job_id = str(body.get("job_id") or "")
+    filename = os.path.basename(str(body.get("filename") or "analyzed_video.mp4").replace("\\", "/"))
+    if not re.fullmatch(r"[a-f0-9]{32}", job_id):
+        raise HTTPException(400, "The ShotParser job reference is invalid.")
+    if not isinstance(analysis, dict) or not isinstance(analysis.get("shots"), list) or not analysis["shots"]:
+        raise HTTPException(400, "ShotParser returned no shots to import.")
+    suffix = os.path.splitext(filename)[1].lower()
+    if suffix not in {".mp4", ".mov", ".mkv", ".webm", ".avi", ".m4v", ".mpeg", ".mpg"}:
+        suffix = ".mp4"
+    try:
+        with tempfile.TemporaryDirectory(prefix="shotparser-import-") as work:
+            source_path = os.path.join(work, "source" + suffix)
+            response = requests.get(f"{SHOT_PARSER_URL}/api/jobs/{job_id}/video/download", stream=True, timeout=(10, 60))
+            if response.status_code != 200:
+                raise HTTPException(502, "ShotParser could not provide the analyzed source video.")
+            total = 0
+            with open(source_path, "wb") as output:
+                for chunk in response.iter_content(chunk_size=1024 * 1024):
+                    if not chunk:
+                        continue
+                    total += len(chunk)
+                    if total > 8 * 1024 * 1024 * 1024:
+                        raise HTTPException(413, "The source video exceeds Reelwright's 8 GB import limit.")
+                    output.write(chunk)
+            if not total:
+                raise HTTPException(502, "ShotParser returned an empty source video.")
+            episode = shotparser_import.import_analysis(sid, analysis, filename, source_path)
+    except HTTPException:
+        raise
+    except requests.RequestException as exc:
+        raise HTTPException(502, f"Could not reach local ShotParser at {SHOT_PARSER_URL}: {exc}") from exc
+    except (ValueError, KeyError) as exc:
+        raise HTTPException(400, str(exc)) from exc
+    entities = analysis.get("globalEntityRegistry") or {}
+    return {"id": episode["id"], "title": episode["title"], "shots": len(episode.get("shots", [])),
+            "characters": len(entities.get("CHARACTERS", {})), "locations": len(entities.get("LOCATIONS", {}))}
 
 
 @app.post("/api/s/{sid}/e/{eid}/clone")
@@ -1006,6 +1123,9 @@ def ep_clone(sid: str, eid: str, body: dict = Body(default={})):
 def _decorate(sid: str, e: dict) -> dict:
     s = settings_mod.for_episode(_s(), e)
     b = store.bible(sid)
+    style_override = e.get("style_override") or (e.get("reference_rebuild") or {}).get("style_override") or {}
+    if style_override:
+        b = {**b, "style": {**b["style"], **style_override}}
     shots = sorted(e["shots"], key=lambda x: x.get("order", 0))
     for sh in shots:
         engine = sh.get("engine") or b["style"].get("default_engine") or "ltx"
@@ -1040,6 +1160,31 @@ def ep_story(sid: str, eid: str, body: dict = Body(...)):
         if body.get("title"):
             e["title"] = body["title"]
     return store.update_episode(sid, eid, apply)
+
+
+@app.put("/api/s/{sid}/e/{eid}/output")
+def ep_output(sid: str, eid: str, body: dict = Body(...)):
+    """Set episode-local aspect ratio and output size for frames and renders."""
+    aspect = str(body.get("aspect") or "")
+    resolution = str(body.get("resolution") or "")
+    aspects = {"16:9": (16, 9), "9:16": (9, 16), "1:1": (1, 1), "4:5": (4, 5), "4:3": (4, 3), "3:4": (3, 4)}
+    sizes = {
+        "standard": {"16:9": (1024, 576), "9:16": (576, 1024), "1:1": (1024, 1024),
+                     "4:5": (800, 1000), "4:3": (1024, 768), "3:4": (768, 1024)},
+        "720p": {"16:9": (1280, 720), "9:16": (720, 1280), "1:1": (1280, 1280),
+                 "4:5": (1024, 1280), "4:3": (1280, 960), "3:4": (960, 1280)},
+    }
+    if aspect not in aspects:
+        raise HTTPException(400, "Choose a supported aspect ratio")
+    if resolution not in sizes:
+        raise HTTPException(400, "Choose Standard or 720p resolution")
+    width, height = sizes[resolution][aspect]
+
+    def apply(e):
+        e["video"] = {**(e.get("video") or {}), "width": width, "height": height}
+        e["image"] = {**(e.get("image") or {}), "width": width, "height": height}
+        e["style_override"] = {**(e.get("style_override") or {}), "aspect": aspect}
+    return _decorate(sid, store.update_episode(sid, eid, apply))
 
 
 @app.post("/api/s/{sid}/e/{eid}/draft_bible")
@@ -1135,6 +1280,61 @@ def ep_shots(sid: str, eid: str, body: list = Body(...)):
     s = _s()
     b = store.bible(sid)
 
+    def resolve_mentions(shot):
+        """Turn @character/@location references into shot links and readable prompt text."""
+        shot = dict(shot)
+        text = shot.get("action") or ""
+        entities = {}
+        for kind, collection in (("character", b.get("characters", {})), ("location", b.get("locations", {}))):
+            for entity_id, entity in collection.items():
+                name = str(entity.get("name") or entity_id)
+                for alias in (str(entity_id), name):
+                    if re.fullmatch(r"[\w-]+", alias, re.UNICODE):
+                        entities[alias.casefold()] = (kind, str(entity_id), name)
+        mentioned_chars = []
+        mentioned_locations = []
+        def replace(match):
+            found = entities.get(match.group(1).casefold())
+            if not found:
+                return match.group(1)
+            kind, entity_id, name = found
+            (mentioned_chars if kind == "character" else mentioned_locations).append(entity_id)
+            # Keep the reference in the editable shot text. Prompt assembly resolves it
+            # to the project entity's canonical name before sending it to a model.
+            return match.group(0)
+        shot["action"] = re.sub(r"@([\w-]+)", replace, text, flags=re.UNICODE)
+        cast = list(shot.get("characters") or [])
+        cast_ids = {str(item.get("id")) for item in cast if isinstance(item, dict)}
+        for character_id in dict.fromkeys(mentioned_chars):
+            if character_id not in cast_ids:
+                character = b["characters"][character_id]
+                cast.append({"id": character_id, "position": "center",
+                             "outfit": character.get("default_outfit") or next(iter(character.get("outfits") or {}), "default")})
+                cast_ids.add(character_id)
+        if cast:
+            shot["characters"] = cast
+        # A location mention can describe a destination ("walk toward @the_meadow").
+        # The composer sets location_id when a suggestion is selected, so only infer a
+        # location for an unassigned shot; never replace an existing assignment here.
+        if len(set(mentioned_locations)) == 1 and not shot.get("location_id"):
+            shot["location_id"] = mentioned_locations[0]
+            variants = list((b["locations"][mentioned_locations[0]].get("variants") or {}).keys())
+            if variants and shot.get("time_of_day") not in variants:
+                shot["time_of_day"] = variants[0]
+        if shot.get("first_frame") is not None and mentioned_chars:
+            plan = dict(shot["first_frame"])
+            previous = {item.get("id"): item for item in plan.get("subjects", []) if isinstance(item, dict)}
+            defaults = {"position": "center", "depth": "midground", "space": "inside", "zone": "center of frame",
+                        "pose": "standing", "facing": "toward camera", "gaze_target": "camera",
+                        "gaze_direction": "forward", "expression": "neutral", "visibility": "full_body",
+                        "wardrobe_state": "as dressed"}
+            plan["subjects"] = [{**defaults, **previous.get(item.get("id"), {}), "id": item["id"]}
+                                 for item in shot.get("characters", [])]
+            shot["first_frame"] = plan
+        return shot
+
+    body = [resolve_mentions(inc) for inc in body]
+
     current = {shot["id"]: shot for shot in _ep(sid, eid)["shots"]}
     for inc in body:
         try:
@@ -1159,7 +1359,14 @@ def ep_shots(sid: str, eid: str, body: list = Body(...)):
             store.normalize_cast(b["characters"], base)
             if not inc.get("duration_locked"):
                 eng = base.get("engine") or b["style"].get("default_engine") or "ltx"
-                cap = s[eng]["max_seconds"]
+                # Cloud engines are provider names, not settings sections. Keep shot
+                # editing valid for them and use the same limits as the render path.
+                if eng == "higgsfield":
+                    cap = 15.0
+                elif eng == "higgsfield_claude":
+                    cap = claude_bridge.MAX_SECONDS
+                else:
+                    cap = s[eng]["max_seconds"]
                 base["duration_s"] = planner.compute_duration(base, b, cap)
             new_list.append(base)
         if {sh["id"] for sh in e["shots"]} - {sh.get("id") for sh in new_list}:

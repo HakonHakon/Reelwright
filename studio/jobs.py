@@ -1,6 +1,7 @@
 """Single-GPU job queue and the job implementations for every stage."""
 
 import copy
+import json
 import math
 import os
 import random
@@ -156,6 +157,15 @@ def job_reference_rebuild(job, sid, eid, shot_ids=None, recover_prompt="", recov
 def _ctx():
     s = settings_mod.load()
     return s, comfy_mod.Comfy(s["comfy_host"])
+
+
+def _episode_bible(sid: str, episode: dict) -> dict:
+    """Bible view with episode-local reference style, leaving the series style intact."""
+    b = store.bible(sid)
+    override = episode.get("style_override") or (episode.get("reference_rebuild") or {}).get("style_override") or {}
+    if override:
+        b = {**b, "style": {**b["style"], **override}}
+    return b
 
 
 def _gpu_prepare(job: Job, s: dict, c: comfy_mod.Comfy):
@@ -1345,7 +1355,12 @@ def job_frames(job, sid, eid, shot_ids=None, force=False, source_override="", ch
     s = llm.with_choice(s, "vision", check_model)
     e = store.get_episode(sid, eid)
     s = settings_mod.for_episode(s, e)
-    b = store.bible(sid)
+    b = _episode_bible(sid, e)
+    if (e.get("reference_rebuild") or {}).get("style_override", {}).get("aspect") == "9:16":
+        area = int(s["image"]["width"]) * int(s["image"]["height"])
+        width = max(384, round(math.sqrt(area * 9 / 16) / 64) * 64)
+        height = max(640, round(math.sqrt(area * 16 / 9) / 64) * 64)
+        s = {**s, "image": {**s["image"], "width": width, "height": height}}
     shots = [sh for sh in e["shots"] if (not shot_ids or sh["id"] in shot_ids)]
     todo = []
     for sh in shots:
@@ -1688,8 +1703,8 @@ CLOUD_ENGINES = {"minimax", "higgsfield", "higgsfield_claude"}
 
 def job_takes(job, sid, eid, shot_ids=None, takes=None, force=False, engine_override="", model_override=""):
     s, c = _ctx()
-    b = store.bible(sid)
     e = store.get_episode(sid, eid)
+    b = _episode_bible(sid, e)
     s = settings_mod.for_episode(s, e)
     shots = sorted(e["shots"], key=lambda x: x["order"])
     todo = [sh for sh in shots if (not shot_ids or sh["id"] in shot_ids)
@@ -1740,7 +1755,7 @@ def job_takes(job, sid, eid, shot_ids=None, takes=None, force=False, engine_over
                                                                      f"{sh['id']}_first_square.png"))
         if engine == claude_bridge.ENGINE:
             model = model_override or sh.get("video_model") or claude_bridge.DEFAULT_MODEL
-            aspect_ratio = "9:16" if s["video"]["height"] > s["video"]["width"] else "16:9"
+            aspect_ratio = b["style"].get("aspect") or ("9:16" if s["video"]["height"] > s["video"]["width"] else "16:9")
             # Seedance omni_reference can take the shot's audio and sing-sync the mouth at generation time.
             # Attach the shot's window of the song so Higgsfield drives the lips instead of a local pass.
             audio_path, mode, voiced = "", "", False
@@ -1806,7 +1821,7 @@ def job_takes(job, sid, eid, shot_ids=None, takes=None, force=False, engine_over
                 continue
             if engine == "higgsfield":
                 hf_model = model_override or sh.get("video_model") or higgsfield.default_video_model()
-                aspect_ratio = "9:16" if s["video"]["height"] > s["video"]["width"] else "16:9"
+                aspect_ratio = b["style"].get("aspect") or ("9:16" if s["video"]["height"] > s["video"]["width"] else "16:9")
                 path, elapsed, model, remote_job_id = higgsfield.generate_video(
                     job, first, prompts.motion_prompt(sh, b, engine), seconds,
                     hf_model, out_dir, aspect_ratio=aspect_ratio)
@@ -1833,14 +1848,34 @@ def job_takes(job, sid, eid, shot_ids=None, takes=None, force=False, engine_over
                 frames = math.ceil(seconds * it_fps)
                 os.makedirs(out_dir, exist_ok=True)
                 voice = os.path.join(out_dir, f"{sh['id']}_voice.wav")
-                heard = dict(sh)
-                if sh.get("face"):            # only the visible face's lines drive the mouth; the others are off-screen
-                    heard["characters"] = [ch for ch in sh.get("characters", []) if ch.get("id") == sh["face"]]
-                lipsync_engine.shot_audio(s, e, heard, row, seconds, voice)
+                # Keep every on-screen speaker's line in the model-driving audio. Filtering to a
+                # selected face made the other character's dialogue audible only after muxing,
+                # so their mouth never moved during their turn.
+                lipsync_engine.shot_audio(s, e, sh, row, seconds, voice)
                 voice16 = os.path.join(out_dir, f"{sh['id']}_voice16k.wav")
                 media._run([s["ffmpeg"], "-y", "-v", "error", "-i", voice, "-ar", "16000", "-ac", "1", voice16])
+                visible = {ch.get("id") for ch in sh.get("characters", [])}
+                speakers = list(dict.fromkeys(line[0] for line in row["lines"] if line[0] in visible))
+                audio2_name, masks = None, None
+                if len(speakers) == 2:
+                    voice2 = os.path.join(out_dir, f"{sh['id']}_speaker2.wav")
+                    lipsync_engine.speaker_audio(s, e, sh, row, speakers[1], seconds, voice2)
+                    voice1 = os.path.join(out_dir, f"{sh['id']}_speaker1.wav")
+                    lipsync_engine.speaker_audio(s, e, sh, row, speakers[0], seconds, voice1)
+                    voice1_16 = os.path.join(out_dir, f"{sh['id']}_speaker1_16k.wav")
+                    voice2_16 = os.path.join(out_dir, f"{sh['id']}_speaker2_16k.wav")
+                    for source, target in ((voice1, voice1_16), (voice2, voice2_16)):
+                        media._run([s["ffmpeg"], "-y", "-v", "error", "-i", source, "-ar", "16000", "-ac", "1", target])
+                    voice16 = voice1_16
+                    audio2_name = c.upload(os.path.join(out_dir, f"{sh['id']}_speaker2_16k.wav"),
+                                           f"studio_{eid}_{sh['id']}_speaker2_16k.wav")
+                    mask_paths = lipsync_engine.speaker_masks(first, sh.get("characters", []), speakers,
+                                                              os.path.join(out_dir, f"{sh['id']}_masks"))
+                    masks = tuple(c.upload(path, f"studio_{eid}_{sh['id']}_mask{i + 1}.png")
+                                  for i, path in enumerate(mask_paths))
                 wf = workflows.infinitetalk(s, first_name, c.upload(voice16, f"studio_{eid}_{sh['id']}_voice16k.wav"),
-                                            prompts.infinitetalk_prompt(sh, b), frames, seed, prefix)
+                                            prompts.infinitetalk_prompt(sh, b), frames, seed, prefix,
+                                            audio2=audio2_name, masks=masks)
             elif engine == "ltx_lipsync":
                 fps = int(s["video"]["fps"])
                 frames = lipsync_engine.frames_for(seconds, fps)

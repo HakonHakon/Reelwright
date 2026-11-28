@@ -2,6 +2,7 @@
 import datetime
 import math
 import json
+import os
 import time
 import requests
 from PIL import Image, ImageDraw
@@ -46,34 +47,61 @@ def recover_frame(job, sid, eid, shot_id, prompt_id):
     raise RuntimeError("Timed out recovering the interrupted frame render")
 
 
-def render_prompt(sh, b):
-    cast = sh["characters"]
-    definitions = []
-    for i,cid in enumerate(("hakon","maryam"),1):
-        ch=b["characters"][cid]
-        outfit=next(x["outfit"] for x in cast if x["id"]==cid)
-        definitions.append(f"<Subject {i}> is {ch['name']} in <Picture {i}>. Complete character appearance: {ch['appearance']} Scene costume: {ch['outfits'][outfit]}")
-    dialogue=" ".join(f"{d['speaker'].capitalize()} says exactly: {d['line']} Acting: {d['emotion']}." for d in sh["dialogue"])
-    return ("subject_definitions:\n"+"\n".join(definitions)+"\n<Video 1> supplies the scene and acting reference only.\n\n"
-      "summary:\n[video editing + full character replacement] Regenerate BOTH lead characters from the two pictures. Hakon replaces the original curly-haired man ONLY; Maryam replaces the original blonde woman ONLY. Replace full head, HAIR, neck, face, exposed skin and body appearance, not just faces. Hakon keeps his closely shaved head, mature stubble and tattoos; Maryam keeps long wavy DARK BROWN hair and olive skin. Keep the VIDEO'S historical or beach costumes, never portrait streetwear.\n\n"
-      "retention_analysis:\n<Picture 1>: fully_preserved - Hakon complete identity and physique. <Picture 2>: fully_preserved - Maryam complete identity, hair and physique. <Video 1>: partially_preserved - retain camera, scene, costume, actor roles, exact expression changes, mouth articulation, gaze, poses, hand contact, foreground and background. Never transfer character identity to extras.\n\n"
-      f"detailed_description:\n{sh['action']} {dialogue} "
-      "Match all small reactions, blinks, hesitations, eyebrow lifts and smiles in the source. No constant beauty smiles. Keep source two-shot framing with both faces when shown, no added OTS cuts. Preserve hands and timing. No additional speaking or scene. Photorealistic continuous natural acting.\n\n"
-      "overall_soundscape:\nOriginal source audio will be restored separately at its exact original timing.\nnon_diegetic_music:\nNo additional music.")
+def render_prompt(sh, b, picture_by_character):
+    cast = sh.get("characters") or []
+    definitions = ["<Picture 1> is the exact source frame at this shot's opening; preserve its framing, location, props and light."]
+    for i, item in enumerate(cast, 1):
+        cid=item.get("id"); ch=b["characters"].get(cid)
+        if not ch: continue
+        key=item.get("outfit") or ch.get("default_outfit") or "default"
+        clothes=(ch.get("outfits") or {}).get(key) or (ch.get("outfits") or {}).get("default", "")
+        ref=picture_by_character.get(cid)
+        identity=(f"Use <Picture {ref}> for this character's identity only." if ref else
+                  "Preserve this performer's identity and appearance from <Video 1>; no replacement portrait was supplied.")
+        definitions.append(f"<Subject {i}> is {ch.get('name',cid)}. {identity} Stable appearance: {ch.get('appearance','')}. "
+                           f"This shot's clothing: {clothes}. Screen position: {item.get('position','')}.")
+    lines=[]
+    for d in sh.get("dialogue") or []:
+        speaker=b["characters"].get(d.get("speaker"),{}).get("name",d.get("speaker","A speaker"))
+        lines.append(f"{speaker} says exactly: {d.get('line','')}. Emotion: {d.get('emotion','')}")
+    location=b["locations"].get(sh.get("location_id") or {},{})
+    return ("subject_definitions:\n"+"\n".join(definitions)+"\n"
+      "<Video 1> is the source performance and motion reference for this exact time window.\n\n"
+      "summary:\n[faithful source-video reconstruction] Keep the source aspect ratio, shot framing, camera angle and movement, "
+      "blocking, screen direction, location, props, lighting, timing and cuts. Recreate only the listed cast; do not add, "
+      "remove, duplicate or merge characters. Source frame <Picture 1> governs composition. Character portraits, when present, "
+      "govern identity only and must not add their background, pose or clothing.\n\n"
+      "retention_analysis:\n<Video 1>: preserve source camera, setting, background, action timing, gesture, gaze and expression changes. "
+      "Preserve each source actor's role; map only the explicitly listed subjects. Do not transfer identity to extras.\n\n"
+      f"detailed_description:\nFraming: {sh.get('framing','')}. Camera: {sh.get('camera','')}. "
+      f"Location: {location.get('description','')}. Action: {sh.get('action','')} "
+      f"{' '.join(lines)} Match small reactions, blinks, hesitations and hand contact visible in the source. "
+      "No new action, dialogue, scene, character, cut or camera move. Natural photorealistic live action.\n\n"
+      "overall_soundscape:\nOriginal source audio will be restored at its original timing.\nnon_diegetic_music:\nNo additional music.")
 
 
 def render(job, sid, eid, ids=None):
     cfg=settings.load(); e=store.get_episode(sid,eid); b=store.bible(sid)
     epdir=Path(store.ep_dir(sid,eid)); out=epdir/"out"/"source_faithful_regeneration";out.mkdir(parents=True,exist_ok=True)
     source=store.abs_media(e["reference_rebuild"]["source"])
+    source_info=media.probe(cfg["ffprobe"],source)
+    if source_info["height"]>source_info["width"]:
+        W=max(256,round(640*source_info["width"]/source_info["height"]/32)*32);H=640
+    else:
+        W=640;H=max(256,round(640*source_info["height"]/source_info["width"]/32)*32)
     client=comfy.Comfy(cfg["comfy_host"])
     job.check()
     jobs._gpu_prepare(job,cfg,client);client.free()
     job.progress=[0,len(e["shots"])]
-    # Two views with visible facial detail; current bible is never replaced by a
-    # portrait from a different series or an older version of these characters.
-    refs=[store.abs_media(b["characters"][cid]["refs"][1]) for cid in ("hakon","maryam")]
-    images=[client.upload(p,f'time_travel_{cid}_{Path(p).name}') for cid,p in zip(("hakon","maryam"),refs)]
+    # Character portraits are optional. Each source window's own opening frame is
+    # always supplied as the primary image reference, so new bibles can render too.
+    portrait_paths={}
+    for shot in e["shots"]:
+        for item in shot.get("characters") or []:
+            cid=item.get("id"); ch=b["characters"].get(cid,{})
+            path=next((store.abs_media(p) for p in ch.get("refs",[]) if os.path.isfile(store.abs_media(p))),None)
+            if path: portrait_paths[cid]=path
+    portrait_uploads={}
     def mark_running(ep):
         ep["reference_rebuild"].update(status="rendering")
         ep["reference_rebuild"].pop("error", None)
@@ -82,6 +110,7 @@ def render(job, sid, eid, ids=None):
         job.check()
         if ids and sh["id"] not in ids:continue
         r=sh["reference"]; n=r["end_frame"]-r["start_frame"]; duration=n/FPS
+        ref_paths=[]
         dest=out/(sh["id"]+".mp4")
         try:
             existing = dest.exists() and media.probe(cfg["ffprobe"],str(dest))["video_duration"]>=duration-.04
@@ -93,29 +122,47 @@ def render(job, sid, eid, ids=None):
         if existing:
             elapsed=0
         elif not sh["characters"]:
-            last=out/"generated_garden_end.jpg"
-            media._run([cfg["ffmpeg"],"-y","-v","error","-sseof","-0.10","-i",str(out/"REF_22.mp4"),"-frames:v","1",str(last)])
-            vf="fps=30,scale=640:352,setsar=1,fade=t=out:st=0:d=2,drawtext=text='Reference @JULIVAVILOVA':fontsize=22:fontcolor=white:x=(w-tw)/2:y=(h-th)/2"
+            last=out/(sh["id"]+"_source_start.jpg")
+            media._run([cfg["ffmpeg"],"-y","-v","error","-ss",str(r["start_s"]),"-i",source,"-frames:v","1",
+                        "-vf",f"scale={W}:{H}:force_original_aspect_ratio=decrease,pad={W}:{H}:(ow-iw)/2:(oh-ih)/2",str(last)])
+            vf="fps=30,setsar=1,tpad=stop_mode=clone:stop_duration=1"
             media._run([cfg["ffmpeg"],"-y","-v","error","-loop","1","-i",str(last),"-an","-vf",vf,"-frames:v",str(n),"-c:v","libx264","-crf","16","-pix_fmt","yuv420p",str(dest)])
             elapsed=0
         else:
             frames=workflows.minimax_h3_frames(max(2,duration))
             prepared=out/(sh["id"]+"_motion_reference.mp4")
-            media._run([cfg["ffmpeg"],"-y","-v","error","-ss",str(r["start_s"]),"-i",source,"-t",str(duration),"-an","-vf","fps=24,scale=640:352,tpad=stop_mode=clone:stop_duration=3","-frames:v",str(frames),"-c:v","libx264","-crf","16",str(prepared)])
+            media._run([cfg["ffmpeg"],"-y","-v","error","-ss",str(r["start_s"]),"-i",source,"-t",str(duration),"-an",
+                        "-vf",f"fps=24,scale={W}:{H}:force_original_aspect_ratio=decrease,pad={W}:{H}:(ow-iw)/2:(oh-ih)/2,tpad=stop_mode=clone:stop_duration=3",
+                        "-frames:v",str(frames),"-c:v","libx264","-crf","16",str(prepared)])
             # For subsecond flashes, pad after trimming so conditioning never
             # leaks the following scene into this short generated insert.
             prepared_pad=out/(sh["id"]+"_motion_pad.mp4")
             media._run([cfg["ffmpeg"],"-y","-v","error","-i",str(prepared),"-vf","tpad=stop_mode=clone:stop_duration=3","-frames:v",str(frames),"-c:v","libx264","-crf","16",str(prepared_pad)])
-            prompt=render_prompt(sh,b);(out/(sh["id"]+"_prompt.txt")).write_text(prompt)
-            wf=workflows.minimax_h3_reference_edit(cfg,prompt,images,client.upload(str(prepared_pad),sh["id"]+"_motion.mp4"),frames,910110+sh["order"],640,352,"studio/time_travel_source/"+sh["id"])
+            source_still=out/(sh["id"]+"_source_start.jpg")
+            media._run([cfg["ffmpeg"],"-y","-v","error","-ss",str(r["start_s"]),"-i",source,"-frames:v","1",
+                        "-vf",f"scale={W}:{H}:force_original_aspect_ratio=decrease,pad={W}:{H}:(ow-iw)/2:(oh-ih)/2",str(source_still)])
+            refs=[client.upload(str(source_still),sh["id"]+"_source_start.jpg")]
+            picture_by_character={}
+            for item in sh.get("characters") or []:
+                cid=item.get("id"); path=portrait_paths.get(cid)
+                if not path or cid in picture_by_character: continue
+                if cid not in portrait_uploads:
+                    portrait_uploads[cid]=client.upload(path,f'time_reference_{cid}_{Path(path).name}')
+                if len(refs)<4:
+                    refs.append(portrait_uploads[cid]); ref_paths.append(store.rel(path))
+                    picture_by_character[cid]=len(refs)
+            prompt=render_prompt(sh,b,picture_by_character);(out/(sh["id"]+"_prompt.txt")).write_text(prompt)
+            wf=workflows.minimax_h3_reference_edit(cfg,prompt,refs,client.upload(str(prepared_pad),sh["id"]+"_motion.mp4"),frames,910110+sh["order"],W,H,"studio/reference_source/"+sh["id"])
             (out/(sh["id"]+"_workflow.json")).write_text(json.dumps(wf,indent=2))
             result=client.run(wf,cancel=lambda:job.cancel_flag);job.check();elapsed=result["seconds"]
             if not result["videos"]:raise RuntimeError(sh["id"]+": no generated video")
             raw=out/(sh["id"]+"_generated_raw.mp4");client.download(result["videos"][0],str(raw))
-            media._run([cfg["ffmpeg"],"-y","-v","error","-i",str(raw),"-an","-vf","fps=30,scale=640:352,setsar=1,tpad=stop_mode=clone:stop_duration=1","-frames:v",str(n),"-c:v","libx264","-crf","16","-pix_fmt","yuv420p",str(dest)])
+            media._run([cfg["ffmpeg"],"-y","-v","error","-i",str(raw),"-an","-vf",
+                        f"fps=30,scale={W}:{H}:force_original_aspect_ratio=decrease,pad={W}:{H}:(ow-iw)/2:(oh-ih)/2,setsar=1,tpad=stop_mode=clone:stop_duration=1",
+                        "-frames:v",str(n),"-c:v","libx264","-crf","16","-pix_fmt","yuv420p",str(dest)])
         frame=out/(sh["id"]+".jpg")
         media._run([cfg["ffmpeg"],"-y","-v","error","-i",str(dest),"-frames:v","1",str(frame)])
-        item={"file":store.rel(str(dest)),"engine":"minimax_local","model":"H3 Ref2VA full-character regeneration","frames":n,"seconds":duration,"render_s":round(elapsed,1),"created":store.now(),"flags":["Visual review required"],"reference":r,"character_refs":[store.rel(p) for p in refs] if sh["characters"] else []}
+        item={"file":store.rel(str(dest)),"engine":"minimax_local","model":"H3 Ref2VA source-conditioned regeneration","frames":n,"seconds":duration,"render_s":round(elapsed,1),"created":store.now(),"flags":["Visual review required"],"reference":r,"character_refs":ref_paths if sh.get("characters") else []}
         def save(ep):
             target=store.find_shot(ep,sh["id"])
             candidates=target["frame"]["candidates"]
@@ -142,18 +189,20 @@ def render(job, sid, eid, ids=None):
     concat.write_text("".join("file '"+sh["id"]+".mp4'\n" for sh in e["shots"]))
     silent=out/"regenerated_picture.mp4"
     media._run([cfg["ffmpeg"],"-y","-v","error","-f","concat","-safe","0","-i",str(concat),"-an","-c:v","copy",str(silent)])
-    final=out/"A_Touch_Through_Time_Hakon_Maryam.mp4"
-    media._run([cfg["ffmpeg"],"-y","-v","error","-i",str(silent),"-i",source,"-map","0:v:0","-map","1:a:0","-c:v","copy","-c:a","copy","-t","87.1","-movflags","+faststart",str(final)])
+    final=out/(eid+"_reference_reconstruction.mp4")
+    media._run([cfg["ffmpeg"],"-y","-v","error","-i",str(silent),"-i",source,"-map","0:v:0","-map","1:a:0","-c:v","copy","-c:a","copy","-movflags","+faststart",str(final)])
     info=media.probe(cfg["ffprobe"],str(final))
-    if abs(info["video_duration"]-87.1)>1/FPS:raise RuntimeError("Final duration mismatch")
-    report={"output":info,"source_frames":2613,"generated_story_frames":2492,"generated_creator_credit_frames":121,"method":"full-character generative H3 Ref2VA; original soundtrack remuxed without revoicing; attribution over generated garden frame","visual_review":"required"}
+    expected_duration=source_info["video_duration"]
+    if abs(info["video_duration"]-expected_duration)>1/FPS:raise RuntimeError("Final duration does not match the source video")
+    report={"output":info,"source":source_info,"shot_count":len(e["shots"]),"method":"H3 Ref2VA source-conditioned regeneration; original soundtrack remuxed without revoicing","visual_review":"required"}
     (out/"verification.json").write_text(json.dumps(report,indent=2))
     def finish(ep):
-        ep["outputs"]={"final":store.rel(str(final)),"runtime":87.1,"reference_report":store.rel(str(out/"verification.json"))}
+        ep["outputs"]={"final":store.rel(str(final)),"runtime":expected_duration,"reference_report":store.rel(str(out/"verification.json"))}
         ep["timeline"]=timeline.default_edit(ep,cfg,selected_takes=True)
         for clip in ep["timeline"]["clips"]:clip["muted"]=True
-        if store.rel(source) not in ep["audio_assets"]:ep["audio_assets"].append(store.rel(source))
-        ep["timeline"]["audio"]=[{"id":"original_soundtrack","file":store.rel(source),"source_in":0,"start_frame":0,"frames":round(85.25*FPS),"volume":1,"muted":False,"lane":0,"label":"Exact reference dialogue and soundtrack"}]
+        audio_assets=ep.setdefault("audio_assets",[])
+        if store.rel(source) not in audio_assets:audio_assets.append(store.rel(source))
+        ep["timeline"]["audio"]=[{"id":"original_soundtrack","file":store.rel(source),"source_in":0,"start_frame":0,"frames":round(expected_duration*FPS),"volume":1,"muted":False,"lane":0,"label":"Exact reference dialogue and soundtrack"}]
         ep["reference_rebuild"].update(status="rendered_pending_visual_review",completed=store.now())
     store.update_episode(sid,eid,finish)
     job.say("RENDER COMPLETE; visual approval pending: "+str(final))
@@ -173,11 +222,14 @@ def verify(job, sid, eid):
     job.check()
     source=store.abs_media(e["reference_rebuild"]["source"])
     final=store.abs_media(e["outputs"]["final"])
+    source_info=media.probe(cfg["ffprobe"],source)
     info=media.probe(cfg["ffprobe"],final)
-    check("duration_87_1_seconds",abs(info["video_duration"]-87.1)<1/FPS)
-    check("source_fps_preserved",info["fps"]==FPS)
-    check("source_picture_dimensions_preserved",(info["width"],info["height"])==(640,352))
-    check("all_23_shots_present",len(e["shots"])==23 and all(sh["takes"]["items"] for sh in e["shots"]))
+    check("source_duration_preserved",abs(info["video_duration"]-source_info["video_duration"])<1/FPS)
+    check("generated_fps_is_30",info["fps"]==FPS)
+    source_ratio=source_info["width"]/max(1,source_info["height"])
+    output_ratio=info["width"]/max(1,info["height"])
+    check("source_aspect_preserved",abs(source_ratio-output_ratio)<0.02)
+    check("all_shots_present",bool(e["shots"]) and all(sh["takes"]["items"] for sh in e["shots"]))
     check("source_edit_boundaries_preserved",all(sh["takes"]["items"][0].get("reference")==sh["reference"] for sh in e["shots"]))
     def audio_hash(path):
         return media._run([cfg["ffmpeg"],"-v","error","-i",path,"-map","0:a:0","-c:a","copy","-f","hash","-hash","sha256","-"]).strip()
@@ -196,13 +248,14 @@ def verify(job, sid, eid):
     report["shots"]=rows
     report["comparison_sheets"]=[]
     for page in range(math.ceil(len(e["shots"])/12)):
-        sheet=Image.new("RGB",(1280,6*202),(22,22,22));draw=ImageDraw.Draw(sheet)
+        sheet=Image.new("RGB",(1280,6*600),(22,22,22));draw=ImageDraw.Draw(sheet)
         for cell,sh in enumerate(e["shots"][page*12:(page+1)*12]):
-            x=(cell%2)*640;y=(cell//2)*202
+            x=(cell%2)*640;y=(cell//2)*600
             draw.text((x+4,y+3),f"{sh['id']} SOURCE | REGENERATED   {sh['reference']['start_s']:.3f}s",fill="white")
-            for col,(path,seconds) in enumerate([(source,(sh["reference"]["start_s"]+sh["reference"]["end_s"])/2),(store.abs_media(sh["takes"]["items"][0]["file"]),sh["duration_s"]/2)]):
+            take=sh["takes"]["items"][0]
+            for col,(path,seconds) in enumerate([(source,(sh["reference"]["start_s"]+sh["reference"]["end_s"])/2),(store.abs_media(take["file"]),float(take.get("seconds") or sh["duration_s"])/2)]):
                 thumb=out/f"qa_{sh['id']}_{col}.jpg"
-                media._run([cfg["ffmpeg"],"-y","-v","error","-ss",str(seconds),"-i",path,"-frames:v","1","-vf","scale=320:176",str(thumb)])
+                media._run([cfg["ffmpeg"],"-y","-v","error","-ss",str(seconds),"-i",path,"-frames:v","1","-vf","scale=320:-2",str(thumb)])
                 with Image.open(thumb) as image:sheet.paste(image,(x+col*320,y+24))
         target=out/f"source_generated_comparison_{page+1}.jpg";sheet.save(target,quality=93)
         report["comparison_sheets"].append(store.rel(str(target)))

@@ -313,7 +313,7 @@ async function pollJobs() {
       const pct = j.progress[1] ? Math.round((100 * j.progress[0]) / j.progress[1]) : (j.status === "done" ? 100 : 0);
       const cls = { done: "good", error: "bad", running: "accent", cancelled: "warn" }[j.status] || "";
       return `<div class="job ${j.status}"><div class="row"><b class="grow">${esc(j.title)}</b><span class="chip ${cls}">${j.status}${j.status === "running" && j.progress[1] ? " " + pct + "%" : ""}</span>
-        ${j.status === "running" || j.status === "queued" ? `<button class="link" data-cancel="${j.id}">cancel</button>` : ""}</div>
+        ${!j.external && (j.status === "running" || j.status === "queued") ? `<button class="link" data-cancel="${j.id}">cancel</button>` : ""}</div>
         <div class="bar"><div style="width:${pct}%"></div></div>
         ${j.error ? `<div style="color:var(--bad)">${esc(j.error)}</div>` : ""}
         <details ${j.status === "running" || j.status === "error" ? "open" : ""}><summary>log</summary><pre>${esc(j.log.join("\n"))}</pre></details></div>`;
@@ -660,6 +660,11 @@ async function viewSeries(view, sid) {
   view.innerHTML = `
     <div class="page-head"><div><h1>${esc(d.series.name)}</h1>
       <p class="sub">${pl(d.episodes.length, "episode")}, ${pl(d.episodes.reduce((a, e) => a + e.shots, 0), "shot")}, ${pl(chars.length, "character")}, ${pl(locs.length, "location")}. <a href="#/s/${sid}/style">Style &amp; props</a></p></div></div>
+    <div class="card" style="margin:16px 0"><h2 style="margin-top:0">Create an episode from video</h2>
+      <p class="muted small">Analyze a video locally, then add its characters, locations, shots and dialogue to a new episode in this project.</p>
+      <div class="row"><input id="shotparser-video" type="file" accept="video/*,.mp4,.mov,.mkv,.webm,.avi,.m4v,.mpeg,.mpg" aria-label="Choose a video to analyze" style="flex:2;min-width:240px">
+      <button id="shotparser-import" class="primary">Analyze video</button></div>
+      <p id="shotparser-status" class="muted small" role="status" aria-live="polite"></p></div>
     <div class="section-head"><h2>Episodes</h2></div>
     ${d.episodes.length ? `<div class="eplist">${d.episodes.map((e, k) => `<a class="eprow" href="#/s/${sid}/e/${e.id}/story"><span class="n">EP ${String(k + 1).padStart(2, "0")}</span><span class="t">${esc(e.title)}</span><span class="muted small">${pl(e.shots, "shot")}</span><button type="button" class="link ep-clone" data-clone="${esc(e.id)}" data-title="${esc(e.title)}">Clone</button></a>`).join("")}</div>` : `<div class="empty"><b>No episodes yet</b>Name one below to start writing.</div>`}
     ${addCard("new-ep", "Episode title", "add-ep", "New episode", true)}
@@ -685,6 +690,46 @@ async function viewSeries(view, sid) {
   const addChar = async () => { const c = await POST(`/api/s/${sid}/characters`, { name: $("#new-char").value || "New character" }); location.hash = `#/s/${sid}/c/${c.id}`; };
   const addLoc = async () => { const l = await POST(`/api/s/${sid}/locations`, { name: $("#new-loc").value || "New location" }); location.hash = `#/s/${sid}/l/${l.id}`; };
   $("#add-ep").onclick = addEp; $("#add-char").onclick = addChar; $("#add-loc").onclick = addLoc;
+  $("#shotparser-import").onclick = async () => {
+    const file = $("#shotparser-video").files?.[0];
+    if (!file) return toast("Choose a video first.", true);
+    const button = $("#shotparser-import"), status = $("#shotparser-status");
+    button.disabled = true;
+    const apiRoot = `${location.protocol}//${location.hostname}:8765`;
+    try {
+      status.textContent = "Uploading video to local ShotParser…";
+      const uploaded = await fetch(`${apiRoot}/api/analyze`, { method: "POST",
+        headers: { "Content-Type": "application/octet-stream", "X-Filename": encodeURIComponent(file.name) }, body: file });
+      const created = await uploaded.json();
+      if (!uploaded.ok) throw new Error(created.error || "ShotParser could not accept this video.");
+      openJobs(true);
+      pollJobs();
+      let job;
+      do {
+        await new Promise(resolve => setTimeout(resolve, 2500));
+        const response = await fetch(`${apiRoot}/api/jobs/${encodeURIComponent(created.id)}`);
+        job = await response.json();
+        if (!response.ok || job.status === "failed") throw new Error(job.error || "Local video analysis failed.");
+        const percent = job.progress?.[1] ? Math.round(100 * job.progress[0] / job.progress[1]) : 0;
+        status.textContent = job.status === "complete" ? "Creating episode and saving the source video…" : `Analyzing video locally… ${percent}%`;
+      } while (job.status !== "complete");
+      const result = await fetch(`${apiRoot}/api/jobs/${encodeURIComponent(created.id)}/analysis`);
+      const analysis = await result.json();
+      if (!result.ok) throw new Error(analysis.error || "Could not retrieve the completed analysis.");
+      const imported = await POST(`/api/s/${sid}/shotparser_import`, { job_id: created.id, filename: file.name, analysis });
+      status.textContent = `Created “${imported.title}” with ${imported.shots} shots, ${imported.characters} characters and ${imported.locations} locations. `;
+      const openEpisode = document.createElement("a");
+      openEpisode.href = `#/s/${encodeURIComponent(sid)}/e/${encodeURIComponent(imported.id)}/shots`;
+      openEpisode.textContent = "Open episode";
+      status.append(openEpisode);
+      toast("Episode created from the analyzed video.");
+    } catch (error) {
+      status.textContent = error instanceof Error ? error.message : "Could not import the analyzed video.";
+      toast(status.textContent, true);
+    } finally {
+      button.disabled = false;
+    }
+  };
   onEnter("#new-ep", addEp); onEnter("#new-char", addChar); onEnter("#new-loc", addLoc);
   view.onclick = (ev) => {
     const b = ev.target.closest("[data-clone]");
@@ -763,7 +808,7 @@ async function viewCharacter(view, sid, cid) {
       <span class="muted small">Clone or design voices in VoiceStudio; they appear here.</span></div>
     <h2>References <span class="muted small">(approved identity images)</span></h2>
     <div class="cards">${(c.refs || []).map((r) => `<div class="card"><img class="thumb square" src="${media(r)}" data-zoom="${media(r)}"><button class="link danger" data-unref="${esc(r)}">remove</button></div>`).join("") || `<p class="muted">None yet. Render a character sheet below and approve the best images, or upload your own.</p>`}</div>
-    <div class="row" style="margin-top:8px"><input type="file" id="ref-file" accept="image/*"><button id="ref-up">Upload reference</button></div>
+    <div class="row" style="margin-top:8px"><input type="file" id="ref-file" accept="image/*"><button id="ref-up">Upload reference</button><button id="ref-fill">Fill fields from picture</button><span class="muted small">Uses the latest uploaded reference with the local vision model.</span></div>
     <h2>Character sheet</h2>
     <div class="row"><button class="primary" id="sheet-qwen" title="Redraws the first reference photo in each view, so the sheet keeps the real face">Render from photo (Qwen Edit)</button><button id="sheet-flux">Render with Flux + LoRA</button><button id="sheet-z">Render with Z-Image</button>${imageOptions() ? `<span class="row"><select id="sheet-cloud" aria-label="Cloud image model">${imageOptions()}</select><button id="sheet-cloud-go" title="Keeps the face of the first reference photo">Render with this model</button></span>` : ""}
       <span class="muted small">Front, three-quarter, full body, profile. Save first if you changed the description.</span></div>
@@ -828,6 +873,16 @@ async function viewCharacter(view, sid, cid) {
     startJob(`/api/s/${sid}/characters/${cid}/voice`, { description });
   };
   $("#ref-up").onclick = () => upload("ref", "#ref-file");
+  $("#ref-fill").onclick = async () => {
+    try {
+      const fields = await POST(`/api/s/${sid}/characters/${cid}/describe-reference`, {});
+      $("#f-name").value = fields.name || $("#f-name").value;
+      $("#f-trigger").value = fields.trigger || $("#f-trigger").value;
+      $("#f-app").value = fields.appearance || $("#f-app").value;
+      if (fields.outfit) { $("#f-outfits").value = `default: ${fields.outfit}`; $("#f-defout").value = "default"; }
+      toast("Fields filled from the reference. Review and save when ready.");
+    } catch (err) { toast(err.message, true); }
+  };
   view.onclick = async (e) => {
     const t = e.target;
     if (t.dataset.zoom) zoom(t.dataset.zoom);
@@ -860,7 +915,7 @@ async function viewLocation(view, sid, lid) {
     <h2>Establishing plates</h2>
     <div class="row"><select id="p-var">${variants.map((v) => `<option>${esc(v)}</option>`).join("")}</select>
       <button class="primary" id="gen-z">Render 4 with Z-Image</button><button id="gen-f">Render 4 with Flux</button>${imageOptions() ? `<select id="gen-cloud" aria-label="Cloud image model">${imageOptions()}</select><button id="gen-cloud-go">Render 4 with this model</button>` : ""}
-      <input type="file" id="p-file" accept="image/*"><button id="p-up">Upload</button></div>
+      <input type="file" id="p-file" accept="image/*"><button id="p-up">Upload</button><button id="p-fill">Fill fields from picture</button><span class="muted small">Uses the latest uploaded picture with the local vision model.</span></div>
     <h3>Approved</h3>
     <div class="cards">${Object.entries(l.plates || {}).map(([v, f]) => `<div class="card"><img class="thumb" src="${media(f)}" data-zoom="${media(f)}"><div class="small muted">${esc(v)}</div></div>`).join("") || `<p class="muted">none</p>`}</div>
     <h3>Candidates</h3>
@@ -878,6 +933,16 @@ async function viewLocation(view, sid, lid) {
     const f = $("#p-file").files[0]; if (!f) return toast("Choose a file first", true);
     const fd = new FormData(); fd.append("variant", $("#p-var").value); fd.append("file", f);
     await FORM(`/api/s/${sid}/locations/${lid}/upload`, fd); route();
+  };
+  $("#p-fill").onclick = async () => {
+    try {
+      const fields = await POST(`/api/s/${sid}/locations/${lid}/describe-reference`, {});
+      $("#f-name").value = fields.name || $("#f-name").value;
+      $("#f-desc").value = fields.description || $("#f-desc").value;
+      $("#f-pal").value = fields.palette || $("#f-pal").value;
+      if (fields.day_variant) { const vars = textToKv($("#f-var").value); vars.day = fields.day_variant; $("#f-var").value = kvToText(vars); }
+      toast("Fields filled from the picture. Review and save when ready.");
+    } catch (err) { toast(err.message, true); }
   };
   view.onclick = async (e) => {
     const t = e.target;

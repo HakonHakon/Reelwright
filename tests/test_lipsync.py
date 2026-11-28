@@ -162,3 +162,20 @@ def test_failed_or_cancelled_lipsync_never_selects_partial_output(film, monkeypa
     with pytest.raises(jobs.Cancelled if cancel else RuntimeError):
         lipsync.render(job, sid, eid, plan, store.rel(str(music)), isolate_vocals=False)
     assert store.get_episode(sid, eid) == before
+
+
+def test_worker_no_face_error_becomes_no_face():
+    class Client:
+        def run(self, workflow, cancel=None):
+            raise comfy.ComfyError('ComfyUI failed: ReelwrightLatentSync: Local lip-sync worker failed: ...\n'
+                                   f'RuntimeError: {lipsync.NO_FACE}: no face found in any of 101 frames')
+    with pytest.raises(lipsync.NoFace):
+        lipsync.run_sync(Client(), {}, None)
+
+
+def test_other_worker_errors_still_fail():
+    class Client:
+        def run(self, workflow, cancel=None):
+            raise comfy.ComfyError('ComfyUI failed: out of memory')
+    with pytest.raises(comfy.ComfyError):
+        lipsync.run_sync(Client(), {}, None)

@@ -9,6 +9,8 @@ dependencies = [
   "jinja2",
   "python-multipart",
   "requests",
+  "PyJWT[crypto]>=2.10.0",
+  "keyring>=25.6.0",
   "websocket-client",
   "ollama",
   "opencv-python",

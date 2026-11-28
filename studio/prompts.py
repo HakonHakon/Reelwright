@@ -44,6 +44,60 @@ def characters_in(shot: dict, bible: dict) -> list[tuple[dict, dict]]:
     return out
 
 
+_SOURCE_TOKEN = re.compile(r"\[(CHAR(?:ACTER)?_?\d+|PROP_?\d+|LOC_?\d+)\]", re.I)
+_ENTITY_MENTION = re.compile(r"@([\w-]+)", re.UNICODE)
+
+
+def _mention_aliases(shot: dict, bible: dict) -> dict[str, str]:
+    """Map @entity ids and single-word names to their canonical project names."""
+    aliases = {}
+    for kind, entries in (("character", (bible.get("characters") or {}).values()),
+                          ("location", (bible.get("locations") or {}).values())):
+        for entity in entries:
+            name = str(entity.get("name") or entity.get("id") or "")
+            entity_id = str(entity.get("id") or "")
+            for alias in (entity_id, name):
+                if alias and re.fullmatch(r"[\w-]+", alias, re.UNICODE):
+                    aliases[alias.casefold()] = name
+    return aliases
+
+
+def _resolve_source_tokens(text: str, shot: dict, bible: dict) -> str:
+    """Replace ShotParser handles before prompt text reaches image/video models."""
+    if not text:
+        return text
+    mentions = _mention_aliases(shot, bible)
+    text = _ENTITY_MENTION.sub(lambda m: mentions.get(m.group(1).casefold(), m.group(1)), text)
+    if not _SOURCE_TOKEN.search(text):
+        return text
+    aliases = dict(shot.get("source_entity_aliases") or {})
+    source = (shot.get("source_analysis") or {}).get("shot") or {}
+    observed = " ".join(str(source.get(key) or "") for key in
+                        ("action", "subjectBlocking", "composition", "regenerationPrompt"))
+    tokens = sorted(set(_SOURCE_TOKEN.findall(observed)), key=lambda token: int(re.search(r"\d+", token).group()))
+    char_tokens = [token for token in tokens if token.upper().startswith(("CHAR", "CHARACTER"))]
+    prop_tokens = [token for token in tokens if token.upper().startswith("PROP")]
+    loc_tokens = [token for token in tokens if token.upper().startswith("LOC")]
+    cast = shot.get("characters") or []
+    for token, role in zip(char_tokens, cast):
+        character = store.find_character(bible.get("characters", {}), role.get("id"))
+        if character:
+            aliases.setdefault(f"[{token}]", character.get("name") or role.get("id"))
+    props = bible.get("props") or []
+    for token, prop_id in zip(prop_tokens, shot.get("source_video_props") or []):
+        prop = next((item for item in props if isinstance(item, dict) and item.get("id") == prop_id), None)
+        if prop:
+            aliases.setdefault(f"[{token}]", prop.get("name") or prop_id)
+    loc = bible.get("locations", {}).get(shot.get("location_id") or "")
+    for token in loc_tokens:
+        if loc:
+            aliases.setdefault(f"[{token}]", loc.get("name") or shot.get("location_id"))
+    for token, value in aliases.items():
+        if value:
+            text = text.replace(token, str(value))
+    return text
+
+
 _PARTS = r"(?:shoes?|feet|foot|legs?|knees?|hands?|fingers?|fists?|arms?|wrists?|boots?|sneakers?|torso|chest)"
 _PARTS_ONLY = re.compile(
     rf"\bonly (?P<what>(?:the |his |her |their |a |an )?(?:[\w'-]+ ){{0,4}}{_PARTS}\b[^.]{{0,40}}?)\s+(?:are |is )?"
@@ -85,9 +139,10 @@ def _ensure_image_lora_triggers(prompt: str, shot: dict, bible: dict) -> str:
 def image_prompt(shot: dict, bible: dict, composition: bool = False) -> str:
     """First-frame prompt: a still moment, composition first."""
     if shot.get("first_frame") is not None:
-        return _ensure_image_lora_triggers(blocking.image_prompt(shot, bible, composition=composition), shot, bible)
+        prompt = blocking.image_prompt(shot, bible, composition=composition)
+        return _ensure_image_lora_triggers(_resolve_source_tokens(prompt, shot, bible), shot, bible)
     if shot.get("image_prompt_override"):
-        return _ensure_image_lora_triggers(shot["image_prompt_override"], shot, bible)
+        return _ensure_image_lora_triggers(_resolve_source_tokens(shot["image_prompt_override"], shot, bible), shot, bible)
     style = bible["style"]
     loc = bible["locations"].get(shot.get("location_id") or "")
     framing = (shot.get("framing") or "").lower()
@@ -129,13 +184,13 @@ def image_prompt(shot: dict, bible: dict, composition: bool = False) -> str:
         crop,               # repeated last: the shot's extra notes (wardrobe, cast) pull the whole figure back in
     ]
     prompt = ". ".join(l.strip().rstrip(".") for l in lines if l and l.strip()) + "."
-    return _ensure_image_lora_triggers(prompt, shot, bible)
+    return _ensure_image_lora_triggers(_resolve_source_tokens(prompt, shot, bible), shot, bible)
 
 
 def motion_prompt(shot: dict, bible: dict, engine: str = "ltx") -> str:
     """Video prompt. LTX gets dialogue and sound; Wan gets a short silent action prompt."""
     if shot.get("motion_prompt_override"):
-        return shot["motion_prompt_override"]
+        return _resolve_source_tokens(shot["motion_prompt_override"], shot, bible)
     style = bible["style"]
     loc = bible["locations"].get(shot.get("location_id") or "")
     chars = [_char_text(c, ch.get("outfit"), False) for c, ch in characters_in(shot, bible)]
@@ -149,7 +204,7 @@ def motion_prompt(shot: dict, bible: dict, engine: str = "ltx") -> str:
                  f"Movement: {previz_movement}" if previz_movement else "",
                  f"Camera: {shot.get('camera', '')}" if shot.get("camera") else "",
                  shot.get("motion_prompt_extra", "")]
-        return ". ".join(l.strip().rstrip(".") for l in lines if l and l.strip()) + "."
+        return _resolve_source_tokens(". ".join(l.strip().rstrip(".") for l in lines if l and l.strip()) + ".", shot, bible)
 
     camera = (shot.get("camera") or "").strip() or "static camera"
     framing = (shot.get("framing") or "").lower()
@@ -186,7 +241,7 @@ def motion_prompt(shot: dict, bible: dict, engine: str = "ltx") -> str:
     if sound:
         lines.append(f"Sound: {sound}")
     lines.append(shot.get("motion_prompt_extra", ""))
-    return ". ".join(l.strip().rstrip(".") for l in lines if l and l.strip()) + "."
+    return _resolve_source_tokens(". ".join(l.strip().rstrip(".") for l in lines if l and l.strip()) + ".", shot, bible)
 
 
 def image_loras(shot: dict, bible: dict, second_scale: float) -> list[dict]:
@@ -284,7 +339,33 @@ def infinitetalk_sing_prompt(shot: dict, bible: dict) -> str:
 
 def infinitetalk_prompt(shot: dict, bible: dict) -> str:
     """What the shot shows; the mouth comes from the audio, so no dialogue words (quoted words get painted as text)."""
-    return (f"{shot.get('framing', '')} shot, camera: {shot.get('camera') or 'static'}. {shot.get('action', '')} "
-            "The person facing the camera speaks only when the voice is heard and listens with lips closed otherwise. "
-            "Same place, same light, same faces and clothes as the first frame. Restrained, natural acting, natural "
-            "blinking. Photorealistic, cinematic.")
+    cast = characters_in(shot, bible)
+    turns = []
+    for character, _ in cast:
+        name = character.get("name") or character["id"]
+        if any(d.get("speaker") == character["id"] and (d.get("line") or "").strip()
+               for d in shot.get("dialogue") or []):
+            turns.append(name)
+    if turns:
+        mouth_direction = (f"The audible dialogue contains turns from {', '.join(turns)}. Each character speaks only "
+                           "when their own voice is audible, moving their lips in sync with that turn. The other "
+                           "character listens silently with lips closed. Never have both speak at once. ")
+    elif cast:
+        mouth_direction = "No character speaks; everyone keeps their lips closed. "
+    else:
+        mouth_direction = "No visible character speaks. "
+    prompt = (f"{shot.get('framing', '')} shot, camera: {shot.get('camera') or 'static'}. {shot.get('action', '')} "
+              + mouth_direction + "Same place, same light, same faces and clothes as the first frame. Restrained, natural acting, natural "
+              "blinking. Photorealistic, cinematic.")
+    return _resolve_source_tokens(prompt, shot, bible)
+
+
+def infinitetalk_speaker(shot: dict) -> str:
+    """Return the face whose voice should drive InfiniteTalk, when it is unambiguous."""
+    cast = {ch.get("id") for ch in shot.get("characters") or [] if ch.get("id")}
+    face = shot.get("face")
+    if isinstance(face, str) and face in cast:
+        return face
+    speakers = {d.get("speaker") for d in shot.get("dialogue") or []
+                if (d.get("line") or "").strip() and d.get("speaker") in cast}
+    return next(iter(speakers)) if len(speakers) == 1 else ""

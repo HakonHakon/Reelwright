@@ -24,14 +24,14 @@ BIBLE_SCHEMA = {
     "properties": {
         "characters": {"type": "array", "items": {"type": "object", "properties": {
             "name": {"type": "string"},
-            "appearance": {"type": "string", "description": "50-80 words: age, build, face, hair, skin, eyes"},
-            "outfit": {"type": "string"},
+            "appearance": {"type": "string", "description": "50-80 words of stable physical identity only: age, build, face, hair, skin, eyes. No actions, emotions, poses, camera, props, timestamps or events."},
+            "outfit": {"type": "string", "description": "Canonical clothing only. No actions, props, scene order, timestamps or emotions."},
             "voice": {"type": "string", "description": "how they sound"},
         }, "required": ["name", "appearance", "outfit"]}},
         "locations": {"type": "array", "items": {"type": "object", "properties": {
             "name": {"type": "string"},
-            "description": {"type": "string", "description": "40-70 words: layout, materials, key objects"},
-            "time_of_day": {"type": "string"},
+            "description": {"type": "string", "description": "40-70 words describing only fixed geography, layout, architecture and landmarks. No people, actions, shots or story events."},
+            "time_of_day": {"type": "string", "description": "One short canonical value such as day, night, dawn, dusk, or interior daylight."},
             "ambience": {"type": "string"},
         }, "required": ["name", "description"]}},
     },
@@ -45,7 +45,10 @@ def draft_bible(s: dict, sid: str, story: str) -> dict:
     data = llm.chat(
         s, "planner",
         "You are a film pre-production assistant. Extract every recurring character and every location "
-        "from the story. Write concrete visual descriptions a concept artist could draw from. "
+        "from the story. Write concrete visual descriptions a concept artist could draw from. Keep bible fields "
+        "strictly canonical: appearance is identity only, outfit is clothing only, and location description is "
+        "fixed geography only. Never copy timeline, action, emotion, camera, blocking, temporary props or events "
+        "into a character or location description; those belong only in scene and shot plans. "
         "Do not invent characters. Besides the places the story names, add the in-between places a "
         "character must pass through when the story moves them from one place to another and a real film "
         "would show it (e.g. the lift and lobby of their building, the street outside, the back seat of a car), "
@@ -112,16 +115,20 @@ TRANSITION_RULES = (
 )
 
 
-def plan_scenes(s: dict, b: dict, story: str) -> list[dict]:
+def plan_scenes(s: dict, b: dict, story: str, reference_mode: bool = False) -> list[dict]:
     if not b["locations"]:
         raise ValueError("Add at least one location to the bible first (or use 'Draft bible from story').")
     data = llm.chat(
         s, "planner",
         "You break stories into film scenes. A new scene starts when the location or time changes. "
-        "Copy dialogue word for word from the story. Use only the given character and location ids. "
+        "Copy dialogue word for word from the story. Use only the given character and location ids. " +
+        ("This is source-video reconstruction. Use only actions, people, places and dialogue explicitly supported "
+         "by the timestamped observations. Do not invent entrances, exits, travel, transition scenes, reactions, "
+         "props or dialogue. Preserve the source cut order, including abrupt cuts. Mark uncertain details in notes. "
+         if reference_mode else "") +
         "Beats are short visual actions in story order; include every visual moment of the story "
         "(arrivals, reveals, weather and light changes), each as its own beat, with any line spoken at that moment. "
-        + TRANSITION_RULES,
+        + ("" if reference_mode else TRANSITION_RULES),
         f"{_bible_brief(b)}\n\nSTORY:\n{story}", _scene_schema(b), temperature=0.5)
     scenes = []
     for i, sc in enumerate(data.get("scenes", []), 1):
@@ -295,7 +302,8 @@ SHOT_CONTINUITY_RULES = (
 )
 
 
-def plan_shots(s: dict, b: dict, scene: dict, prev: dict | None = None, nxt: dict | None = None) -> list[dict]:
+def plan_shots(s: dict, b: dict, scene: dict, prev: dict | None = None, nxt: dict | None = None,
+               reference_mode: bool = False) -> list[dict]:
     rules = (
         "Rules: one main action per shot; at most two speaking characters in frame; "
         "split long dialogue across shots so no shot has more than about 20 words; "
@@ -307,7 +315,12 @@ def plan_shots(s: dict, b: dict, scene: dict, prev: dict | None = None, nxt: dic
         "has arrived on screen). Cover every beat with at least one shot, in story order, including visual "
         "moments without dialogue (weather changes, a reveal, a wide establishing view). Give every line an acting "
         "direction in 'emotion' (how it is said: e.g. 'frightened, calling from far away', 'shy but proud'). Name concrete props "
-        "consistently with the story (a paper boat stays a paper boat)." + SHOT_CONTINUITY_RULES
+        "consistently with the story (a paper boat stays a paper boat)." +
+        (" Source-video reconstruction: every action and cast member must be supported by observations for this "
+         "exact time range. Do not add establishing coverage, reaction shots, exits, entrances, travel, props or "
+         "movements absent from the source. Preserve abrupt cuts and shot order. Never let details from other "
+         "timestamps leak into this shot. " if reference_mode else "") +
+        ("" if reference_mode else SHOT_CONTINUITY_RULES)
     )
     data = llm.chat(
         s, "planner",
@@ -390,18 +403,19 @@ def compute_duration(shot: dict, b: dict, max_seconds: float) -> float:
     return round(min(max(total, 2.0), max_seconds), 1)
 
 
-def plan_episode(s: dict, sid: str, story: str, log=print) -> tuple[list, list]:
+def plan_episode(s: dict, sid: str, story: str, log=print, reference_mode: bool = False) -> tuple[list, list]:
     b = store.bible(sid)
     log("Scene pass...")
-    scenes = plan_scenes(s, b, story)
+    scenes = plan_scenes(s, b, story, reference_mode=reference_mode)
     log(f"  {len(scenes)} scenes")
-    if s.get("plan_bridges", True):
+    if s.get("plan_bridges", True) and not reference_mode:
         log("Bridge pass (how characters get from place to place)...")
         scenes = bridge_scenes(s, sid, b, scenes, log)
     shots = []
     for i, sc in enumerate(scenes):
         log(f"Shot pass for {sc['id']} ({sc.get('summary', '')[:60]})...")
-        sc_shots = plan_shots(s, b, sc, scenes[i - 1] if i else None, scenes[i + 1] if i + 1 < len(scenes) else None)
+        sc_shots = plan_shots(s, b, sc, scenes[i - 1] if i else None, scenes[i + 1] if i + 1 < len(scenes) else None,
+                              reference_mode=reference_mode)
         log(f"  {len(sc_shots)} shots")
         shots.extend(sc_shots)
     for sh in shots:

@@ -650,9 +650,13 @@ def render(job, sid, eid, edit, video, window=None):
             picture = cache / (key + '.mp4')
             if not picture.is_file():
                 temporary = out / f'{i:04d}_synced.mp4'
-                lipsync.correct_clip(job, cfg, client, str(base), str(voice), str(temporary),
-                                     c['frames'], width, height, fps, out.name + f'_{i}')
-                paths.replace(temporary, picture)
+                try:
+                    lipsync.correct_clip(job, cfg, client, str(base), str(voice), str(temporary),
+                                         c['frames'], width, height, fps, out.name + f'_{i}')
+                    paths.replace(temporary, picture)
+                except lipsync.NoFace:
+                    job.say(f'Clip {i+1}: no face found for lip-sync; keeping the original picture')
+                    picture = base
             else:
                 job.say(f'Clip {i+1}: reusing the completed lip-sync')
         # Use original take audio, independently of the lip-sync model's guide audio.

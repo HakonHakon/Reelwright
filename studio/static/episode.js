@@ -1,7 +1,7 @@
 // Reelwright - episode views: story, shots, frames, animatic, takes, cut.
 "use strict";
 
-const TABS = [["story", "1. Story", null, "Story"], ["shots", "2. Shot list", "shots", "Shots"], ["frames", "3. First frames", "frames", "Frames"],
+const TABS = [["story", "1. Story", null, "Story"], ["shots", "2. Shot list", "shots", "Shots"], ["frames", "3. Multi-shot video", "frames", "Create"],
   ["animatic", "4. Animatic", "animatic", "Animatic"], ["previz", "5. Previz", "previz", "Previz"], ["takes", "6. Takes", "takes", "Takes"], ["cut", "7. Cut", null, "Cut"]];
 const FRAMINGS = ["extreme wide", "wide", "full", "medium wide", "medium", "medium close-up", "close-up", "extreme close-up", "over-the-shoulder", "two-shot", "insert"];
 const POSITIONS = ["left", "right", "center", "background", "foreground"];
@@ -54,6 +54,7 @@ async function viewEpisode(view, sid, eid, tab) {
     const run = async () => {
       let fresh;
       try { fresh = await GET(ctx.base); } catch { return route(); }
+      if (App.dirty) return;  // Keep prompt and cast edits in the multi-shot composer until the user saves them.
       const old = ctx.e;
       if (fresh.shots.length !== old.shots.length || fresh.shots.some((s, i) => s.id !== old.shots[i].id)) return route();  // shots added or removed
       const changed = fresh.shots.filter((s, i) => JSON.stringify(s) !== JSON.stringify(old.shots[i])).map((s) => s.id);
@@ -66,6 +67,7 @@ async function viewEpisode(view, sid, eid, tab) {
         if (root) { $$(".bulk-actions, .bulk-check", root).forEach((x) => x.remove()); root.classList.remove("bulk-off"); App.selecting = false; setupBulk(); }
       }
       $$("[data-gate]", el).forEach((b) => { b.outerHTML = gateBtn(ctx, b.dataset.gate, b.dataset.label); });
+      const overall = $("#claude-overall", el); if (overall) overall.innerHTML = claudeOverall(ctx.e);
       App.timelineEditor?.draw();
     };
     App.soft = () => (chain = chain.then(run, run));
@@ -122,6 +124,7 @@ async function tabStory(el, ctx) {
       <textarea id="story" class="story-text">${esc(e.story)}</textarea>
       <div class="row story-save"><button id="save">Save</button><span class="muted small" id="story-count"></span></div>
     </div>
+    ${e.source_video_analysis?.source ? `<div class="card"><b>Analyzed source video</b><p class="muted small">${esc(e.source_video_analysis.filename || "Source video")}${e.source_video_analysis.video?.durationSeconds ? ` · ${fmtDur(e.source_video_analysis.video.durationSeconds)}` : ""}</p><a class="btn" href="${media(e.source_video_analysis.source)}" download>Download source video</a></div>` : ""}
     <div class="card story-flow">
       <div class="flow-steps">
         <button class="${e.scenes.length ? "" : "primary"}" id="plan-cards" title="Story spine (theme, arcs, setups and payoffs, continuity) and one card per scene">1. Write spine and scene cards</button>
@@ -183,6 +186,67 @@ function textToDlg(t) {
     if (m && m[2].trim()) d.emotion = m[2].trim();
     return d;
   });
+}
+
+function entityMentionPicker(root, entities, onChoose) {
+  const menu = document.createElement("div");
+  menu.className = "entity-mention-menu";
+  menu.hidden = true;
+  document.body.append(menu);
+  let target = null, range = null, matches = [], active = 0;
+  const close = () => { menu.hidden = true; target = null; range = null; };
+  const update = (field) => {
+    if (!field || field.tagName !== "TEXTAREA") return close();
+    const caret = field.selectionStart, before = field.value.slice(0, caret);
+    const found = before.match(/(^|\s)@([\w-]*)$/u);
+    if (!found) return close();
+    target = field;
+    range = { start: caret - found[2].length - 1, end: caret };
+    const query = found[2].toLocaleLowerCase();
+    matches = entities().filter((item) => {
+      const name = String(item.name || "").toLocaleLowerCase(), id = String(item.id || "").toLocaleLowerCase();
+      return !query || name.includes(query) || id.includes(query);
+    }).slice(0, 10);
+    if (!matches.length) return close();
+    active = 0;
+    menu.innerHTML = matches.map((item, i) => `<button type="button" class="entity-mention-option ${i === active ? "active" : ""}" data-mention-index="${i}"><span>${esc(item.name)}</span><small>${item.kind === "character" ? "Character" : "Location"}</small></button>`).join("");
+    const rect = field.getBoundingClientRect();
+    menu.style.left = `${Math.max(8, Math.min(rect.left, innerWidth - 300))}px`;
+    menu.style.top = `${Math.min(rect.bottom + 4, innerHeight - 220)}px`;
+    menu.hidden = false;
+  };
+  const choose = (index) => {
+    if (!target || !range || !matches[index]) return;
+    const field = target, item = matches[index];
+    const token = /^[\w-]+$/u.test(item.name) ? item.name : item.id;
+    const next = `${field.value.slice(0, range.start)}@${token} ${field.value.slice(range.end)}`;
+    const caret = range.start + token.length + 2;
+    field.value = next;
+    field.setSelectionRange(caret, caret);
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+    close();
+    onChoose(item, field, caret);
+  };
+  root.addEventListener("input", (ev) => { if (ev.target.matches("[data-entity-mentions]")) update(ev.target); });
+  root.addEventListener("click", (ev) => { if (ev.target.matches("[data-entity-mentions]")) update(ev.target); });
+  root.addEventListener("keydown", (ev) => {
+    if (ev.target !== target || menu.hidden) return;
+    if (ev.key === "ArrowDown" || ev.key === "ArrowUp") {
+      ev.preventDefault(); active = (active + (ev.key === "ArrowDown" ? 1 : matches.length - 1)) % matches.length;
+      menu.querySelectorAll(".entity-mention-option").forEach((button, i) => button.classList.toggle("active", i === active));
+    } else if (ev.key === "Enter" || ev.key === "Tab") { ev.preventDefault(); choose(active); }
+    else if (ev.key === "Escape") close();
+  });
+  menu.addEventListener("mousedown", (ev) => {
+    const button = ev.target.closest("[data-mention-index]");
+    if (button) { ev.preventDefault(); choose(+button.dataset.mentionIndex); }
+  });
+  document.addEventListener("click", (ev) => { if (!menu.contains(ev.target) && !root.contains(ev.target)) close(); });
+}
+
+function projectMentionEntities(ctx) {
+  return [...Object.entries(ctx.chars || {}).map(([id, item]) => ({ kind: "character", id, name: item.name || id })),
+    ...Object.entries(ctx.locs || {}).map(([id, item]) => ({ kind: "location", id, name: item.name || id }))];
 }
 
 async function tabShots(el, ctx) {
@@ -333,13 +397,14 @@ async function tabShots(el, ctx) {
             ${f("Location", known("location_id", i, sh.location_id, locIds, locIds.map((l) => ctx.locs[l]?.name || l)))}
             ${f("Time of day", known("time_of_day", i, sh.time_of_day || todValues(sh)[0], todValues(sh)))}
             ${f("Characters", castEditor(sh, i), "span2")}
-            ${f("Action", `<textarea data-i="${i}" data-f="action" rows="3">${esc(sh.action)}</textarea>`, "span2 tall")}
+            ${f("Action", `<textarea data-i="${i}" data-f="action" data-entity-mentions rows="3" placeholder="Use @ to mention a project character or location">${esc(sh.action)}</textarea>`, "span2 tall")}
             ${f("Dialogue", dlgEditor(sh, i), "span2")}
             ${f("Sound", `<input data-i="${i}" data-f="sound" value="${esc(sh.sound)}" placeholder="sound" list="shot-sounds">`, "span2")}
             ${f(`Duration ${sh.duration_locked ? `<button class="link" data-unlock="${i}" title="Locked - click to auto-compute">🔒 locked</button>` : ""}`, `<input data-i="${i}" data-f="duration_s" type="number" step="0.1" value="${Math.round((+sh.duration_s || 0) * 100) / 100}" aria-label="Duration in seconds">`)}
             ${f("Start", sel("start_mode", i, sh.start_mode, ["new", "punch_in", "reuse", "chain"], ["New frame (master)", "Punch-in from scene master", "Reuse master angle", "Chain: last frame of prev take"]))}
             ${f("Frame source", sel("frame_source", i, sh.frame_source, frameSourceValues(sh.frame_source), frameSourceValues(sh.frame_source).map((v) => v ? sourceLabel(v) : "Inherit (" + sourceLabel(sh._source) + ")")))}
             ${f("Video engine", sel("engine", i, sh.engine, ["", ...VIDEO_ENGINES], ["Project default", ...VIDEO_ENGINES.map(x => ENGINE_NAMES[x])]))}
+            ${f("Speaking face · InfiniteTalk", sel("face", i, typeof sh.face === "string" ? sh.face : "", ["", ...(sh.characters || []).map(ch => ch.id)], ["Auto (one speaker)", ...(sh.characters || []).map(ch => charName(ctx, ch.id))]))}
           </div>
           <details class="sr-blocking"><summary>First-frame blocking${sh.first_frame ? " · planned" : " · legacy prompt"}</summary>
             ${sh.first_frame ? `<p class="muted small">The opening instant controls the still image. Action describes what happens afterward. Each character appears once in the declared zone.</p>
@@ -349,6 +414,7 @@ async function tabShots(el, ctx) {
             <label>Required details · one per line</label><textarea data-i="${i}" data-f="first_frame.constraints" rows="3">${esc(sh.first_frame.constraints.join("\n"))}</textarea>`
             : `<p class="muted small">This shot uses a legacy prompt. Re-plan the scene to create explicit camera, position, gaze, prop and visibility plans.</p>`}
           </details>
+          ${sh.source_analysis ? `<details class="sr-prompts"><summary>Source video analysis · full shot properties</summary><pre class="prompt">${esc(JSON.stringify(sh.source_analysis, null, 2))}</pre></details>` : ""}
           <details class="sr-prompts"><summary>Prompts${sh.image_prompt_override || sh.motion_prompt_override ? " (overridden)" : ""}</summary>
             <label>Image prompt (auto)</label><pre class="prompt">${esc(sh._image_prompt)}</pre>
             <label>Extra for image${sh.first_frame ? " · edit the blocking plan instead" : ""}</label><input data-i="${i}" data-f="image_prompt_extra" value="${esc(sh.image_prompt_extra)}" ${sh.first_frame ? "disabled" : ""}>
@@ -367,6 +433,25 @@ async function tabShots(el, ctx) {
     if (jump) jump.onchange = () => { const h = document.getElementById("scene-" + jump.value); jump.value = ""; if (h) h.scrollIntoView({ behavior: "smooth", block: "start" }); };
   };
   render();
+  entityMentionPicker(el, () => projectMentionEntities(ctx), (item, field, caret) => {
+    const index = +field.dataset.i, sh = shots[index];
+    if (!sh) return;
+    if (item.kind === "character") {
+      sh.characters ||= [];
+      if (!sh.characters.some((entry) => entry.id === item.id)) {
+        const ch = ctx.chars[item.id];
+        sh.characters.push({ id: item.id, position: "center", outfit: ch?.default_outfit || Object.keys(ch?.outfits || {})[0] || "default" });
+        syncCast(sh);
+      }
+    } else {
+      sh.location_id = item.id;
+      const variants = Object.keys(ctx.locs[item.id]?.variants || {});
+      if (variants.length && !variants.includes(sh.time_of_day)) sh.time_of_day = variants[0];
+    }
+    App.dirty = true; render();
+    const next = el.querySelector(`[data-i="${index}"][data-f="action"]`);
+    if (next) { next.focus(); next.setSelectionRange(caret, caret); }
+  });
   const payload = () => shots.map((sh) => {
     const out = { ...sh };
     delete out._camera_custom;
@@ -612,10 +697,104 @@ function framesStatus(ctx) {
 
 async function tabFrames(el, ctx) {
   const shots = ctx.e.shots;
+  let activeShotId = shots[0]?.id || "";
+  let composerDirty = false;
   const needs = shots.filter((s) => s.start_mode !== "chain" && s.frame.selected == null).length;
+  const aspectOf = () => {
+    const v = ctx.e._settings.video || {};
+    const current = ctx.e.style_override?.aspect || ctx.e.reference_rebuild?.style_override?.aspect || ctx.d.bible.style?.aspect;
+    if (["16:9", "9:16", "1:1", "4:5", "4:3", "3:4"].includes(current)) return current;
+    const ratio = (+v.width || 16) / (+v.height || 9);
+    return ratio > 1.6 ? "16:9" : ratio > 1.2 ? "4:3" : ratio < 0.75 ? "9:16" : ratio < 0.9 ? "4:5" : ratio < 1.15 ? "1:1" : "3:4";
+  };
+  const resolutionOf = () => (Math.max(ctx.e._settings.video?.width || 0, ctx.e._settings.video?.height || 0) >= 1200 ? "720p" : "standard");
+  const cleanShots = () => shots.map((shot) => {
+    const out = { ...shot };
+    Object.keys(out).filter((key) => key.startsWith("_")).forEach((key) => delete out[key]);
+    return out;
+  });
+  const saveComposer = async () => {
+    const updated = await PUT(`${ctx.base}/shots`, cleanShots());
+    shots.splice(0, shots.length, ...updated.shots);
+    composerDirty = false;
+    App.dirty = false;
+    toast("Shot prompts and elements saved.");
+    reload();
+  };
+  const syncComposerCast = (shot) => {
+    if (!shot.first_frame) return;
+    const ids = (shot.characters || []).map((c) => c.id);
+    const previous = Object.fromEntries((shot.first_frame.subjects || []).map((s) => [s.id, s]));
+    shot.first_frame.subjects = ids.map((id) => previous[id] || {
+      id, position: "center", depth: "midground", space: "inside", zone: "center of frame", pose: "standing",
+      facing: "toward camera", gaze_target: "camera", gaze_direction: "forward", expression: "neutral",
+      visibility: "full_body", wardrobe_state: "as dressed",
+    });
+    const valid = new Set([...ids, ...(shot.first_frame.props || []).map((p) => p.id), "camera", "offscreen"]);
+    for (const subject of shot.first_frame.subjects) if (!valid.has(subject.gaze_target)) subject.gaze_target = "camera";
+    for (const prop of shot.first_frame.props || []) if (prop.holder !== "none" && !ids.includes(prop.holder)) prop.holder = "none";
+  };
+  const shotLabel = (_shot, index) => `Shot ${index + 1}`;
+  const renderComposer = () => {
+    const root = $("#ms-composer", el);
+    if (!root) return;
+    const index = Math.max(0, shots.findIndex((shot) => shot.id === activeShotId));
+    const shot = shots[index];
+    if (!shot) { root.innerHTML = `<div class="card ms-empty"><p class="muted">Add a shot to begin your sequence.</p><button type="button" class="primary" data-ms-add>＋ Add shot</button></div>`; return; }
+    activeShotId = shot.id;
+    const selected = shot.frame?.selected != null ? shot.frame.candidates?.[shot.frame.selected] : null;
+    const characters = Object.entries(ctx.chars || {});
+    const locations = Object.entries(ctx.locs || {});
+    const activeCharacters = new Set((shot.characters || []).map((ch) => ch.id));
+    const activeLoc = shot.location_id || "";
+    const thumbs = (shot.frame?.candidates || []).map((candidate, k) => `<button class="ms-candidate ${shot.frame.selected === k ? "selected" : ""}" data-pick="${k}" data-shot="${esc(shot.id)}" title="${shot.frame.selected === k ? "Selected first frame" : "Use as first frame"}"><img src="${media(candidate.file)}" alt="First frame candidate ${k + 1}" loading="lazy"><span>${shot.frame.selected === k ? "Selected" : `Frame ${k + 1}`}</span></button>`).join("");
+    const charCards = characters.map(([id, ch]) => {
+      const thumb = charThumb(ch), on = activeCharacters.has(id);
+      return `<button type="button" class="ms-element ${on ? "active" : ""}" data-ms-char="${esc(id)}" aria-pressed="${on}">${thumb ? `<img src="${thumb}" alt="" loading="lazy">` : `<span class="ms-element-ph">${esc((ch.name || id).slice(0, 1))}</span>`}<span>${esc(ch.name || id)}</span></button>`;
+    }).join("");
+    const locCards = locations.map(([id, loc]) => {
+      const thumb = locThumb(loc), on = activeLoc === id;
+      return `<button type="button" class="ms-element ${on ? "active" : ""}" data-ms-location="${esc(id)}" aria-pressed="${on}">${thumb ? `<img src="${thumb}" alt="" loading="lazy">` : `<span class="ms-element-ph">${esc((loc.name || id).slice(0, 1))}</span>`}<span>${esc(loc.name || id)}</span></button>`;
+    }).join("");
+    const aspect = aspectOf(), resolution = resolutionOf();
+    const outputDims = { standard: { "16:9": "1024 × 576", "9:16": "576 × 1024", "1:1": "1024 × 1024", "4:5": "800 × 1000", "4:3": "1024 × 768", "3:4": "768 × 1024" },
+      "720p": { "16:9": "1280 × 720", "9:16": "720 × 1280", "1:1": "1280 × 1280", "4:5": "1024 × 1280", "4:3": "1280 × 960", "3:4": "960 × 1280" } };
+    const standardValue = outputDims.standard[aspect], hdValue = outputDims["720p"][aspect];
+    root.innerHTML = `
+      <div class="ms-topline"><div><p class="eyebrow">MULTI-SHOT VIDEO</p><h2>Build the sequence</h2><p class="muted small">Describe each shot, cast project elements, then choose its opening and ending frames.</p></div>
+        <a class="ms-link-button" href="#/s/${ctx.sid}/e/${ctx.eid}/shots">Detailed shot controls</a></div>
+      <div class="ms-shot-tabs" role="tablist" aria-label="Shots">
+        ${shots.map((s, i) => `<button type="button" role="tab" aria-selected="${s.id === activeShotId}" class="${s.id === activeShotId ? "on" : ""}" data-ms-shot="${esc(s.id)}">${esc(shotLabel(s, i))}</button>`).join("")}
+        <button type="button" class="ms-add-shot" data-ms-add>＋ Add shot</button>
+      </div>
+      <section class="ms-prompt card">
+        <label for="ms-action">Prompt · ${esc(shotLabel(shot, index))}</label>
+        <textarea id="ms-action" data-ms-action data-entity-mentions placeholder="Define this shot. Type @ to mention a character or location." rows="4">${esc(shot.action || "")}</textarea>
+        <div class="ms-prompt-meta"><span class="muted small">${esc(shot.framing || "medium")} · ${esc(shot.camera || "camera not set")} · ${fmtDur(shot.duration_s)}</span><button type="button" data-ms-save>Save prompt &amp; elements</button></div>
+      </section>
+      <section class="ms-elements card"><div class="ms-section-head"><div><h3>Elements</h3><p class="muted small">Tap a character to add or remove it. Choose a location for this shot.</p></div><a href="#/s/${ctx.sid}/style">Manage</a></div>
+        <div class="ms-element-strip">${locCards}${charCards || `<span class="muted small">Add characters in the project bible.</span>`}</div>
+      </section>
+      <section class="ms-frames card"><div class="ms-section-head"><div><h3>Frames</h3><p class="muted small">The first frame anchors the shot. Add an optional end frame to guide its final image.</p></div><span class="chip ${selected ? "good" : "warn"}">${selected ? "First frame selected" : shot.start_mode === "chain" ? "Continues previous take" : "First frame needed"}</span></div>
+        <div class="ms-frame-slots">
+          <label class="ms-frame-slot ${selected ? "has-image" : ""}">${selected ? `<img src="${media(selected.file)}" alt="Selected first frame">` : `<span class="ms-frame-empty"><b>＋</b><span>First frame</span><small>Upload or generate options</small></span>`}
+            <span class="ms-frame-label">First frame</span><input type="file" accept="image/*,.heic,.heif" data-upframe="${esc(shot.id)}" aria-label="Upload first frame for ${esc(shot.id)}"></label>
+          <label class="ms-frame-slot ${shot.end_frame ? "has-image" : ""}">${shot.end_frame ? `<img src="${media(shot.end_frame)}" alt="Selected end frame">` : `<span class="ms-frame-empty"><b>＋</b><span>Last frame</span><small>Optional ending image</small></span>`}
+            <span class="ms-frame-label">Last frame</span><input type="file" accept="image/*,.heic,.heif" data-upend="${esc(shot.id)}" aria-label="Upload end frame for ${esc(shot.id)}"></label>
+        </div>
+        ${thumbs ? `<div class="ms-candidates" aria-label="First frame candidates">${thumbs}</div>` : ""}
+        ${shot.start_mode === "chain" ? `<p class="muted small">This shot uses the previous take’s last frame as its opening image.</p>` : ""}
+      </section>
+      <section class="ms-output card"><div><h3>Output</h3><p class="muted small">These settings apply to this episode.</p></div>
+        <label>Aspect ratio<select id="ms-aspect"><option value="16:9" ${aspect === "16:9" ? "selected" : ""}>Widescreen (16:9)</option><option value="9:16" ${aspect === "9:16" ? "selected" : ""}>Portrait (9:16)</option><option value="1:1" ${aspect === "1:1" ? "selected" : ""}>Square (1:1)</option><option value="4:5" ${aspect === "4:5" ? "selected" : ""}>Portrait (4:5)</option><option value="4:3" ${aspect === "4:3" ? "selected" : ""}>Classic landscape (4:3)</option><option value="3:4" ${aspect === "3:4" ? "selected" : ""}>Portrait (3:4)</option></select></label>
+        <label>Resolution<select id="ms-resolution"><option value="standard" ${resolution === "standard" ? "selected" : ""}>Standard (${esc(standardValue)})</option><option value="720p" ${resolution === "720p" ? "selected" : ""}>HD · ${esc(hdValue)}</option></select></label>
+        <button class="primary ms-generate" type="button" data-ms-generate>${selected || shot.start_mode === "chain" ? "Generate video take" : "Generate first frame"}</button>
+      </section>`;
+  };
   el.innerHTML = `
+    <div id="ms-composer"></div>
     ${!ctx.e.gates.shots ? `<div class="notice">The shot list isn't approved yet. You can still render frames, but edits to shots later will mark them stale.</div>` : ""}
-    <div class="toolbar">
+    <details class="ms-library"><summary>All frames &amp; advanced tools</summary><div class="toolbar">
       <div class="tb-group">
         <button class="${needs ? "primary" : ""}" id="render-missing" ${needs ? "" : "disabled title=\"Every shot already has a frame\""}>Render missing frames</button>
         <select id="src-override" aria-label="Frame source"><option value="">Per-shot source</option><option value="flux_lora">Force Flux + LoRA</option><option value="zimage">Force Z-Image</option><option value="qwen_refs">Force Z-Image + Qwen identity</option><option value="qwen_2511">Force Qwen 2511 from photos</option>${imageOptions("Force ")}</select>
@@ -631,9 +810,30 @@ async function tabFrames(el, ctx) {
     <p class="status-line">${framesStatus(ctx).html}</p>
     <p class="muted small">Z-Image + Qwen identity: Z-Image Turbo composes the shot from text, then Qwen Edit applies the reference faces while preserving pose, gaze and framing.</p>
     <div class="list-bar"><button data-fold-all="1">${foldAllLabel("frames")}</button><label class="row small" style="margin:0"><input type="checkbox" id="only-needs"> Only shots that still need a frame</label></div>
-    <div id="frames-list">${shots.map((sh) => frameCard(ctx, sh)).join("")}</div>`;
+    <div id="frames-list">${shots.map((sh) => frameCard(ctx, sh)).join("")}</div></details>`;
+  renderComposer();
+  entityMentionPicker(el, () => projectMentionEntities(ctx), (item, _field, caret) => {
+    const shot = shots.find((s) => s.id === activeShotId);
+    if (!shot) return;
+    if (item.kind === "character") {
+      shot.characters ||= [];
+      if (!shot.characters.some((entry) => entry.id === item.id)) {
+        const ch = ctx.chars[item.id];
+        shot.characters.push({ id: item.id, position: "center", outfit: ch?.default_outfit || Object.keys(ch?.outfits || {})[0] || "default" });
+        syncComposerCast(shot);
+      }
+    } else {
+      shot.location_id = item.id;
+      const variants = Object.keys(ctx.locs[item.id]?.variants || {});
+      if (variants.length && !variants.includes(shot.time_of_day)) shot.time_of_day = variants[0];
+    }
+    App.dirty = true; composerDirty = true; renderComposer();
+    const next = $("#ms-action", el);
+    if (next) { next.focus(); next.setSelectionRange(caret, caret); }
+  });
   ctx.repaint = (ids) => {
     repaintCards($("#frames-list", el), ctx, ids, frameCard);
+    renderComposer();
     const s = framesStatus(ctx), b = $("#render-missing", el);
     $(".status-line", el).innerHTML = s.html; b.disabled = !s.needs; b.className = s.needs ? "primary" : ""; b.title = s.needs ? "" : "Every shot already has a frame";
   };
@@ -649,8 +849,44 @@ async function tabFrames(el, ctx) {
     toast(`Matched ${r.matched.length}${r.skipped.length ? `, skipped ${r.skipped.join(", ")}` : ""}`); reload();
   };
   el.onclick = async (ev) => {
+    const ms = ev.target.closest("[data-ms-shot], [data-ms-add], [data-ms-char], [data-ms-location], [data-ms-save], [data-ms-generate]");
+    if (ms?.dataset.msShot) { activeShotId = ms.dataset.msShot; renderComposer(); return; }
+    if (ms?.dataset.msChar) {
+      const shot = shots.find((s) => s.id === activeShotId), id = ms.dataset.msChar;
+      if (!shot) return;
+      const at = (shot.characters || []).findIndex((c) => c.id === id);
+      if (at >= 0) shot.characters.splice(at, 1);
+      else { const ch = ctx.chars[id]; (shot.characters ||= []).push({ id, position: "center", outfit: ch?.default_outfit || Object.keys(ch?.outfits || {})[0] || "default" }); }
+      syncComposerCast(shot); App.dirty = true; composerDirty = true; renderComposer(); return;
+    }
+    if (ms?.dataset.msLocation) {
+      const shot = shots.find((s) => s.id === activeShotId), id = ms.dataset.msLocation;
+      if (!shot) return;
+      shot.location_id = id;
+      const variants = Object.keys(ctx.locs[id]?.variants || {});
+      if (variants.length && !variants.includes(shot.time_of_day)) shot.time_of_day = variants[0];
+      App.dirty = true; composerDirty = true; renderComposer(); return;
+    }
+    if (ms?.hasAttribute("data-ms-add")) {
+      const prev = shots.at(-1), location_id = prev?.location_id || Object.keys(ctx.locs)[0] || "";
+      const variants = Object.keys(ctx.locs[location_id]?.variants || {});
+      shots.push({ id: "", scene_id: prev?.scene_id || ctx.e.scenes[0]?.id || "S01", location_id, framing: "medium", camera: "", characters: [], action: "", dialogue: [], sound: "", action_seconds: 3, duration_s: 0, duration_locked: false, start_mode: "new", frame_source: "", engine: "", time_of_day: prev?.time_of_day || variants[0] || "", end_frame: "", first_frame: null, frame: { candidates: [], selected: null, locked: false, bible_sig: "" }, takes: { items: [], selected: null, locked: false, trim_in: 0, trim_out: 0 } });
+      activeShotId = ""; App.dirty = true; composerDirty = true;
+      const created = await PUT(`${ctx.base}/shots`, cleanShots());
+      shots.splice(0, shots.length, ...created.shots); activeShotId = shots.at(-1)?.id || ""; App.dirty = false; composerDirty = false;
+      await reload(); return;
+    }
+    if (ms?.hasAttribute("data-ms-save")) { await saveComposer(); return; }
+    if (ms?.hasAttribute("data-ms-generate")) {
+      const shot = shots.find((s) => s.id === activeShotId); if (!shot) return;
+      if (App.dirty) await saveComposer();
+      if (shot.frame?.selected == null && shot.start_mode !== "chain") startJob(`${ctx.base}/frames`, { shot_ids: [shot.id], force: true, source: "", check_model: checker() });
+      else startJob(`${ctx.base}/takes`, { shot_ids: [shot.id], takes: 1 });
+      return;
+    }
     if (foldClick(ev, el, ctx, "frames", $("#frames-list", el), frameCard)) return;
-    const t = ev.target, ds = t.dataset;
+    const t = ev.target.closest("[data-pick], [data-zoom], [data-gate], [data-lock], [data-clearend], [data-render], [data-qwenface], [data-refine], [data-asend]") || ev.target, ds = t.dataset;
+    if (composerDirty && t.matches("[data-pick], [data-rm], [data-gate], [data-lock], [data-clearend], [data-render], [data-qwenface], [data-refine], [data-asend]")) await saveComposer();
     if (ds.zoom) zoom(ds.zoom);
     if (t.classList.contains("shot-desc")) t.classList.toggle("open");
     if (ds.gate) setGate(ctx, ds.gate, ds.val === "1");
@@ -663,10 +899,25 @@ async function tabFrames(el, ctx) {
     if (ds.clearend && ds.shot) { await POST(`${ctx.base}/shots/${ds.shot}/frame`, { clear_end: true }); reload(); }
     if (ds.asend && ds.shot) { await POST(`${ctx.base}/shots/${ds.shot}/frame`, { set_end: ds.asend }); toast("Set as end frame."); reload(); }
   };
-  el.onchange = (ev) => {
+  el.onchange = async (ev) => {
     const t = ev.target;
-    if (t.dataset.upframe) { const f = t.files[0]; if (f) uploadFrame(ctx, t.dataset.upframe, f, false); t.value = ""; }
-    if (t.dataset.upend) { const f = t.files[0]; if (f) uploadFrame(ctx, t.dataset.upend, f, true); t.value = ""; }
+    if (t.dataset.upframe) { const f = t.files[0]; if (f) { if (composerDirty) await saveComposer(); uploadFrame(ctx, t.dataset.upframe, f, false); } t.value = ""; }
+    if (t.dataset.upend) { const f = t.files[0]; if (f) { if (composerDirty) await saveComposer(); uploadFrame(ctx, t.dataset.upend, f, true); } t.value = ""; }
+    if (t.id === "ms-aspect" || t.id === "ms-resolution") {
+      const aspect = $("#ms-aspect").value, resolution = $("#ms-resolution").value;
+      if (composerDirty) await saveComposer();
+      PUT(`${ctx.base}/output`, { aspect, resolution }).then((updated) => {
+      const freshShots = updated.shots || [];
+      Object.assign(ctx.e, updated); ctx.e.shots = shots; shots.splice(0, shots.length, ...freshShots); App.dirty = composerDirty; renderComposer(); toast("Episode output settings saved.");
+      }).catch((error) => { App.dirty = composerDirty; renderComposer(); toast(error.message || "Could not save output settings.", true); });
+    }
+  };
+  el.oninput = (ev) => {
+    const t = ev.target;
+    if (t.id === "ms-action") {
+      const shot = shots.find((s) => s.id === activeShotId);
+      if (shot) { shot.action = t.value; App.dirty = true; composerDirty = true; }
+    }
   };
   App.refreshers.push(reload);
 }
@@ -1003,15 +1254,17 @@ async function tabTakes(el, ctx) {
   el.innerHTML = `
     ${ctx.e.reference_rebuild?.source ? `<div class="card"><div class="row"><b class="grow">Reference film</b><button class="primary" id="reference-render">Resume reference render</button><button id="reference-activity">Show queue</button></div><p class="muted small">Recreate the reference performance with this project's characters. Completed shots are kept; dialogue and timing follow the original. ${ctx.e.reference_rebuild.shots_done || 0}/${ctx.e.shots.length} shots saved · ${esc(ctx.e.reference_rebuild.status || "ready")}</p></div>` : !ctx.e.gates.frames ? `<div class="notice">First frames aren't approved yet. Shots without a selected frame are skipped.</div>` : ""}
     <div id="take-history"></div>
+    <div id="claude-overall">${claudeOverall(ctx.e)}</div>
     <details class="take-editor-panel" ${editorOpen ? "open" : ""}><summary>Takes editor</summary><div id="take-timeline"></div></details>
     <details class="take-library-panel" open><summary>Take library &amp; batch generation</summary>
     <div class="card row">
       <label class="row" style="margin:0">takes per shot <input id="ntakes" type="number" min="1" max="8" value="${ctx.e._settings.takes_per_shot}" style="width:60px"></label>
-      <label>Video model <select id="take-model"><option value="">Per-shot / project default</option>${models.map(m => `<option value="${esc(m.id)}" data-engine="${m.engine}" ${m.available === false ? `disabled title="${esc(m.note)}"` : ""}>${esc(m.name)}${m.available === false ? " (not installed)" : ""}</option>`).join("")}</select></label>
+      <label>Video model <select id="take-model"><option value="">Per-shot / project default</option>${models.map(m => `<option value="${esc(m.id)}" data-engine="${m.engine}" ${m.available === false ? `disabled title="${esc(m.note)}"` : ""}>${esc(m.name)}${m.available === false ? " (unavailable)" : ""}</option>`).join("")}</select></label>
       <button class="primary" id="render-missing">Render shots without takes</button>
       <label class="row small check-all" style="margin:0"><input type="checkbox" id="chk-all" data-chk-all aria-label="Select all shots for batch render"> All shots</label>
       <button id="render-checked" title="Render only the shots ticked on their cards">Render checked shots</button>
       ${songFile(ctx.e) ? `<button id="sing-song" title="Music video: InfiniteTalk takes whose mouths follow the singer's isolated vocals from each shot's window in the song">Lip-sync to the song</button>` : ""}
+      ${songFile(ctx.e) ? `<button id="fix-song-lipsync" title="Keep each shot's selected take (e.g. a Higgsfield clip) but correct only its mouth to the song's vocals, with a local LatentSync pass">Fix lip-sync on selected takes</button>` : ""}
       <span class="grow"></span>
       <button class="danger" id="delete-checked" disabled title="Remove the takes of the ticked shots from their cards. The video files stay on disk.">Delete checked</button>
       <button class="danger" id="delete-all" title="Remove every take from every shot. The video files stay on disk.">Delete all takes</button>
@@ -1088,6 +1341,15 @@ async function tabTakes(el, ctx) {
     if (!(await ask(`Lip-sync ${which} to the song? The singer's vocals are isolated from the song once (cached), then each shot gets a new InfiniteTalk take whose mouth follows the vocals of its own window in the song (shots play back to back from the song's start, each for its planned duration). The new take is selected and placed on the timeline at its planned length, muted so the song plays, with LatentSync off. Existing takes stay in the library. This renders ${pl(ids.length, "take")} on the GPU.`, "Lip-sync to the song"))) return;
     startJob(`${ctx.base}/takes/song`, ticked.length ? { shot_ids: ids } : {});
   };
+  const fixSync = $("#fix-song-lipsync", el);
+  if (fixSync) fixSync.onclick = async () => {
+    const ticked = $$("input[data-chk]:checked", el).map((x) => x.dataset.chk);
+    const ids = ticked.length ? ticked : ctx.e.shots.filter((sh) => (sh.takes.items || []).length).map((sh) => sh.id);
+    if (!ids.length) return toast("No shots have a take to fix. Render takes first, then tick the shots to correct.", true);
+    const which = ticked.length ? `the ${pl(ids.length, "ticked shot")}` : `all ${pl(ids.length, "shot")} with a take`;
+    if (!(await ask(`Fix lip-sync on ${which}? Each shot keeps its selected take's video, but its mouth is corrected to the song's isolated vocals for that shot's window, with a local LatentSync pass on the GPU. The corrected take is added, selected and placed on the timeline (muted, so the song plays); the original take stays in the library. This runs ${pl(ids.length, "pass")} on the GPU.`, "Fix lip-sync to the song"))) return;
+    startJob(`${ctx.base}/takes/song_correct`, ticked.length ? { shot_ids: ids } : {});
+  };
   $("#render-checked").onclick = () => {
     const ids = $$("input[data-chk]:checked").map((x) => x.dataset.chk);
     if (!ids.length) return toast("Tick some shots first", true);
@@ -1105,13 +1367,59 @@ async function tabTakes(el, ctx) {
     if (ds.gate) setGate(ctx, ds.gate, ds.val === "1");
     if (ds.pick != null && ds.shot) { await POST(`${ctx.base}/shots/${ds.shot}/take`, { select: +ds.pick }); reload(); }
     if (ds.rm != null && ds.shot) { if (await ask("Remove this take from the list?", "Remove", true)) { await POST(`${ctx.base}/shots/${ds.shot}/take`, { remove: +ds.rm }); reload(); } }
+    if (ds.claudeRetry) { await POST(`/api/claude-bridge/takes/${encodeURIComponent(ds.claudeRetry)}/retry`, {}); reload(); }
+    if (ds.claudeCancel) { if (await ask("Remove this take from the Claude chat queue?", "Cancel take", true)) { await api("DELETE", `/api/claude-bridge/takes/${encodeURIComponent(ds.claudeCancel)}`); reload(); } }
     if (ds.lock && ds.shot) { await POST(`${ctx.base}/shots/${ds.shot}/take`, { lock: ds.lock === "1" }); reload(); }
     if (ds.more && ds.shot) startJob(`${ctx.base}/takes`, { shot_ids: [ds.shot], takes: n(), force: true, ...modelChoice() });
     if (ds.face != null && ds.shot) startJob(`${ctx.base}/shots/${ds.shot}/face_correction`, { index: +ds.face, model: $(`#face-${ds.shot}`).value });
     if (ds.next && ds.shot) { await POST(`${ctx.base}/shots/${ds.shot}/next_from_last`); toast("Next shot's first frame set from this take."); reload(); }
     if (ds.trim && ds.shot) { await POST(`${ctx.base}/shots/${ds.shot}/take`, { trim_in: parseFloat($(`#ti-${ds.shot}`).value) || 0, trim_out: parseFloat($(`#to-${ds.shot}`).value) || 0 }); App.dirty = false; toast("Trim saved."); }
   };
+  // Takes queued for Claude chat finish outside any Studio job, so poll while some are waiting. Poll quickly
+  // when a render is actually in flight (a request past "queued"), slowly when takes are only waiting.
+  let claudeTick = 0;
+  const claudePoll = setInterval(() => {
+    if (!document.body.contains(el)) return clearInterval(claudePoll);
+    if (document.hidden || App.dirty || App.selecting || App.interactionBusy) return;
+    const reqs = ctx.e.shots.flatMap((sh) => sh.takes.remote_pending || []);
+    if (!reqs.length) return;
+    const fast = reqs.some((r) => !["queued", "failed"].includes(r.stage || r.status));
+    if (++claudeTick % (fast ? 1 : 3) === 0) reload();  // ~4s while rendering, ~12s while only waiting
+    const banner = $("#claude-overall", el); if (banner) banner.innerHTML = claudeOverall(ctx.e);
+  }, 4000);
   App.refreshers.push(reload);
+}
+
+// A single "Higgsfield via Claude chat" request on a take card: stage, a progress bar and controls.
+const CLAUDE_STAGE_LABELS = { queued: "waiting for Claude chat", preparing: "preparing", uploading: "uploading frame",
+  generating: "generating video", downloading: "downloading", failed: "failed" };
+function claudeQueueRow(r) {
+  const stage = r.stage || (r.status === "failed" ? "failed" : "queued");
+  const failed = stage === "failed";
+  const active = !failed && stage !== "queued";
+  const pct = Math.max(0, Math.min(100, r.percent || 0));
+  return `<div class="row small claude-req">
+      <span class="chip ${failed ? "bad" : active ? "accent" : ""}">${esc(CLAUDE_STAGE_LABELS[stage] || stage)}</span>
+      <span class="muted">${esc(r.model)}, ${r.seconds}s${r.remote_job_id ? ` · job ${esc(r.remote_job_id.slice(0, 8))}` : ""}${r.error ? ` · ${esc(r.error)}` : ""}</span>
+      <span class="grow"></span>
+      ${active ? `<span class="claude-bar"><span style="width:${pct}%"></span></span><span class="muted small">${pct}%</span>` : ""}
+      ${failed ? `<button data-claude-retry="${esc(r.id)}">Retry</button>` : ""}
+      <button class="danger" data-claude-cancel="${esc(r.id)}" title="Remove this request from the queue">Cancel</button></div>`;
+}
+
+// One-line summary across every shot's Claude-chat queue, shown above the take library.
+function claudeOverall(e) {
+  const reqs = e.shots.flatMap((sh) => sh.takes.remote_pending || []);
+  if (!reqs.length) return "";
+  const failed = reqs.filter((r) => (r.stage || r.status) === "failed");
+  const active = reqs.filter((r) => (r.stage || r.status) !== "failed");
+  const avg = active.length ? Math.round(active.reduce((s, r) => s + Math.max(0, Math.min(100, r.percent || 0)), 0) / active.length) : 0;
+  const parts = [];
+  if (active.length) parts.push(`${pl(active.length, "take")} rendering with Claude chat · ~${avg}%`);
+  if (failed.length) parts.push(`${failed.length} failed`);
+  return `<div class="card claude-overall"><div class="row small"><b class="grow">${parts.join(" · ")}</b></div>
+    ${active.length ? `<span class="claude-bar big"><span style="width:${avg}%"></span></span>` : ""}
+    <p class="muted small" style="margin:6px 0 0">Keep a Claude chat open on "render pending RealWright takes"; new takes appear here as they finish.</p></div>`;
 }
 
 // The episode's song (music videos): uploaded with the episode, or placed on the Cut timeline.
@@ -1120,9 +1428,10 @@ const songFile = (e) => (e.music && e.music.file) || (e.timeline && e.timeline.m
 function takeCard(ctx, sh) {
   const f = selFrame(sh);
   const items = sh.takes.items || [];
+  const pending = sh.takes.remote_pending || [];
   const folded = !openCards.takes.has(sh.id);
   return `<div class="shot-card ${sh.takes.locked ? "locked" : ""} ${folded ? "folded" : ""}" data-card="${esc(sh.id)}">
-    <div class="shot-head">${foldBtn("takes", sh.id)}<input type="checkbox" data-chk="${sh.id}" aria-label="Select ${esc(sh.id)} for batch render" title="Select for batch render"><span class="id" data-card-fold="${esc(sh.id)}">${esc(sh.id)}</span>${folded && items.length ? `<span class="muted small">${pl(items.length, "take")}</span>` : ""}
+    <div class="shot-head">${foldBtn("takes", sh.id)}<input type="checkbox" data-chk="${sh.id}" aria-label="Select ${esc(sh.id)} for batch render" title="Select for batch render"><span class="id" data-card-fold="${esc(sh.id)}">${esc(sh.id)}</span>${folded && items.length ? `<span class="muted small">${pl(items.length, "take")}</span>` : ""}${pending.length ? `<span class="chip accent" title="Queued for Higgsfield via Claude chat">${pending.length} via Claude</span>` : ""}
       <span class="chip accent">${esc(sh._engine)}</span><span class="muted">${fmtDur(sh.duration_s)} · ${esc(sh.start_mode)}</span>
       ${f ? `<img src="${media(f.file)}" style="height:40px;border-radius:4px" data-zoom="${media(f.file)}">` : sh.start_mode === "chain" ? `<span class="chip">frame from previous take</span>` : `<span class="chip bad">no frame</span>`}
       ${sh.end_frame ? `<span class="chip">end frame</span>` : ""}<span class="grow"></span>
@@ -1141,7 +1450,9 @@ function takeCard(ctx, sh) {
         <button data-timeline-replace="${k}" data-shot="${sh.id}">Replace selected clip</button>
         <button data-timeline-overlay="${k}" data-shot="${sh.id}" title="Picture-in-picture / B-roll on top of the main track">Add as overlay</button>
         <button data-face="${k}" data-shot="${sh.id}">Correct faces</button>
-        <button class="danger" data-rm="${k}" data-shot="${sh.id}">✕</button></div></div>`).join("") || `<p class="muted" style="padding:20px">No takes yet.</p>`}</div></div>
+        <button class="danger" data-rm="${k}" data-shot="${sh.id}">✕</button></div></div>`).join("") || (pending.length ? "" : `<p class="muted" style="padding:20px">No takes yet.</p>`)}</div></div>
+    ${pending.length ? `<div class="claude-queue">${pending.map(claudeQueueRow).join("")}
+      <p class="muted small">Queued takes render when you ask Claude chat to "render pending RealWright takes".</p></div>` : ""}
     ${items.length ? `<div class="row small" style="margin-top:8px">Trim selected take: in <input id="ti-${sh.id}" type="number" step="0.05" min="0" value="${sh.takes.trim_in || 0}" style="width:70px">s
       out <input id="to-${sh.id}" type="number" step="0.05" min="0" value="${sh.takes.trim_out || 0}" style="width:70px">s (cut from end)
       <button data-trim="1" data-shot="${sh.id}">Save trim</button></div>` : ""}</div>`;

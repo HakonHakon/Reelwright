@@ -1,21 +1,29 @@
 """Studio web app: JSON API + a single-page UI (static/index.html)."""
 
 import json
+import html
+import ipaddress
 import math
 import os
 import re
 import shutil
+import tempfile
 import time
+import uuid
 
-from fastapi import Body, FastAPI, File, Form, HTTPException, UploadFile
+import requests
+from fastapi import Body, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
+from PIL import Image
 
 from . import comfy as comfy_mod
-from . import beats, blocking, cloud, dialogue, jobs, llm, media, planner, prompts, store, providers, timeline, voices, blender
+from . import assistant, beats, blocking, chatgpt_plan, claude_bridge, cloud, dialogue, higgsfield, jobs, llm, media, planner, prompts, store, providers, timeline, voices, blender
 from . import settings as settings_mod
+from . import shotparser_import
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+SHOT_PARSER_URL = os.environ.get("SHOT_PARSER_URL", "http://127.0.0.1:8765").rstrip("/")
 app = FastAPI(title="Reelwright")
 app.mount("/static", StaticFiles(directory=os.path.join(HERE, "static")), name="static")
 
@@ -24,8 +32,9 @@ EDITABLE_SHOT_FIELDS = {
     "sound", "action_seconds", "duration_s", "duration_locked", "start_mode", "frame_source", "engine",
     "video_model", "image_prompt_extra", "motion_prompt_extra", "image_prompt_override", "motion_prompt_override", "notes",
     "cover", "cutaway", "cue_line", "frame_from", "post_sync", "face",
-    "first_frame", "screen_text",
+    "first_frame", "screen_text", "source_analysis", "source_video_props",
 }
+
 
 
 def _s():
@@ -34,6 +43,53 @@ def _s():
 
 def _404(what):
     raise HTTPException(404, f"{what} not found")
+
+
+def _require_loopback(request: Request) -> None:
+    """Protect ChatGPT account controls and plan-funded inference on a LAN-hosted Studio."""
+    host = request.client.host if request.client else ""
+    try:
+        local = ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        local = host == "testclient"
+    origin = request.headers.get("origin")
+    if origin:
+        from urllib.parse import urlparse
+        origin_host = (urlparse(origin).hostname or "").lower()
+        local = local and origin_host in ("127.0.0.1", "localhost", "::1")
+    if not local:
+        raise HTTPException(403, "ChatGPT plan sign-in and use are available only from the computer hosting Reelwright.")
+
+
+def _require_local_studio_origin(request: Request) -> None:
+    """Allow same-origin controls on a privately hosted LAN Studio.
+
+    Many users open the host computer's Studio from another device using its
+    private LAN address. Keep these actions same-origin and reject public or
+    mismatched origins, while retaining direct loopback access for local use.
+    """
+    host = request.client.host if request.client else ""
+    loopback = False
+    try:
+        address = ipaddress.ip_address(host)
+        loopback = address.is_loopback
+        local = loopback or address.is_private or address.is_link_local
+    except ValueError:
+        local = host == "testclient"
+        loopback = local
+    if not local:
+        raise HTTPException(403, "This Reelwright connection is available only on the local network.")
+
+    origin = request.headers.get("origin")
+    if not origin and not loopback:
+        raise HTTPException(403, "The request must come from this Reelwright page.")
+    if origin:
+        from urllib.parse import urlparse
+        parsed = urlparse(origin)
+        request_host = request.headers.get("host", "").lower()
+        origin_host = (parsed.netloc or "").lower()
+        if not request_host or origin_host != request_host or parsed.scheme != request.url.scheme:
+            raise HTTPException(403, "The request must come from this Reelwright page.")
 
 
 def _ep(sid, eid):
@@ -238,10 +294,12 @@ def _full_ref(s, ref):
 def _ai_view():
     s = _s()
     conns = [{**c, "key": cloud.key_source(s, c["id"])} for c in cloud.connections(s)]
+    plan_status = chatgpt_plan.status()
     return {"connections": conns, "types": cloud.TYPES, "presets": cloud.PRESETS,
             "defaults": {r: _full_ref(s, llm.ref(s, r)) for r in ("planner", "vision")},
             "labels": {"planner": llm.describe(s, "planner"), "vision": llm.describe(s, "vision")},
-            "choices": cloud.choices(s, llm.installed(s["ollama_host"]))}
+            "choices": cloud.choices(s, llm.installed(s["ollama_host"])),
+            "chatgpt_plan": {"status": plan_status["status"], "sharing": bool(plan_status.get("sharing"))}}
 
 
 @app.get("/api/ai")
@@ -260,6 +318,8 @@ def ai_put(body: dict = Body(...)):
             ref = (body.get("defaults") or {}).get(role)
             if ref is not None:
                 conn = cloud.parse_ref(ref)[0]
+                if conn == "chatgpt_plan":
+                    raise ValueError("ChatGPT plan usage is available through the Assistant only.")
                 ids = {c["id"] for c in (user.get("ai_connections") or cloud.connections(_s()))}
                 if ref and conn != "ollama" and conn not in ids:
                     raise ValueError(f"Unknown connection '{conn}' for {role}")
@@ -279,9 +339,11 @@ def ai_put(body: dict = Body(...)):
 def ai_key(conn_id: str, body: dict = Body(...)):
     """{key: "..."} stores the key; {key: ""} removes it. The key is never returned."""
     try:
-        cloud.get_conn(_s(), conn_id)
+        connection = cloud.get_conn(_s(), conn_id)
     except cloud.CloudError:
         _404("connection")
+    if connection["type"] == "chatgpt_plan":
+        raise HTTPException(400, "Sign in with ChatGPT to connect this plan; API keys are not used here.")
     key = str(body.get("key") or "").strip()
     if len(key) > 4096 or any(ch.isspace() for ch in key):
         raise HTTPException(400, "That does not look like an API key")
@@ -289,36 +351,387 @@ def ai_key(conn_id: str, body: dict = Body(...)):
     return _ai_view()
 
 
-@app.get("/api/ai/{conn_id}/models")
-def ai_models(conn_id: str):
+@app.get("/api/chatgpt/status")
+def chatgpt_status(request: Request):
+    _require_loopback(request)
+    return chatgpt_plan.status()
+
+
+@app.post("/api/chatgpt/connect")
+def chatgpt_connect(request: Request, body: dict = Body(default={})):
+    _require_loopback(request)
     try:
+        result = chatgpt_plan.begin_sign_in(
+            launch_browser=False,
+            profile_id=str(body.get("profile_id") or ""),
+            new_profile=bool(body.get("new_profile")),
+        )
+        return {"attempt_id": result["attempt_id"], "status": result["status"],
+                "authorization_url": result["authorization_url"]}
+    except chatgpt_plan.ChatGPTPlanError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@app.get("/api/chatgpt/connect/{attempt_id}")
+def chatgpt_connect_status(attempt_id: str, request: Request):
+    _require_loopback(request)
+    return chatgpt_plan.poll(attempt_id)
+
+
+@app.post("/api/chatgpt/disconnect")
+def chatgpt_disconnect(request: Request):
+    _require_loopback(request)
+    try:
+        return chatgpt_plan.disconnect()
+    except chatgpt_plan.ChatGPTPlanError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@app.post("/api/chatgpt/select")
+def chatgpt_select(request: Request, body: dict = Body(...)):
+    _require_loopback(request)
+    try:
+        return chatgpt_plan.select_profile(str(body.get("profile_id") or ""))
+    except chatgpt_plan.ChatGPTPlanError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@app.get("/api/chatgpt/models")
+def chatgpt_models(request: Request):
+    _require_loopback(request)
+    try:
+        return {"models": chatgpt_plan.list_models()}
+    except chatgpt_plan.ChatGPTPlanError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+ASSISTANT_SCHEMA = assistant.SCHEMA
+
+
+@app.post("/api/assistant/chat")
+def assistant_chat(request: Request, body: dict = Body(...)):
+    """Help shape a creative brief. Uploaded files are not sent by this text-only turn."""
+    messages = body.get("messages")
+    if not isinstance(messages, list) or not messages or len(messages) > 24:
+        raise HTTPException(400, "Send one to 24 chat messages.")
+    cleaned, total = [], 0
+    for item in messages:
+        if not isinstance(item, dict) or item.get("role") not in ("user", "assistant") or not isinstance(item.get("content"), str):
+            raise HTTPException(400, "Each chat message needs a user or assistant role and text.")
+        content = item["content"].strip()
+        if not content or len(content) > 5000:
+            raise HTTPException(400, "Each chat message must contain 1–5000 characters.")
+        total += len(content)
+        cleaned.append(f"{item['role'].upper()}: {content}")
+    if total > 24000:
+        raise HTTPException(413, "This chat is too long. Start a new Assistant session.")
+    context = []
+    if body.get("has_music"):
+        context.append("A soundtrack upload is selected and will be stored locally.")
+    try:
+        reference_count = max(0, min(12, int(body.get("reference_count") or 0)))
+    except (TypeError, ValueError):
+        raise HTTPException(400, "Reference count must be a whole number.") from None
+    if reference_count:
+        context.append(f"{reference_count} reference photo(s) are selected; they will be attached locally to the lead character during project creation.")
+    try:
+        attached, attachment_names = assistant.attachments_context(body.get("attachments"))
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from None
+    if attached:
+        context.append(attached)
+    user = ("\n".join(context) + "\n\n" if context else "") + "\n".join(cleaned)
+    model_ref = str(body.get("model_ref") or "").strip()
+    s = _s()
+    if model_ref:
+        try:
+            conn, _model = cloud.resolve_text(s, model_ref)
+        except cloud.CloudError as exc:
+            raise HTTPException(400, str(exc)) from exc
+    else:
+        conn = llm.provider(s, "planner")
+    if conn == "chatgpt_plan":
+        _require_loopback(request)
+        if not chatgpt_plan.status().get("sharing"):
+            raise HTTPException(400, "Connect ChatGPT and approve plan usage before selecting this model.")
+    system = assistant.system_prompt()
+    chosen = llm.with_choice(s, "planner", model_ref)
+    try:
+        if conn == "chatgpt_plan":
+            with chatgpt_plan.assistant_plan_use():
+                result = llm.chat(chosen, "planner", system, user, ASSISTANT_SCHEMA, temperature=0.5)
+        else:
+            result = llm.chat(chosen, "planner", system, user, ASSISTANT_SCHEMA, temperature=0.5)
+    except (llm.LLMError, cloud.CloudError) as exc:
+        raise HTTPException(502, str(exc)) from exc
+    return assistant.enforce(result, attachment_names)
+
+
+def _stage_upload(upload: UploadFile, directory: str, allowed: set[str], limit: int, label: str) -> str:
+    filename = os.path.basename(upload.filename or "")
+    ext = os.path.splitext(filename)[1].lower()
+    if ext not in allowed:
+        raise HTTPException(400, f"{label}: unsupported file type.")
+    try:
+        upload.file.seek(0, os.SEEK_END)
+        size = upload.file.tell()
+        upload.file.seek(0)
+    except OSError:
+        raise HTTPException(400, f"{label}: could not read the upload.") from None
+    if size <= 0 or size > limit:
+        raise HTTPException(413, f"{label}: file is empty or larger than {limit // (1024 * 1024)} MB.")
+    target = os.path.join(directory, f"{uuid.uuid4().hex}{ext}")
+    with open(target, "wb") as out:
+        shutil.copyfileobj(upload.file, out, 1024 * 1024)
+    return target
+
+
+@app.post("/api/assistant/create")
+async def assistant_create(
+    request: Request,
+    project_name: str = Form(""),
+    episode_title: str = Form(""),
+    story: str = Form(...),
+    model_ref: str = Form(""),
+    video_engine: str = Form(""),
+    video_model: str = Form(""),
+    loop_music: str = Form("true"),
+    generate_frames: str = Form("false"),
+    music: UploadFile | None = File(default=None),
+    references: list[UploadFile] = File(default=[]),
+    attachments: list[UploadFile] = File(default=[]),
+    attachment_roles: str = Form(""),
+):
+    """Create a project and queue its bible/scene/shot planning with local uploads."""
+    story = story.strip()
+    if not story:
+        raise HTTPException(400, "Describe the story or music-video idea first.")
+    if len(story) > 40000:
+        raise HTTPException(413, "Keep the story brief under 40,000 characters.")
+    if len(references) > 12:
+        raise HTTPException(400, "Upload at most 12 reference photos.")
+    attachments = [upload for upload in attachments if upload.filename]
+    if len(attachments) > assistant.MAX_ATTACHMENTS:
+        raise HTTPException(400, f"Attach at most {assistant.MAX_ATTACHMENTS} files.")
+    roles = {}
+    if attachment_roles.strip():
+        try:
+            parsed_roles = json.loads(attachment_roles)
+        except ValueError:
+            raise HTTPException(400, "Attachment roles must be JSON.") from None
+        roles = {item["name"]: item["role"] for item in assistant.clean_roles(
+            parsed_roles, [os.path.basename(upload.filename) for upload in attachments])}
+    if loop_music.strip().lower() not in ("true", "false", "1", "0", "yes", "no", "on", "off"):
+        raise HTTPException(400, "Choose whether short music should loop.")
+    loop_music_value = loop_music.strip().lower() in ("true", "1", "yes", "on")
+    if generate_frames.strip().lower() not in ("true", "false", "1", "0", "yes", "no", "on", "off"):
+        raise HTTPException(400, "Choose whether to render first-frame candidates.")
+    generate_frames_value = generate_frames.strip().lower() in ("true", "1", "yes", "on")
+
+    s = _s()
+    conn, _model = ("", "")
+    selected_ref = model_ref.strip() or llm.ref(s, "planner")
+    if selected_ref:
+        try:
+            conn, _model = cloud.resolve_text(s, selected_ref)
+        except cloud.CloudError as exc:
+            raise HTTPException(400, str(exc)) from exc
+    if conn == "chatgpt_plan":
+        _require_loopback(request)
+        if not chatgpt_plan.status().get("sharing"):
+            raise HTTPException(400, "Connect ChatGPT and approve plan usage before selecting this model.")
+    engine = video_engine.strip() or "infinitetalk"
+    try:
+        providers.validate_model(engine, video_model.strip())
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+    with tempfile.TemporaryDirectory(prefix="reelwright-assistant-") as staging:
+        staged_music = None
+        staged_refs = []
+        staged_total = 0
+        if music and music.filename:
+            staged_music = _stage_upload(
+                music, staging, {".mp3", ".wav", ".m4a", ".aac", ".mp4", ".mov", ".webm"},
+                160 * 1024 * 1024, "Music",
+            )
+            staged_total += os.path.getsize(staged_music)
+            try:
+                info = media.probe(s["ffprobe"], staged_music)
+                if not info["has_audio"] or info["duration"] <= 0:
+                    raise ValueError("The file has no playable audio.")
+            except (ValueError, media.MediaError) as exc:
+                raise HTTPException(400, "Upload a playable MP3, WAV, M4A, AAC, or video with audio.") from exc
+        for upload in references:
+            if not upload.filename:
+                continue
+            staged = _stage_upload(upload, staging, {".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif"},
+                                   15 * 1024 * 1024, "Reference photo")
+            staged_total += os.path.getsize(staged)
+            if staged_total > 220 * 1024 * 1024:
+                raise HTTPException(413, "Keep the music and reference uploads under 220 MB total.")
+            try:
+                with Image.open(staged) as image:
+                    image.verify()
+            except Exception as exc:
+                raise HTTPException(400, "One of the reference photos could not be opened.") from exc
+            staged_refs.append(staged)
+
+        image_exts = {".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif"}
+        media_exts = {".mp3", ".wav", ".m4a", ".aac", ".flac", ".ogg", ".mp4", ".mov", ".webm"}
+        reference_roles, staged_other = {}, []      # staged path -> role; [(path, role, name)]
+        for upload in attachments:
+            name = os.path.basename(upload.filename)
+            ext = os.path.splitext(name)[1].lower()
+            role = roles.get(name, "")
+            if ext in image_exts:
+                staged = _stage_upload(upload, staging, image_exts, 15 * 1024 * 1024, name)
+                try:
+                    with Image.open(staged) as image:
+                        image.verify()
+                except Exception as exc:
+                    raise HTTPException(400, f"{name}: the photo could not be opened.") from exc
+                if role in ("", "other") or role.startswith("character:"):
+                    if len(staged_refs) >= 12:
+                        raise HTTPException(400, "Attach at most 12 character photos.")
+                    staged_refs.append(staged)
+                    if role.startswith("character:"):
+                        reference_roles[staged] = role
+                else:
+                    staged_other.append((staged, role, name))
+            elif ext in media_exts:
+                staged = _stage_upload(upload, staging, media_exts, 160 * 1024 * 1024, name)
+                if staged_music is None and role in ("", "music", "source_video"):
+                    try:
+                        info = media.probe(s["ffprobe"], staged)
+                        if not info["has_audio"] or info["duration"] <= 0:
+                            raise ValueError("no audio")
+                    except (ValueError, media.MediaError) as exc:
+                        raise HTTPException(400, f"{name}: no playable audio.") from exc
+                    staged_music = staged
+                else:
+                    staged_other.append((staged, role or "other", name))
+            else:
+                raise HTTPException(400, f"{name}: attach photos, audio or video only.")
+            staged_total += os.path.getsize(staged)
+            if staged_total > 400 * 1024 * 1024:
+                raise HTTPException(413, "Keep the attachments under 400 MB total.")
+
+        title = project_name.strip()[:100] or "AI Film Project"
+        episode_name = episode_title.strip()[:120] or "Episode 1"
+        series = store.create_series(title)
+        episode = store.create_episode(series["id"], episode_name)
+        sid, eid = series["id"], episode["id"]
+        upload_dir = os.path.join(store.ep_dir(sid, eid), "uploads")
+        os.makedirs(upload_dir, exist_ok=True)
+        music_rel = ""
+        if staged_music:
+            dest = os.path.join(upload_dir, "assistant_music" + os.path.splitext(staged_music)[1].lower())
+            shutil.copy2(staged_music, dest)
+            music_rel = store.rel(dest)
+        reference_rels, reference_role_rels, other_files = [], {}, []
+        for index, path in enumerate(staged_refs, 1):
+            dest = os.path.join(upload_dir, f"assistant_reference_{index:02d}" + os.path.splitext(path)[1].lower())
+            shutil.copy2(path, dest)
+            reference_rels.append(store.rel(dest))
+            if path in reference_roles:
+                reference_role_rels[store.rel(dest)] = reference_roles[path]
+        for index, (path, role, name) in enumerate(staged_other, 1):
+            dest = os.path.join(upload_dir, f"assistant_file_{index:02d}" + os.path.splitext(path)[1].lower())
+            shutil.copy2(path, dest)
+            other_files.append({"file": store.rel(dest), "role": role, "name": name})
+
+        def initialize(ep):
+            ep["story"] = story
+            ep["music"] = {"file": music_rel, "volume": 1.0 if music_rel else 0.25, "duck": False}
+            ep["assistant"] = {"status": "queued", "reference_files": reference_rels,
+                               "reference_roles": reference_role_rels, "other_files": other_files,
+                               "model_ref": model_ref.strip(), "video_engine": engine}
+            if music_rel:
+                ep.setdefault("audio_assets", []).append(music_rel)
+            for item in other_files:
+                if os.path.splitext(item["file"])[1].lower() not in image_exts:
+                    ep.setdefault("audio_assets", []).append(item["file"])
+        store.update_episode(sid, eid, initialize)
+        job = jobs.QUEUE.submit("assistant", f"Create project: {title}", jobs.job_assistant_build,
+                                sid=sid, eid=eid,
+                                model_ref=model_ref.strip(), video_engine=engine,
+                                video_model=video_model.strip(), loop_music=loop_music_value,
+                                generate_frames=generate_frames_value)
+    return {"series": series, "episode": store.get_episode(sid, eid), "job": job.public()}
+
+
+@app.get("/api/ai/{conn_id}/models")
+def ai_models(conn_id: str, request: Request):
+    try:
+        connection = cloud.get_conn(_s(), conn_id)
+        if connection["type"] == "chatgpt_plan":
+            _require_loopback(request)
         return {"models": cloud.list_models(_s(), conn_id)}
     except cloud.CloudError as exc:
         raise HTTPException(400, str(exc)) from exc
 
 
 @app.post("/api/ai/{conn_id}/test")
-def ai_test(conn_id: str, body: dict = Body(default={})):
+def ai_test(conn_id: str, request: Request, body: dict = Body(default={})):
     """Checks the key (model list) and, with {model}, writes one tiny JSON reply."""
     s = _s()
     try:
         c = cloud.get_conn(s, conn_id)
+        if c["type"] == "chatgpt_plan":
+            _require_loopback(request)
         models = cloud.list_models(s, conn_id)
         out = {"ok": True, "models": len(models), "message": f"Connected: {len(models)} models available."}
+        if c["type"] == "chatgpt_plan":
+            out["message"] += " No plan-funded response was sent."
+            return out
         model = body.get("model") or c.get("text_model")
         if model:
-            reply = cloud.chat_json(s, conn_id, "Reply in JSON.", "Say hello in three words.",
-                                    {"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"]},
-                                    temperature=0.2, model=model)
+            def check():
+                return cloud.chat_json(s, conn_id, "Reply in JSON.", "Say hello in three words.",
+                                       {"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"]},
+                                       temperature=0.2, model=model)
+            if c["type"] == "chatgpt_plan":
+                with chatgpt_plan.assistant_plan_use():
+                    reply = check()
+            else:
+                reply = check()
             out["message"] += f" {model} replied: {str(reply.get('text', ''))[:80]}"
         return out
-    except cloud.CloudError as exc:
+    except (cloud.CloudError, chatgpt_plan.ChatGPTPlanError) as exc:
         return {"ok": False, "message": str(exc)}
 
 
 @app.get("/api/jobs")
 def list_jobs():
-    return jobs.QUEUE.list()
+    local_jobs = jobs.QUEUE.list()
+    try:
+        response = requests.get(f"{SHOT_PARSER_URL}/api/jobs", timeout=1.5)
+        response.raise_for_status()
+        shotparser_jobs = response.json().get("jobs", [])
+    except (requests.RequestException, ValueError, AttributeError):
+        shotparser_jobs = []
+    external_active, external_recent = [], []
+    status_map = {"queued": "queued", "processing": "running", "complete": "done", "failed": "error"}
+    for item in shotparser_jobs:
+        status = status_map.get(item.get("status"))
+        if not status:
+            continue
+        mapped = {
+            "id": f"shotparser_{item.get('id', '')}",
+            "kind": "shotparser",
+            "title": f"Analyze video · {item.get('name') or 'uploaded video'}",
+            "status": status,
+            "progress": item.get("progress") or ([100, 100] if status == "done" else [0, 100]),
+            "error": item.get("error", ""),
+            "log": item.get("log") or [],
+            "external": True,
+        }
+        if status in {"queued", "running"}:
+            external_active.append(mapped)
+        elif status in {"done", "error"} and not external_recent:
+            external_recent.append(mapped)
+    return external_active + local_jobs + external_recent
 
 
 @app.post("/api/jobs/{job_id}/cancel")
@@ -331,8 +744,12 @@ def _text_choice(body, key="model") -> str:
     ref = str((body or {}).get(key) or "").strip()
     if ref:
         try:
-            cloud.resolve_text(_s(), ref)
+            conn, _model = cloud.resolve_text(_s(), ref)
+            if conn == "chatgpt_plan":
+                raise ValueError("ChatGPT plan usage is available through the Assistant only.")
         except cloud.CloudError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
     return ref
 
@@ -502,6 +919,28 @@ def char_refs(sid: str, cid: str, body: dict = Body(...)):
     return store.save_character(sid, c, bump=False)
 
 
+@app.post("/api/s/{sid}/characters/{cid}/describe-reference")
+def char_describe_reference(sid: str, cid: str):
+    """Suggest editable character fields from the most recently uploaded reference image."""
+    c = store.get_character(sid, cid) or _404("character")
+    refs = c.get("refs") or []
+    if not refs:
+        raise HTTPException(400, "Upload a character reference picture first.")
+    schema = {"type": "object", "properties": {
+        "name": {"type": "string"}, "trigger": {"type": "string"},
+        "appearance": {"type": "string"}, "outfit": {"type": "string"}},
+        "required": ["name", "trigger", "appearance", "outfit"]}
+    prompt = ("Inspect this character reference image. Fill concise, useful fields for a visual production bible. "
+              "Name: a short relevant label, 1-3 words. Trigger: a simple unique token based on the name. "
+              "Appearance: detailed stable visible identity only (age range, face, hair, skin tone, build, distinguishing features); "
+              "do not invent backstory. Outfit: describe the visible clothing. Return only the requested JSON fields.")
+    try:
+        return llm.chat(_s(), "vision", "You describe visual references accurately.", prompt, schema,
+                        images=[store.abs_media(refs[-1])], temperature=0.2)
+    except Exception as exc:
+        raise HTTPException(502, f"Reference analysis failed: {exc}") from exc
+
+
 @app.post("/api/s/{sid}/characters/{cid}/voice")
 def char_voice(sid: str, cid: str, body: dict = Body(default={})):
     """Design the character's reference voice from {description} (or its saved voice description)."""
@@ -591,6 +1030,28 @@ async def loc_upload(sid: str, lid: str, variant: str = Form("day"), file: Uploa
     return store.save_location(sid, loc, bump=False)
 
 
+@app.post("/api/s/{sid}/locations/{lid}/describe-reference")
+def loc_describe_reference(sid: str, lid: str):
+    """Suggest editable location fields from the most recently uploaded establishing picture."""
+    loc = store.get_location(sid, lid) or _404("location")
+    candidates = [item for item in (loc.get("candidates") or []) if item.get("source") == "upload"]
+    if not candidates:
+        raise HTTPException(400, "Upload a location reference picture first.")
+    schema = {"type": "object", "properties": {
+        "name": {"type": "string"}, "description": {"type": "string"},
+        "palette": {"type": "string"}, "day_variant": {"type": "string"}},
+        "required": ["name", "description", "palette", "day_variant"]}
+    prompt = ("Inspect this location reference image and describe only visible facts. "
+              "Name: short relevant label, 1-3 words. Description: useful set description covering layout, materials, "
+              "architecture and visible key objects. Palette: concise dominant colors. Day variant: describe visible "
+              "lighting as a production-ready day lighting variant. Do not infer unseen areas or sounds. Return the requested JSON.")
+    try:
+        return llm.chat(_s(), "vision", "You describe visual references accurately.", prompt, schema,
+                        images=[store.abs_media(candidates[-1]["file"])], temperature=0.2)
+    except Exception as exc:
+        raise HTTPException(502, f"Reference analysis failed: {exc}") from exc
+
+
 @app.post("/api/s/{sid}/locations/{lid}/approve")
 def loc_approve(sid: str, lid: str, body: dict = Body(...)):
     loc = store.get_location(sid, lid) or _404("location")
@@ -603,6 +1064,49 @@ def loc_approve(sid: str, lid: str, body: dict = Body(...)):
 @app.post("/api/s/{sid}/episodes")
 def ep_create(sid: str, body: dict = Body(...)):
     return store.create_episode(sid, body.get("title", "").strip() or "Episode 1")
+
+
+@app.post("/api/s/{sid}/shotparser_import")
+def ep_import_shotparser(sid: str, body: dict = Body(...)):
+    """Import local ShotParser output as a new Reelwright episode and retain the video."""
+    store.get_series(sid) or _404("series")
+    analysis = body.get("analysis")
+    job_id = str(body.get("job_id") or "")
+    filename = os.path.basename(str(body.get("filename") or "analyzed_video.mp4").replace("\\", "/"))
+    if not re.fullmatch(r"[a-f0-9]{32}", job_id):
+        raise HTTPException(400, "The ShotParser job reference is invalid.")
+    if not isinstance(analysis, dict) or not isinstance(analysis.get("shots"), list) or not analysis["shots"]:
+        raise HTTPException(400, "ShotParser returned no shots to import.")
+    suffix = os.path.splitext(filename)[1].lower()
+    if suffix not in {".mp4", ".mov", ".mkv", ".webm", ".avi", ".m4v", ".mpeg", ".mpg"}:
+        suffix = ".mp4"
+    try:
+        with tempfile.TemporaryDirectory(prefix="shotparser-import-") as work:
+            source_path = os.path.join(work, "source" + suffix)
+            response = requests.get(f"{SHOT_PARSER_URL}/api/jobs/{job_id}/video/download", stream=True, timeout=(10, 60))
+            if response.status_code != 200:
+                raise HTTPException(502, "ShotParser could not provide the analyzed source video.")
+            total = 0
+            with open(source_path, "wb") as output:
+                for chunk in response.iter_content(chunk_size=1024 * 1024):
+                    if not chunk:
+                        continue
+                    total += len(chunk)
+                    if total > 8 * 1024 * 1024 * 1024:
+                        raise HTTPException(413, "The source video exceeds Reelwright's 8 GB import limit.")
+                    output.write(chunk)
+            if not total:
+                raise HTTPException(502, "ShotParser returned an empty source video.")
+            episode = shotparser_import.import_analysis(sid, analysis, filename, source_path)
+    except HTTPException:
+        raise
+    except requests.RequestException as exc:
+        raise HTTPException(502, f"Could not reach local ShotParser at {SHOT_PARSER_URL}: {exc}") from exc
+    except (ValueError, KeyError) as exc:
+        raise HTTPException(400, str(exc)) from exc
+    entities = analysis.get("globalEntityRegistry") or {}
+    return {"id": episode["id"], "title": episode["title"], "shots": len(episode.get("shots", [])),
+            "characters": len(entities.get("CHARACTERS", {})), "locations": len(entities.get("LOCATIONS", {}))}
 
 
 @app.post("/api/s/{sid}/e/{eid}/clone")
@@ -619,6 +1123,9 @@ def ep_clone(sid: str, eid: str, body: dict = Body(default={})):
 def _decorate(sid: str, e: dict) -> dict:
     s = settings_mod.for_episode(_s(), e)
     b = store.bible(sid)
+    style_override = e.get("style_override") or (e.get("reference_rebuild") or {}).get("style_override") or {}
+    if style_override:
+        b = {**b, "style": {**b["style"], **style_override}}
     shots = sorted(e["shots"], key=lambda x: x.get("order", 0))
     for sh in shots:
         engine = sh.get("engine") or b["style"].get("default_engine") or "ltx"
@@ -653,6 +1160,31 @@ def ep_story(sid: str, eid: str, body: dict = Body(...)):
         if body.get("title"):
             e["title"] = body["title"]
     return store.update_episode(sid, eid, apply)
+
+
+@app.put("/api/s/{sid}/e/{eid}/output")
+def ep_output(sid: str, eid: str, body: dict = Body(...)):
+    """Set episode-local aspect ratio and output size for frames and renders."""
+    aspect = str(body.get("aspect") or "")
+    resolution = str(body.get("resolution") or "")
+    aspects = {"16:9": (16, 9), "9:16": (9, 16), "1:1": (1, 1), "4:5": (4, 5), "4:3": (4, 3), "3:4": (3, 4)}
+    sizes = {
+        "standard": {"16:9": (1024, 576), "9:16": (576, 1024), "1:1": (1024, 1024),
+                     "4:5": (800, 1000), "4:3": (1024, 768), "3:4": (768, 1024)},
+        "720p": {"16:9": (1280, 720), "9:16": (720, 1280), "1:1": (1280, 1280),
+                 "4:5": (1024, 1280), "4:3": (1280, 960), "3:4": (960, 1280)},
+    }
+    if aspect not in aspects:
+        raise HTTPException(400, "Choose a supported aspect ratio")
+    if resolution not in sizes:
+        raise HTTPException(400, "Choose Standard or 720p resolution")
+    width, height = sizes[resolution][aspect]
+
+    def apply(e):
+        e["video"] = {**(e.get("video") or {}), "width": width, "height": height}
+        e["image"] = {**(e.get("image") or {}), "width": width, "height": height}
+        e["style_override"] = {**(e.get("style_override") or {}), "aspect": aspect}
+    return _decorate(sid, store.update_episode(sid, eid, apply))
 
 
 @app.post("/api/s/{sid}/e/{eid}/draft_bible")
@@ -748,6 +1280,61 @@ def ep_shots(sid: str, eid: str, body: list = Body(...)):
     s = _s()
     b = store.bible(sid)
 
+    def resolve_mentions(shot):
+        """Turn @character/@location references into shot links and readable prompt text."""
+        shot = dict(shot)
+        text = shot.get("action") or ""
+        entities = {}
+        for kind, collection in (("character", b.get("characters", {})), ("location", b.get("locations", {}))):
+            for entity_id, entity in collection.items():
+                name = str(entity.get("name") or entity_id)
+                for alias in (str(entity_id), name):
+                    if re.fullmatch(r"[\w-]+", alias, re.UNICODE):
+                        entities[alias.casefold()] = (kind, str(entity_id), name)
+        mentioned_chars = []
+        mentioned_locations = []
+        def replace(match):
+            found = entities.get(match.group(1).casefold())
+            if not found:
+                return match.group(1)
+            kind, entity_id, name = found
+            (mentioned_chars if kind == "character" else mentioned_locations).append(entity_id)
+            # Keep the reference in the editable shot text. Prompt assembly resolves it
+            # to the project entity's canonical name before sending it to a model.
+            return match.group(0)
+        shot["action"] = re.sub(r"@([\w-]+)", replace, text, flags=re.UNICODE)
+        cast = list(shot.get("characters") or [])
+        cast_ids = {str(item.get("id")) for item in cast if isinstance(item, dict)}
+        for character_id in dict.fromkeys(mentioned_chars):
+            if character_id not in cast_ids:
+                character = b["characters"][character_id]
+                cast.append({"id": character_id, "position": "center",
+                             "outfit": character.get("default_outfit") or next(iter(character.get("outfits") or {}), "default")})
+                cast_ids.add(character_id)
+        if cast:
+            shot["characters"] = cast
+        # A location mention can describe a destination ("walk toward @the_meadow").
+        # The composer sets location_id when a suggestion is selected, so only infer a
+        # location for an unassigned shot; never replace an existing assignment here.
+        if len(set(mentioned_locations)) == 1 and not shot.get("location_id"):
+            shot["location_id"] = mentioned_locations[0]
+            variants = list((b["locations"][mentioned_locations[0]].get("variants") or {}).keys())
+            if variants and shot.get("time_of_day") not in variants:
+                shot["time_of_day"] = variants[0]
+        if shot.get("first_frame") is not None and mentioned_chars:
+            plan = dict(shot["first_frame"])
+            previous = {item.get("id"): item for item in plan.get("subjects", []) if isinstance(item, dict)}
+            defaults = {"position": "center", "depth": "midground", "space": "inside", "zone": "center of frame",
+                        "pose": "standing", "facing": "toward camera", "gaze_target": "camera",
+                        "gaze_direction": "forward", "expression": "neutral", "visibility": "full_body",
+                        "wardrobe_state": "as dressed"}
+            plan["subjects"] = [{**defaults, **previous.get(item.get("id"), {}), "id": item["id"]}
+                                 for item in shot.get("characters", [])]
+            shot["first_frame"] = plan
+        return shot
+
+    body = [resolve_mentions(inc) for inc in body]
+
     current = {shot["id"]: shot for shot in _ep(sid, eid)["shots"]}
     for inc in body:
         try:
@@ -772,7 +1359,14 @@ def ep_shots(sid: str, eid: str, body: list = Body(...)):
             store.normalize_cast(b["characters"], base)
             if not inc.get("duration_locked"):
                 eng = base.get("engine") or b["style"].get("default_engine") or "ltx"
-                cap = s[eng]["max_seconds"]
+                # Cloud engines are provider names, not settings sections. Keep shot
+                # editing valid for them and use the same limits as the render path.
+                if eng == "higgsfield":
+                    cap = 15.0
+                elif eng == "higgsfield_claude":
+                    cap = claude_bridge.MAX_SECONDS
+                else:
+                    cap = s[eng]["max_seconds"]
                 base["duration_s"] = planner.compute_duration(base, b, cap)
             new_list.append(base)
         if {sh["id"] for sh in e["shots"]} - {sh.get("id") for sh in new_list}:
@@ -1149,6 +1743,24 @@ def ep_song_takes(sid: str, eid: str, body: dict = Body(default={})):
     return _submit("takes", f"Song lip-sync {eid}", jobs.job_song_takes, sid=sid, eid=eid, shot_ids=shot_ids)
 
 
+@app.post("/api/s/{sid}/e/{eid}/takes/song_correct")
+def ep_song_lipsync_correct(sid: str, eid: str, body: dict = Body(default={})):
+    """Keep each shot's selected take but correct its mouth to the song's vocals (local LatentSync pass).
+    {shot_ids?: [...]} - default: every shot that has a selected take and a planned window in the song."""
+    e = _ep(sid, eid)
+    shot_ids = body.get("shot_ids") or []
+    if not isinstance(shot_ids, list) or not all(isinstance(x, str) for x in shot_ids):
+        raise HTTPException(400, "shot_ids must be a list of shot ids")
+    if not jobs.song_file(e):
+        raise HTTPException(400, "This episode has no song. Upload the song on the Cut page (Music) first.")
+    known = {sh["id"] for sh in e["shots"]}
+    unknown = [x for x in shot_ids if x not in known]
+    if unknown:
+        raise HTTPException(400, f"Unknown shots: {', '.join(unknown)}")
+    return _submit("takes", f"Song lip-sync fix {eid}", jobs.job_song_lipsync_correct, sid=sid, eid=eid,
+                   shot_ids=shot_ids)
+
+
 @app.post("/api/s/{sid}/e/{eid}/shots/{shot_id}/take")
 def shot_take(sid: str, eid: str, shot_id: str, body: dict = Body(...)):
     """{select: idx} | {lock: bool} | {trim_in, trim_out} | {remove: idx}"""
@@ -1348,11 +1960,151 @@ def face_correction(sid: str, eid: str, shot_id: str, body: dict = Body(default=
                    source_file=sh["takes"]["items"][index]["file"], model=model)
 
 
+@app.get("/api/higgsfield/status")
+def higgsfield_status():
+    return higgsfield.status()
+
+
+@app.post("/api/higgsfield/connect")
+def higgsfield_connect(request: Request):
+    _require_local_studio_origin(request)
+    port = request.url.port or (443 if request.url.scheme == "https" else 80)
+    redirect_uri = f"http://127.0.0.1:{port}/api/higgsfield/callback"
+    try:
+        return {"authorization_url": higgsfield.begin_authorization(redirect_uri)}
+    except higgsfield.HiggsfieldError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@app.get("/api/higgsfield/callback", response_class=HTMLResponse)
+def higgsfield_callback(request: Request, code: str = "", state: str = "", error: str = ""):
+    _require_loopback(request)
+    try:
+        higgsfield.finish_authorization(code, state, error)
+        message = "Higgsfield is connected to Reelwright. You can close this tab and return to Studio."
+        return HTMLResponse(
+            "<!doctype html><meta charset='utf-8'><title>Higgsfield connected</title>"
+            "<main style='font:16px system-ui;max-width:38rem;margin:12vh auto;padding:1rem'>"
+            "<h1>Higgsfield connected</h1><p>" + message + "</p>"
+            "<button onclick='window.close()'>Close tab</button></main>"
+        )
+    except (higgsfield.HiggsfieldError, requests.RequestException) as exc:
+        return HTMLResponse(
+            "<!doctype html><meta charset='utf-8'><title>Higgsfield sign-in</title>"
+            "<main style='font:16px system-ui;max-width:38rem;margin:12vh auto;padding:1rem'>"
+            "<h1>Could not connect Higgsfield</h1><p>" + html.escape(str(exc)) + "</p>"
+            "<a href='/#/models'>Return to Video models</a></main>",
+            status_code=400,
+        )
+
+
+@app.delete("/api/higgsfield/connection")
+def higgsfield_disconnect(request: Request):
+    _require_local_studio_origin(request)
+    higgsfield.disconnect()
+    return {"connected": False}
+
+
 @app.get("/api/models")
-def video_models():
-    from .providers import VIDEO_MODELS
+def video_models(refresh: bool = False):
     cfg = _s()
-    return [{**m, "available": not (note := providers.engine_problem(cfg, m["engine"])), "note": note} for m in VIDEO_MODELS]
+    result = [{**m, "available": not (note := providers.engine_problem(cfg, m["engine"])), "note": note}
+              for m in providers.VIDEO_MODELS]
+    connected = higgsfield.status()["connected"]
+    remote_models = higgsfield.video_models(force=refresh) if connected else []
+    if remote_models:
+        result.extend(remote_models)
+    else:
+        result.append({
+            "engine": "higgsfield",
+            "id": "seedance_2_5",
+            "name": "Seedance 2.5 · Higgsfield",
+            "available": False,
+            "note": ("Higgsfield is connected, but its image-to-video model list could not be loaded. Refresh status and models."
+                     if connected else "Connect Higgsfield to load the video models available to your account."),
+        })
+    # The same Higgsfield models, rendered by the user's Claude chat through the RealWright MCP server.
+    via_claude = [m for m in remote_models if m["id"] == claude_bridge.DEFAULT_MODEL] or [
+        {"id": claude_bridge.DEFAULT_MODEL, "name": "Seedance 2.5 · Higgsfield"}]
+    via_claude += [m for m in remote_models if m["id"] != claude_bridge.DEFAULT_MODEL]
+    for m in via_claude:
+        result.append({"engine": claude_bridge.ENGINE, "id": m["id"],
+                       "name": m["name"].replace(" · Higgsfield", "") + " · Higgsfield via Claude chat",
+                       "available": True, "note": ""})
+    return result
+
+
+# ── Higgsfield via Claude chat (the local MCP server calls these) ───────
+
+def _bridge(fn, *args, **kwargs):
+    try:
+        return fn(*args, **kwargs)
+    except claude_bridge.BridgeError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@app.get("/api/claude-bridge/takes")
+def claude_bridge_list(request: Request, include_failed: bool = False):
+    _require_local_studio_origin(request)
+    return claude_bridge.listing(include_failed=include_failed)
+
+
+@app.post("/api/claude-bridge/takes/{request_id}/claim")
+def claude_bridge_claim(request_id: str, request: Request):
+    _require_loopback(request)
+    return _bridge(claude_bridge.claim, request_id)
+
+
+@app.post("/api/claude-bridge/takes/{request_id}/upload_frame")
+def claude_bridge_upload(request_id: str, request: Request, body: dict = Body(...)):
+    _require_loopback(request)
+    return _bridge(claude_bridge.upload_frame, request_id, str(body.get("upload_url") or ""),
+                   str(body.get("content_type") or ""))
+
+
+@app.post("/api/claude-bridge/takes/{request_id}/job")
+def claude_bridge_job(request_id: str, request: Request, body: dict = Body(...)):
+    _require_loopback(request)
+    return _bridge(claude_bridge.note_job, request_id, str(body.get("higgsfield_job_id") or ""))
+
+
+@app.post("/api/claude-bridge/takes/{request_id}/upload_audio")
+def claude_bridge_upload_audio(request_id: str, request: Request, body: dict = Body(...)):
+    _require_loopback(request)
+    return _bridge(claude_bridge.upload_audio, request_id, str(body.get("upload_url") or ""),
+                   str(body.get("content_type") or ""))
+
+
+@app.post("/api/claude-bridge/takes/{request_id}/progress")
+def claude_bridge_progress(request_id: str, request: Request, body: dict = Body(...)):
+    _require_loopback(request)
+    return _bridge(claude_bridge.progress, request_id, str(body.get("stage") or ""), body.get("percent"))
+
+
+@app.post("/api/claude-bridge/takes/{request_id}/complete")
+def claude_bridge_complete(request_id: str, request: Request, body: dict = Body(...)):
+    _require_loopback(request)
+    return _bridge(claude_bridge.complete, _s(), request_id, str(body.get("video_url") or ""),
+                   str(body.get("higgsfield_job_id") or ""), str(body.get("model") or ""))
+
+
+@app.post("/api/claude-bridge/takes/{request_id}/fail")
+def claude_bridge_fail(request_id: str, request: Request, body: dict = Body(default={})):
+    _require_loopback(request)
+    return _bridge(claude_bridge.fail, request_id, str(body.get("error") or ""))
+
+
+@app.post("/api/claude-bridge/takes/{request_id}/retry")
+def claude_bridge_retry(request_id: str, request: Request):
+    _require_local_studio_origin(request)
+    return _bridge(claude_bridge.retry, request_id)
+
+
+@app.delete("/api/claude-bridge/takes/{request_id}")
+def claude_bridge_cancel(request_id: str, request: Request):
+    _require_local_studio_origin(request)
+    _bridge(claude_bridge.cancel, request_id)
+    return {"ok": True}
 
 
 

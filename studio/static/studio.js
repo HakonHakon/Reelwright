@@ -110,8 +110,8 @@ function pageMenu(view, actions) {
 document.addEventListener("click", (e) => { $$(".more-menu[open]").forEach((m) => { if (!m.contains(e.target) || e.target.closest(".more-pop button")) m.open = false; }); });
 // Seconds for humans: 1.1666667 -> "1.2s".
 const fmtDur = (s) => `${Math.round((+s || 0) * 10) / 10}s`;
-const VIDEO_ENGINES = ["infinitetalk", "minimax_local", "ltx", "ltx_lipsync", "wan", "minimax"];
-const ENGINE_NAMES = {infinitetalk: "InfiniteTalk (local, lip-sync)", minimax_local: "MiniMax H3 (local)", ltx: "LTX-2.3", ltx_lipsync: "LTX-2.3 lip-sync", wan: "Wan 2.2", minimax: "MiniMax (cloud)"};
+const VIDEO_ENGINES = ["infinitetalk", "minimax_local", "ltx", "ltx_lipsync", "wan", "minimax", "higgsfield", "higgsfield_claude"];
+const ENGINE_NAMES = {infinitetalk: "InfiniteTalk (local, lip-sync)", minimax_local: "MiniMax H3 (local)", ltx: "LTX-2.3", ltx_lipsync: "LTX-2.3 lip-sync", wan: "Wan 2.2", minimax: "MiniMax (cloud)", higgsfield: "Higgsfield (cloud)", higgsfield_claude: "Higgsfield via Claude chat"};
 const engineOptions = (current) => VIDEO_ENGINES.map(x => `<option value="${x}" ${x === current ? "selected" : ""}>${esc(ENGINE_NAMES[x])}</option>`).join("");
 
 // ── toasts ───────────────────────────────────────────────────────────────
@@ -229,7 +229,7 @@ function renderNav() {
     const on = location.hash.replace(/\/(story|shots|frames|animatic|takes|cut)$/, "") === href.replace(/\/(story|shots|frames|animatic|takes|cut)$/, "");
     return `<a class="nav-item ${sub || ""} ${on ? "on" : ""}" href="${href}" ${on ? 'aria-current="page"' : ""} data-i="${esc(label.trim().charAt(0).toUpperCase())}" title="${esc(label)}"><span class="lbl">${esc(label)}</span>${extra}</a>`;
   };
-  let html = item("#/", "folder", "Projects", "", "top");
+  let html = item("#/", "folder", "Projects", "", "top") + item("#/assistant", "clapper", "AI assistant", "", "top");
   if (d) {
     const chars = Object.values(d.bible.characters), locs = Object.values(d.bible.locations);
     html += `<div class="nav-sec">${esc(d.series.name)}</div>` +
@@ -313,7 +313,7 @@ async function pollJobs() {
       const pct = j.progress[1] ? Math.round((100 * j.progress[0]) / j.progress[1]) : (j.status === "done" ? 100 : 0);
       const cls = { done: "good", error: "bad", running: "accent", cancelled: "warn" }[j.status] || "";
       return `<div class="job ${j.status}"><div class="row"><b class="grow">${esc(j.title)}</b><span class="chip ${cls}">${j.status}${j.status === "running" && j.progress[1] ? " " + pct + "%" : ""}</span>
-        ${j.status === "running" || j.status === "queued" ? `<button class="link" data-cancel="${j.id}">cancel</button>` : ""}</div>
+        ${!j.external && (j.status === "running" || j.status === "queued") ? `<button class="link" data-cancel="${j.id}">cancel</button>` : ""}</div>
         <div class="bar"><div style="width:${pct}%"></div></div>
         ${j.error ? `<div style="color:var(--bad)">${esc(j.error)}</div>` : ""}
         <details ${j.status === "running" || j.status === "error" ? "open" : ""}><summary>log</summary><pre>${esc(j.log.join("\n"))}</pre></details></div>`;
@@ -454,6 +454,7 @@ async function route() {
   const keep = first ? null : { y: window.scrollY, open: $$("details", view).map((d) => d.open) };
   const dispatch = async () => {
     if (!parts.length) return await viewHome(view);
+    if (parts[0] === "assistant") return await viewAssistant(view);
     if (parts[0] === "models") return await viewModels(view);
     if (parts[0] === "ai") return await viewAI(view);
     if (parts[0] === "settings") return await viewSettings(view);
@@ -659,6 +660,11 @@ async function viewSeries(view, sid) {
   view.innerHTML = `
     <div class="page-head"><div><h1>${esc(d.series.name)}</h1>
       <p class="sub">${pl(d.episodes.length, "episode")}, ${pl(d.episodes.reduce((a, e) => a + e.shots, 0), "shot")}, ${pl(chars.length, "character")}, ${pl(locs.length, "location")}. <a href="#/s/${sid}/style">Style &amp; props</a></p></div></div>
+    <div class="card" style="margin:16px 0"><h2 style="margin-top:0">Create an episode from video</h2>
+      <p class="muted small">Analyze a video locally, then add its characters, locations, shots and dialogue to a new episode in this project.</p>
+      <div class="row"><input id="shotparser-video" type="file" accept="video/*,.mp4,.mov,.mkv,.webm,.avi,.m4v,.mpeg,.mpg" aria-label="Choose a video to analyze" style="flex:2;min-width:240px">
+      <button id="shotparser-import" class="primary">Analyze video</button></div>
+      <p id="shotparser-status" class="muted small" role="status" aria-live="polite"></p></div>
     <div class="section-head"><h2>Episodes</h2></div>
     ${d.episodes.length ? `<div class="eplist">${d.episodes.map((e, k) => `<a class="eprow" href="#/s/${sid}/e/${e.id}/story"><span class="n">EP ${String(k + 1).padStart(2, "0")}</span><span class="t">${esc(e.title)}</span><span class="muted small">${pl(e.shots, "shot")}</span><button type="button" class="link ep-clone" data-clone="${esc(e.id)}" data-title="${esc(e.title)}">Clone</button></a>`).join("")}</div>` : `<div class="empty"><b>No episodes yet</b>Name one below to start writing.</div>`}
     ${addCard("new-ep", "Episode title", "add-ep", "New episode", true)}
@@ -684,6 +690,46 @@ async function viewSeries(view, sid) {
   const addChar = async () => { const c = await POST(`/api/s/${sid}/characters`, { name: $("#new-char").value || "New character" }); location.hash = `#/s/${sid}/c/${c.id}`; };
   const addLoc = async () => { const l = await POST(`/api/s/${sid}/locations`, { name: $("#new-loc").value || "New location" }); location.hash = `#/s/${sid}/l/${l.id}`; };
   $("#add-ep").onclick = addEp; $("#add-char").onclick = addChar; $("#add-loc").onclick = addLoc;
+  $("#shotparser-import").onclick = async () => {
+    const file = $("#shotparser-video").files?.[0];
+    if (!file) return toast("Choose a video first.", true);
+    const button = $("#shotparser-import"), status = $("#shotparser-status");
+    button.disabled = true;
+    const apiRoot = `${location.protocol}//${location.hostname}:8765`;
+    try {
+      status.textContent = "Uploading video to local ShotParser…";
+      const uploaded = await fetch(`${apiRoot}/api/analyze`, { method: "POST",
+        headers: { "Content-Type": "application/octet-stream", "X-Filename": encodeURIComponent(file.name) }, body: file });
+      const created = await uploaded.json();
+      if (!uploaded.ok) throw new Error(created.error || "ShotParser could not accept this video.");
+      openJobs(true);
+      pollJobs();
+      let job;
+      do {
+        await new Promise(resolve => setTimeout(resolve, 2500));
+        const response = await fetch(`${apiRoot}/api/jobs/${encodeURIComponent(created.id)}`);
+        job = await response.json();
+        if (!response.ok || job.status === "failed") throw new Error(job.error || "Local video analysis failed.");
+        const percent = job.progress?.[1] ? Math.round(100 * job.progress[0] / job.progress[1]) : 0;
+        status.textContent = job.status === "complete" ? "Creating episode and saving the source video…" : `Analyzing video locally… ${percent}%`;
+      } while (job.status !== "complete");
+      const result = await fetch(`${apiRoot}/api/jobs/${encodeURIComponent(created.id)}/analysis`);
+      const analysis = await result.json();
+      if (!result.ok) throw new Error(analysis.error || "Could not retrieve the completed analysis.");
+      const imported = await POST(`/api/s/${sid}/shotparser_import`, { job_id: created.id, filename: file.name, analysis });
+      status.textContent = `Created “${imported.title}” with ${imported.shots} shots, ${imported.characters} characters and ${imported.locations} locations. `;
+      const openEpisode = document.createElement("a");
+      openEpisode.href = `#/s/${encodeURIComponent(sid)}/e/${encodeURIComponent(imported.id)}/shots`;
+      openEpisode.textContent = "Open episode";
+      status.append(openEpisode);
+      toast("Episode created from the analyzed video.");
+    } catch (error) {
+      status.textContent = error instanceof Error ? error.message : "Could not import the analyzed video.";
+      toast(status.textContent, true);
+    } finally {
+      button.disabled = false;
+    }
+  };
   onEnter("#new-ep", addEp); onEnter("#new-char", addChar); onEnter("#new-loc", addLoc);
   view.onclick = (ev) => {
     const b = ev.target.closest("[data-clone]");
@@ -762,7 +808,7 @@ async function viewCharacter(view, sid, cid) {
       <span class="muted small">Clone or design voices in VoiceStudio; they appear here.</span></div>
     <h2>References <span class="muted small">(approved identity images)</span></h2>
     <div class="cards">${(c.refs || []).map((r) => `<div class="card"><img class="thumb square" src="${media(r)}" data-zoom="${media(r)}"><button class="link danger" data-unref="${esc(r)}">remove</button></div>`).join("") || `<p class="muted">None yet. Render a character sheet below and approve the best images, or upload your own.</p>`}</div>
-    <div class="row" style="margin-top:8px"><input type="file" id="ref-file" accept="image/*"><button id="ref-up">Upload reference</button></div>
+    <div class="row" style="margin-top:8px"><input type="file" id="ref-file" accept="image/*"><button id="ref-up">Upload reference</button><button id="ref-fill">Fill fields from picture</button><span class="muted small">Uses the latest uploaded reference with the local vision model.</span></div>
     <h2>Character sheet</h2>
     <div class="row"><button class="primary" id="sheet-qwen" title="Redraws the first reference photo in each view, so the sheet keeps the real face">Render from photo (Qwen Edit)</button><button id="sheet-flux">Render with Flux + LoRA</button><button id="sheet-z">Render with Z-Image</button>${imageOptions() ? `<span class="row"><select id="sheet-cloud" aria-label="Cloud image model">${imageOptions()}</select><button id="sheet-cloud-go" title="Keeps the face of the first reference photo">Render with this model</button></span>` : ""}
       <span class="muted small">Front, three-quarter, full body, profile. Save first if you changed the description.</span></div>
@@ -827,6 +873,16 @@ async function viewCharacter(view, sid, cid) {
     startJob(`/api/s/${sid}/characters/${cid}/voice`, { description });
   };
   $("#ref-up").onclick = () => upload("ref", "#ref-file");
+  $("#ref-fill").onclick = async () => {
+    try {
+      const fields = await POST(`/api/s/${sid}/characters/${cid}/describe-reference`, {});
+      $("#f-name").value = fields.name || $("#f-name").value;
+      $("#f-trigger").value = fields.trigger || $("#f-trigger").value;
+      $("#f-app").value = fields.appearance || $("#f-app").value;
+      if (fields.outfit) { $("#f-outfits").value = `default: ${fields.outfit}`; $("#f-defout").value = "default"; }
+      toast("Fields filled from the reference. Review and save when ready.");
+    } catch (err) { toast(err.message, true); }
+  };
   view.onclick = async (e) => {
     const t = e.target;
     if (t.dataset.zoom) zoom(t.dataset.zoom);
@@ -859,7 +915,7 @@ async function viewLocation(view, sid, lid) {
     <h2>Establishing plates</h2>
     <div class="row"><select id="p-var">${variants.map((v) => `<option>${esc(v)}</option>`).join("")}</select>
       <button class="primary" id="gen-z">Render 4 with Z-Image</button><button id="gen-f">Render 4 with Flux</button>${imageOptions() ? `<select id="gen-cloud" aria-label="Cloud image model">${imageOptions()}</select><button id="gen-cloud-go">Render 4 with this model</button>` : ""}
-      <input type="file" id="p-file" accept="image/*"><button id="p-up">Upload</button></div>
+      <input type="file" id="p-file" accept="image/*"><button id="p-up">Upload</button><button id="p-fill">Fill fields from picture</button><span class="muted small">Uses the latest uploaded picture with the local vision model.</span></div>
     <h3>Approved</h3>
     <div class="cards">${Object.entries(l.plates || {}).map(([v, f]) => `<div class="card"><img class="thumb" src="${media(f)}" data-zoom="${media(f)}"><div class="small muted">${esc(v)}</div></div>`).join("") || `<p class="muted">none</p>`}</div>
     <h3>Candidates</h3>
@@ -877,6 +933,16 @@ async function viewLocation(view, sid, lid) {
     const f = $("#p-file").files[0]; if (!f) return toast("Choose a file first", true);
     const fd = new FormData(); fd.append("variant", $("#p-var").value); fd.append("file", f);
     await FORM(`/api/s/${sid}/locations/${lid}/upload`, fd); route();
+  };
+  $("#p-fill").onclick = async () => {
+    try {
+      const fields = await POST(`/api/s/${sid}/locations/${lid}/describe-reference`, {});
+      $("#f-name").value = fields.name || $("#f-name").value;
+      $("#f-desc").value = fields.description || $("#f-desc").value;
+      $("#f-pal").value = fields.palette || $("#f-pal").value;
+      if (fields.day_variant) { const vars = textToKv($("#f-var").value); vars.day = fields.day_variant; $("#f-var").value = kvToText(vars); }
+      toast("Fields filled from the picture. Review and save when ready.");
+    } catch (err) { toast(err.message, true); }
   };
   view.onclick = async (e) => {
     const t = e.target;
@@ -985,6 +1051,8 @@ async function viewAI(view) {
   crumbs([["AI models", null]]);
   const ai = await loadAI();
   if (!ai) { view.innerHTML = `<p class="muted">Could not load the AI settings.</p>`; return; }
+  let planStatus = ai.chatgpt_plan || {};
+  try { planStatus = await GET("/api/chatgpt/status"); } catch { /* plan controls are host-local */ }
   let conns = ai.connections.map((c) => ({ ...c }));
   const keys = {};                 // typed, not yet saved keys (never echoed back by the server)
   const listed = {};               // model lists from "List models"
@@ -994,16 +1062,31 @@ async function viewAI(view) {
     if (def && !opts.some((o) => o.ref === def)) opts.unshift({ ref: def, label: ai.labels[role] });
     return opts.map((o) => opt(o.ref, o.label + (o.ready === false ? " · no key yet" : ""), def)).join("");
   };
-  const keyChip = (c) => c.key === "env" ? `<span class="chip good">key from ${esc(c.api_key_env)}</span>`
-    : c.key === "saved" ? `<span class="chip good">key saved</span>` : `<span class="chip warn">no key</span>`;
+  const keyChip = (c) => c.key === "ChatGPT plan" ? `<span class="chip good">ChatGPT plan enabled</span>`
+    : c.key === "env" ? `<span class="chip good">key from ${esc(c.api_key_env)}</span>`
+      : c.key === "saved" ? `<span class="chip good">key saved</span>` : `<span class="chip warn">no key</span>`;
   const card = (c, i) => {
+    const plan = c.type === "chatgpt_plan";
+    const connected = planStatus.status === "connected";
+    const identity = planStatus.identity || {};
+    const profiles = planStatus.profiles || [];
+    const activeProfileId = planStatus.profile_id || "";
+    const freshConsent = connected && !planStatus.sharing;
+    const keyringError = planStatus.status === "storage_unavailable";
     const f = (k, label, extra = "") => `<div><label for="c${i}-${k}">${label}</label><input id="c${i}-${k}" data-i="${i}" data-k="${k}" value="${esc(c[k] ?? "")}" ${extra}></div>`;
-    return `<div class="card form-grid" data-conn="${i}">
-      <h3 class="form-sec full row" style="gap:8px">${esc(c.name || c.id)} <span class="chip">${esc(ai.types[c.type] || c.type)}</span> ${c._new ? `<span class="chip warn">not saved yet</span>` : keyChip(c)}
-        <span class="grow"></span><label class="row check" style="margin:0"><input type="checkbox" data-i="${i}" data-k="enabled" ${c.enabled !== false ? "checked" : ""}> Show in pickers</label></h3>
-      ${f("name", "Name")}
-      <div><label for="c${i}-id">ID <span class="muted small">(used in model choices)</span></label><input id="c${i}-id" data-i="${i}" data-k="id" value="${esc(c.id)}" ${c._new ? "" : "readonly"}></div>
-      <div><label for="c${i}-type">Type</label><select id="c${i}-type" data-i="${i}" data-k="type" ${c._new ? "" : "disabled"}>${Object.entries(ai.types).map(([v, t]) => opt(v, t, c.type)).join("")}</select></div>
+    const profilePicker = profiles.length ? `<div class="row" style="margin:0 0 8px">
+      <label for="chatgpt-profile" style="margin:0">ChatGPT account</label>
+      <select id="chatgpt-profile" class="grow">${profiles.map(p => `<option value="${esc(p.id)}" ${p.id === activeProfileId ? "selected" : ""}>${esc(p.label)}${p.sharing ? " · plan usage enabled" : p.status === "connected" ? " · identity only" : " · sign in required"}</option>`).join("")}</select>
+    </div>` : "";
+    const planPanel = `${profilePicker}<div class="card row" style="margin:0;gap:10px">
+      <span class="grow"><b>${connected ? `Connected${identity.email ? ` · ${esc(identity.email)}` : ""}` : activeProfileId ? "Selected ChatGPT account" : "Not connected"}</b>
+        <span class="muted small" style="display:block">${keyringError ? esc(planStatus.error || "Unlock or enable the OS keyring.") : planStatus.sharing ? "Your ChatGPT plan is authorized for Assistant requests." : planStatus.status === "reauth_required" ? "This account needs to be reconnected." : connected ? "Sign-in completed, but plan usage was not approved." : "Sign in with ChatGPT and explicitly allow plan usage. Tokens stay in the OS keyring."}</span>
+      </span>
+      <button type="button" class="primary" data-chatgpt-connect data-new-profile="${freshConsent ? "1" : "0"}" ${keyringError ? "disabled" : ""}>${freshConsent ? "Authorize plan usage" : profiles.length ? "Reconnect selected account" : "Continue with ChatGPT"}</button>
+      ${profiles.length ? `<button type="button" data-chatgpt-add>Add another account</button>` : ""}
+      ${activeProfileId ? `<button type="button" class="danger" data-chatgpt-disconnect>Disconnect</button>` : ""}
+    </div><p class="muted small full" style="margin:0">ChatGPT plan usage is optional. Reelwright sends the assistant's written brief to OpenAI when you select this model; music and reference uploads stay local. <a href="https://chatgpt.com/settings/usage" target="_blank" rel="noopener">Manage usage</a>.</p>`;
+    const apiFields = `<div><label for="c${i}-type">Type</label><select id="c${i}-type" data-i="${i}" data-k="type" ${c._new ? "" : "disabled"}>${Object.entries(ai.types).filter(([v]) => v !== "chatgpt_plan").map(([v, t]) => opt(v, t, c.type)).join("")}</select></div>
       ${f("base_url", "Address (API base URL)")}
       <div class="full"><label for="c${i}-key">API key</label><div class="row"><input id="c${i}-key" class="grow" type="password" autocomplete="off" data-key="${i}"
         placeholder="${c.key === "env" ? "Set by " + esc(c.api_key_env) + " on the server (that wins)" : c.key === "saved" ? "Saved. Paste a new key to replace it" : "Paste your API key"}" value="${esc(keys[i] || "")}">
@@ -1015,22 +1098,31 @@ async function viewAI(view) {
       ${f("image_model", "Default image model (blank: none)", `list="ml-${i}" autocomplete="off"`)}
       <div class="full"><label for="c${i}-extra_models">More models to offer in the pickers <span class="muted small">(comma separated; names containing "image" go to image pickers)</span></label>
         <input id="c${i}-extra_models" data-i="${i}" data-k="extra_models" value="${esc(c.extra_models || "")}"></div>
-      ${c.type === "openai" ? `<div><label for="c${i}-q">Image quality</label><select id="c${i}-q" data-i="${i}" data-k="image_quality">${[["", "Default"], ["low", "Low"], ["medium", "Medium"], ["high", "High"]].map(([v, t]) => opt(v, t, c.image_quality || "")).join("")}</select></div>` : ""}
-      <datalist id="ml-${i}">${(listed[i] || []).map((m) => `<option value="${esc(m)}">`).join("")}</datalist>
+      ${c.type === "openai" ? `<div><label for="c${i}-q">Image quality</label><select id="c${i}-q" data-i="${i}" data-k="image_quality">${[["", "Default"], ["low", "Low"], ["medium", "Medium"], ["high", "High"]].map(([v, t]) => opt(v, t, c.image_quality || "")).join("")}</select></div>` : ""}`;
+    return `<div class="card form-grid" data-conn="${i}">
+      <h3 class="form-sec full row" style="gap:8px">${esc(c.name || c.id)} <span class="chip">${esc(ai.types[c.type] || c.type)}</span> ${c._new ? `<span class="chip warn">not saved yet</span>` : keyChip(c)}
+        <span class="grow"></span>${plan ? `<span class="chip">Assistant only</span>` : `<label class="row check" style="margin:0"><input type="checkbox" data-i="${i}" data-k="enabled" ${c.enabled !== false ? "checked" : ""}> Show in pickers</label>`}</h3>
+      ${plan ? `<div class="full">
+        ${planPanel}
+        ${f("text_model", "Default Assistant model", `list="ml-${i}" autocomplete="off"`) }
+        <datalist id="ml-${i}">${(listed[i] || []).map((m) => `<option value="${esc(m)}">`).join("")}</datalist></div>`
+        : apiFields}
+      ${f("name", "Name")}
+      <div><label for="c${i}-id">ID <span class="muted small">(used in model choices)</span></label><input id="c${i}-id" data-i="${i}" data-k="id" value="${esc(c.id)}" ${c._new ? "" : "readonly"}></div>
       <div class="full row">
         <button type="button" data-list="${i}" ${c._new ? "disabled title=\"Save first\"" : ""}>List models</button>
         <button type="button" data-test="${i}" ${c._new ? "disabled title=\"Save first\"" : ""}>Test connection</button>
         <span class="muted small grow" id="c${i}-msg" role="status">${listed[i] ? listed[i].length + " models found: pick one in the model fields" : ""}</span>
-        <button type="button" class="link danger" data-remove="${i}">Remove connection</button></div>
+        ${plan ? `<span class="muted small">Managed sign-in</span>` : `<button type="button" class="link danger" data-remove="${i}">Remove connection</button>`}</div>
     </div>`;
   };
   const render = () => {
     view.innerHTML = `
-      <div class="page-head"><div><h1>AI models</h1><p class="sub">Connect ChatGPT, Gemini or any OpenAI-compatible service with an API key. Choose the defaults here; every Plan, Render and Check button also lets you pick a model for that run.</p></div></div>
+      <div class="page-head"><div><h1>AI models</h1><p class="sub">Connect API-key providers here, or sign in with ChatGPT to use your plan in the Assistant. API-key usage is billed separately from ChatGPT subscriptions.</p></div></div>
       <div class="card form-grid"><h3 class="form-sec full">Defaults</h3>
         <div><label for="def-planner">Write the bible draft, scenes and shots with</label><select id="def-planner">${textChoices("planner")}</select></div>
         <div><label for="def-vision">Check rendered frames with</label><select id="def-vision">${textChoices("vision")}</select></div>
-        <p class="muted small full" style="margin:0">Images: pick a cloud image model as a shot's frame source, in "Force…" when rendering frames, or on a character's or location's page. Cloud models receive your prompts and reference photos and bill your account with that provider. A ChatGPT or Gemini app subscription does not include API use.</p></div>
+        <p class="muted small full" style="margin:0">Cloud image providers receive the selected prompts and reference photos and bill their own API account. The ChatGPT plan connection below is text-only and is available in the Assistant; it does not expose ChatGPT conversations.</p></div>
       <h2>Connections</h2>
       ${conns.map(card).join("")}
       <div class="card row"><label for="preset" style="margin:0">Add a connection</label><select id="preset">${ai.presets.map((p, k) => `<option value="${k}">${esc(p.label)}</option>`).join("")}</select><button id="add">Add</button></div>
@@ -1087,16 +1179,262 @@ async function viewAI(view) {
       b.disabled = false;
     });
     $("#save-ai").onclick = () => save().catch((e) => toast(String(e.message || e), true));
+    const startChatGPTSignIn = async (button, newProfile) => {
+      button.disabled = true;
+      const authWindow = window.open("about:blank", "_blank");
+      try {
+        const profileId = $("#chatgpt-profile", view)?.value || "";
+        const { attempt_id, authorization_url } = await POST("/api/chatgpt/connect", {
+          profile_id: newProfile ? "" : profileId, new_profile: Boolean(newProfile),
+        });
+        if (authorization_url && new URL(authorization_url).origin === "https://auth.openai.com") {
+          if (authWindow) authWindow.location.assign(authorization_url);
+          else window.location.assign(authorization_url);
+        } else {
+          authWindow?.close();
+          throw new Error("The ChatGPT sign-in link was invalid.");
+        }
+        const message = $(`#c${conns.findIndex(c => c.type === "chatgpt_plan")}-msg`);
+        if (message) message.textContent = "Finish sign-in in the browser opened on this computer…";
+        let pollCount = 0;
+        const poll = async () => {
+          try {
+            const result = await GET(`/api/chatgpt/connect/${encodeURIComponent(attempt_id)}`);
+            if (result.status === "pending") {
+              if (++pollCount < 300) { setTimeout(poll, 2000); return; }
+              if (message) message.textContent = "Sign-in is still pending. Finish it in the browser, then reload AI models.";
+              button.disabled = false; return;
+            }
+            if (result.status === "connected") toast("ChatGPT is connected.");
+            else toast(result.error || "ChatGPT sign-in did not complete.", true);
+            App.ai = await GET("/api/ai"); return viewAI(view);
+          } catch (error) {
+            toast(String(error.message || error), true);
+            button.disabled = false;
+          }
+        };
+        setTimeout(poll, 1200);
+      } catch (error) {
+        authWindow?.close();
+        toast(String(error.message || error), true); button.disabled = false;
+      }
+    };
+    view.querySelectorAll("[data-chatgpt-connect]").forEach((button) => button.onclick = () => startChatGPTSignIn(button, button.dataset.newProfile === "1"));
+    view.querySelectorAll("[data-chatgpt-add]").forEach((button) => button.onclick = () => startChatGPTSignIn(button, true));
+    view.querySelectorAll("#chatgpt-profile").forEach((select) => select.onchange = async () => {
+      try {
+        App.ai = await POST("/api/chatgpt/select", {profile_id: select.value});
+        App.ai = await GET("/api/ai");
+        await viewAI(view);
+      } catch (error) { toast(String(error.message || error), true); }
+    });
+    view.querySelectorAll("[data-chatgpt-disconnect]").forEach((button) => button.onclick = async () => {
+      if (!(await ask("Disconnect Reelwright from ChatGPT and revoke its saved connection?", "Disconnect", true))) return;
+      try { await POST("/api/chatgpt/disconnect", {}); toast("ChatGPT disconnected."); App.ai = await GET("/api/ai"); await viewAI(view); }
+      catch (error) { toast(String(error.message || error), true); }
+    });
   }
   render();
 }
 
-async function viewModels(view) {
+async function viewAssistant(view) {
+  crumbs([["AI assistant", null]]);
+  const [ai, videoModels] = await Promise.all([
+    loadAI().catch(() => null),
+    GET("/api/models").catch(() => []),
+  ]);
+  if (!ai) { view.innerHTML = `<div class="notice">AI settings could not be loaded.</div>`; return; }
+
+  let planStatus = {status: "disconnected", sharing: false};
+  let planModels = [];
+  try {
+    planStatus = await GET("/api/chatgpt/status");
+    if (planStatus.sharing) planModels = (await GET("/api/chatgpt/models")).models || [];
+  } catch { /* ChatGPT sign-in is intentionally available only on the host computer. */ }
+
+  const messages = [{role: "assistant", content: "Tell me what you want to make. Attach anything that helps — songs, photos of people or places, a video to remake — and tell me about it like a normal chat. I’ll shape the story, sort your files, then build the project, characters, locations, shots and soundtrack in Realwright."}];
+  let projectName = "", episodeTitle = "", storyDraft = "";
+  let modelRef = planStatus.sharing && planModels.length
+    ? `chatgpt_plan:${planModels[0].slug}` : ai.defaults.planner || "";
+  let videoEngine = videoModels.find(m => m.available && m.engine === "infinitetalk")?.engine
+    || videoModels.find(m => m.available)?.engine || "infinitetalk";
+  let videoModel = "";
+  let loopMusic = true;
+  let generateFrames = false;
+  let attachments = [], pending = [], attachmentRoles = [];
+  const fileKind = file => {
+    const type = file.type || "", ext = (file.name.split(".").pop() || "").toLowerCase();
+    if (type.startsWith("image/") || ["jpg", "jpeg", "png", "webp", "heic", "heif"].includes(ext)) return "image";
+    if (type.startsWith("audio/") || ["mp3", "wav", "m4a", "aac", "flac", "ogg"].includes(ext)) return "audio";
+    if (type.startsWith("video/") || ["mp4", "mov", "webm"].includes(ext)) return "video";
+    return "";
+  };
+  const roleLabel = name => {
+    const role = attachmentRoles.find(item => item.name === name)?.role || "";
+    if (!role) return "the assistant will decide";
+    if (role.startsWith("character:")) return `photo of ${role.slice(10)}`;
+    return {music: "soundtrack", source_video: "source video", location: "location", style: "style reference", other: "other"}[role] || role;
+  };
+  const chips = (files, removable) => files.map((f, i) => `<span class="assistant-chip">${f.kind === "image" ? "🖼" : f.kind === "audio" ? "🎵" : "🎬"} ${esc(f.name)}${removable ? ` <button class="link" data-unpend="${i}" aria-label="Remove ${esc(f.name)}">✕</button>` : ""}</span>`).join("");
+  let busy = false, build = null;
+  const modelOptions = () => {
+    const options = ai.choices.text.filter(item => !item.ref.startsWith("chatgpt_plan:"));
+    for (const item of planModels) options.push({ref: `chatgpt_plan:${item.slug}`, label: `${item.display_name} · ChatGPT plan`, ready: true});
+    if (modelRef && !options.some(item => item.ref === modelRef)) {
+      options.unshift({ref: modelRef, label: ai.labels.planner || modelRef, ready: false});
+    }
+    return options.map(item => `<option value="${esc(item.ref)}" ${item.ref === modelRef ? "selected" : ""}>${esc(item.label)}${item.ready === false ? " · not connected" : ""}</option>`).join("");
+  };
+  const engineOptionsHtml = () => videoModels.filter(m => m.available).map(m =>
+    `<option value="${esc(m.engine)}" ${m.engine === videoEngine ? "selected" : ""}>${esc(m.name)}</option>`).join("");
+  const transcript = () => messages.map(m => `<div class="assistant-message ${m.role === "user" ? "user" : "bot"}"><b>${m.role === "user" ? "You" : "Reelwright assistant"}</b><div>${esc(m.content).replace(/\n/g, "<br>")}</div>${m.files?.length ? `<div class="assistant-chips">${chips(m.files, false)}</div>` : ""}</div>`).join("");
+  const render = () => {
+    view.innerHTML = `
+      <div class="page-head"><div><h1>Create with Assistant</h1>
+        <p class="sub">Chat about the film or music video you want, attach any photos, songs or videos, and Reelwright will build the project for you.</p></div></div>
+      <div class="assistant-layout">
+        <section class="card assistant-chat">
+          <div id="assistant-thread" class="assistant-thread">${transcript()}</div>
+          <label for="assistant-message">Your message</label>
+          <textarea id="assistant-message" rows="3" placeholder="A short film about… / A 90-second music video using this song…"></textarea>
+          ${pending.length ? `<div class="assistant-chips" id="assistant-pending">${chips(pending, true)}</div>` : ""}
+          <input id="assistant-attach-input" type="file" multiple hidden accept="image/*,audio/*,video/*,.jpg,.jpeg,.png,.webp,.heic,.heif,.mp3,.wav,.m4a,.aac,.flac,.ogg,.mp4,.mov,.webm">
+          <div class="row"><span class="muted small grow">${modelRef.startsWith("chatgpt_plan:") ? "Uses your ChatGPT plan for this assistant reply." : "The brief is sent to the selected planner."}</span><button id="assistant-attach" ${busy ? "disabled" : ""} aria-label="Attach photos, music or video">📎 Attach</button><button id="assistant-send" class="primary" ${busy ? "disabled" : ""}>${busy ? "Thinking…" : "Send"}</button></div>
+        </section>
+        <aside class="assistant-build">
+          <div class="card form-grid">
+            <h3 class="form-sec full">New project</h3>
+            <div><label for="assistant-project">Project name</label><input id="assistant-project" maxlength="100" value="${esc(projectName)}" placeholder="Suggested from your story"></div>
+            <div><label for="assistant-episode">Episode title</label><input id="assistant-episode" maxlength="120" value="${esc(episodeTitle)}" placeholder="Episode 1"></div>
+            <div class="full"><label for="assistant-story">Story / creative brief</label><textarea id="assistant-story" rows="8" maxlength="40000" placeholder="Describe the story, scenes, style, timing, character and ending.">${esc(storyDraft)}</textarea></div>
+            <div class="full"><label>Files from the chat</label><div id="assistant-files">${attachments.length ? attachments.map((f, i) => `<div class="row small"><span class="grow">${f.kind === "image" ? "🖼" : f.kind === "audio" ? "🎵" : "🎬"} ${esc(f.name)} <span class="muted">→ ${esc(roleLabel(f.name))}</span></span><button class="link" data-unattach="${i}" aria-label="Remove ${esc(f.name)}">Remove</button></div>`).join("") : `<span class="muted small">Attach photos, songs or videos in the chat with 📎.</span>`}</div></div>
+            <div><label for="assistant-model">Planning model</label><select id="assistant-model">${modelOptions()}</select></div>
+            <div><label for="assistant-engine">Video engine for future takes</label><select id="assistant-engine">${engineOptionsHtml()}</select></div>
+            <div class="full"><label class="row check"><input id="assistant-loop" type="checkbox" ${loopMusic ? "checked" : ""}> Loop a shorter soundtrack to cover the planned video</label></div>
+            <div class="full"><label class="row check"><input id="assistant-frames" type="checkbox" ${generateFrames ? "checked" : ""}> Render first-frame candidates after planning</label></div>
+            <p class="muted small full" style="margin:0">The assistant sends your written messages and the names and types of attached files to the selected model; the files themselves stay in the local project. Photos become references for the characters the assistant matched them to; a song or video becomes the soundtrack. First-frame rendering is optional and can use local GPU time or the configured image provider. Video takes and lip-sync remain review steps.</p>
+            <div class="full row"><button id="assistant-build" class="primary" ${busy || !storyDraft.trim() ? "disabled" : ""}>Create project in Realwright</button><a href="#/ai" class="link">Manage AI connections</a></div>
+            ${build ? `<div class="notice full" id="assistant-build-status">${esc(build.message)} ${build.url ? `<a href="${esc(build.url)}">Open project</a>` : ""}</div>` : ""}
+          </div>
+          ${planStatus.sharing ? `<div class="card assistant-account"><b>ChatGPT plan connected</b><span class="muted small">${esc(planStatus.identity?.email || "")}</span><a href="#/ai">Manage sign-in and usage</a></div>`
+            : `<div class="card assistant-account"><b>Want to use your ChatGPT plan?</b><span class="muted small">${planStatus.status === "reauth_required" ? "Reconnect the selected account." : planStatus.status === "connected" ? "This account hasn't enabled plan usage." : "Connect from the host computer and approve plan usage."}</span><a href="#/ai">Open AI models</a></div>`}
+        </aside>
+      </div>`;
+
+    const thread = $("#assistant-thread", view);
+    thread.scrollTop = thread.scrollHeight;
+    $("#assistant-project", view).oninput = e => { projectName = e.target.value; };
+    $("#assistant-episode", view).oninput = e => { episodeTitle = e.target.value; };
+    $("#assistant-story", view).oninput = e => { storyDraft = e.target.value; $("#assistant-build", view).disabled = busy || !storyDraft.trim(); };
+    $("#assistant-model", view).onchange = e => { modelRef = e.target.value; };
+    $("#assistant-engine", view).onchange = e => { videoEngine = e.target.value; };
+    $("#assistant-loop", view).onchange = e => { loopMusic = e.target.checked; };
+    $("#assistant-frames", view).onchange = e => { generateFrames = e.target.checked; };
+    $("#assistant-attach", view).onclick = () => $("#assistant-attach-input", view).click();
+    $("#assistant-attach-input", view).onchange = e => {
+      const draft = $("#assistant-message", view).value;
+      for (const file of e.target.files || []) {
+        const kind = fileKind(file);
+        if (!kind) { toast(`${file.name}: attach photos, audio or video only.`, true); continue; }
+        if (attachments.length + pending.length >= 24) { toast("Attach at most 24 files.", true); break; }
+        pending.push({file, name: file.name, kind, size: file.size});
+      }
+      render(); $("#assistant-message", view).value = draft;
+    };
+    view.querySelectorAll("[data-unpend]").forEach(b => b.onclick = () => { pending.splice(Number(b.dataset.unpend), 1); render(); });
+    view.querySelectorAll("[data-unattach]").forEach(b => b.onclick = () => {
+      const [gone] = attachments.splice(Number(b.dataset.unattach), 1);
+      attachmentRoles = attachmentRoles.filter(item => item.name !== gone?.name); render();
+    });
+    $("#assistant-send", view).onclick = sendMessage;
+    $("#assistant-message", view).onkeydown = e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendMessage(); } };
+    $("#assistant-build", view).onclick = buildProject;
+  };
+  const sendMessage = async () => {
+    const input = $("#assistant-message", view);
+    const text = input.value.trim() || (pending.length ? `I attached: ${pending.map(f => f.name).join(", ")}` : "");
+    if (!text || busy) return;
+    messages.push({role: "user", content: text, files: pending});
+    attachments.push(...pending); pending = [];
+    busy = true; render();
+    try {
+      const result = await POST("/api/assistant/chat", {
+        messages: messages.slice(-24).map(m => ({role: m.role, content: m.content})),
+        attachments: attachments.map(f => ({name: f.name, kind: f.kind, size: f.size})),
+        model_ref: modelRef,
+      });
+      if (Array.isArray(result.attachment_roles) && result.attachment_roles.length) attachmentRoles = result.attachment_roles;
+      messages.push({role: "assistant", content: result.reply || "I’m ready to help with the next step."});
+      if (result.story_draft) storyDraft = result.story_draft;
+      if (!projectName && result.project_name) projectName = result.project_name;
+      if (!episodeTitle && result.episode_title) episodeTitle = result.episode_title;
+      busy = false; render();
+    } catch (error) {
+      messages.push({role: "assistant", content: `I couldn’t complete that reply: ${error.message || error}`});
+      busy = false; render();
+    }
+  };
+  const buildProject = async () => {
+    if (!storyDraft.trim() || busy) return;
+    busy = true; build = {message: "Uploading media and creating the project…"}; render();
+    try {
+      const form = new FormData();
+      form.append("project_name", projectName);
+      form.append("episode_title", episodeTitle);
+      form.append("story", storyDraft);
+      form.append("model_ref", modelRef);
+      form.append("video_engine", videoEngine);
+      form.append("loop_music", String(loopMusic));
+      form.append("generate_frames", String(generateFrames));
+      attachments.forEach(f => form.append("attachments", f.file, f.name));
+      form.append("attachment_roles", JSON.stringify(attachmentRoles));
+      const result = await FORM("/api/assistant/create", form);
+      const seriesId = result.series.id, episodeId = result.episode.id, jobId = result.job.id;
+      build = {message: "Creating the character/location bible and shot plan…",
+        url: `#/s/${seriesId}/e/${episodeId}/story`, jobId, seriesId, episodeId};
+      busy = false; render();
+      const poll = async () => {
+        try {
+          const rows = await GET("/api/jobs");
+          const job = rows.find(item => item.id === jobId);
+          if (!job) return;
+          if (job.status === "done") {
+            build = {...build, message: "Project created. Review the shot list and frames before rendering."};
+            render(); return;
+          }
+          if (job.status === "error" || job.status === "cancelled") {
+            build = {...build, message: job.error || `Project planning ${job.status}.`};
+            render(); return;
+          }
+          build = {...build, message: job.log?.at(-1) || "Planning your project…"};
+          render();
+          setTimeout(poll, 1800);
+        } catch { setTimeout(poll, 3000); }
+      };
+      setTimeout(poll, 800);
+    } catch (error) {
+      build = {message: `Project creation failed: ${error.message || error}`};
+      busy = false; render();
+    }
+  };
+  render();
+}
+
+async function viewModels(view, refreshHiggsfield = false) {
   crumbs([["Models", null]]);
-  const [settings, models] = await Promise.all([GET("/api/settings"), GET("/api/models")]);
+  const modelUrl = refreshHiggsfield ? "/api/models?refresh=true" : "/api/models";
+  const [settings, models, hf] = await Promise.all([GET("/api/settings"), GET(modelUrl), GET("/api/higgsfield/status")]);
   const cfg = settings.effective, face = cfg.face_correction;
   view.innerHTML = `<h1>Models</h1><h2>Video generation</h2>
     <p>Choose a model when rendering in Takes, or set a project's default engine in its Style &amp; props.</p>
+    <div class="card row">
+      <span class="grow"><b>Higgsfield MCP · ${hf.connected ? "connected" : "not connected"}</b>
+        <span class="muted small" style="display:block">${hf.connected ? `Authorized${hf.account ? ` as ${esc(hf.account)}` : ""}. Higgsfield receives the selected shot frame and motion prompt; generations use your Higgsfield credits.` : "Connect your Higgsfield account to load its video models into the Takes engine list."}</span>
+      </span>
+      ${hf.connected ? "" : `<button type="button" class="primary" id="hf-connect">Connect Higgsfield</button>`}
+      <button type="button" id="hf-refresh">Refresh status and models</button>
+      ${hf.connected ? `<button type="button" class="danger" id="hf-disconnect">Disconnect</button>` : ""}
+    </div>
     <div class="card form-grid"><div><label for="new-engine">Default video engine for new projects</label><select id="new-engine">${engineOptions(cfg.style_defaults?.default_engine || "infinitetalk")}</select></div></div>
     <div class="card model-list">${models.map(m => { const [nm, ...rest] = String(m.name).split(" · "); return `<div class="model-row"><b>${esc(nm)}</b><span class="grow"></span>${rest.join(" · ").split(", ").filter(Boolean).map(t => `<span class="chip ${/cloud/.test(t) ? "warn" : /silent/.test(t) ? "" : "good"}">${esc(t)}</span>`).join("")}</div>`; }).join("")}</div>
     <h2>Lip-sync · local</h2><p>LatentSync 1.6 synchronizes existing shots to an uploaded music or voice recording. Optional Demucs vocal isolation separates the singing voice for guidance while keeping the full music mix in the export. Upload audio in Cut, choose the character and shots, then review the new version. Runs in ComfyUI on this PC with no paid API.</p>
@@ -1115,6 +1453,21 @@ async function viewModels(view) {
     <div><label>Character Swap adapter</label><input id="identity-lora" value="${esc(face.identity_lora)}"></div>
     <div><label>Eight-step Turbo adapter</label><input id="identity-turbo" value="${esc(face.identity_turbo_lora)}"></div></div></details>
     <button class="primary" id="save-models">Save model settings</button>`;
+  if ($("#hf-connect")) $("#hf-connect").onclick = async () => {
+    const popup = window.open("about:blank", "_blank");
+    try {
+      const result = await POST("/api/higgsfield/connect", {});
+      if (popup) popup.location = result.authorization_url;
+      else window.location.href = result.authorization_url;
+      toast("Complete Higgsfield sign-in in the opened tab, then return here and refresh the connection.");
+    } catch { popup?.close(); }
+  };
+  $("#hf-refresh").onclick = () => viewModels(view, true);
+  if ($("#hf-disconnect")) $("#hf-disconnect").onclick = async () => {
+    if (!(await ask("Disconnect Higgsfield from this Reelwright installation?", "Disconnect", true))) return;
+    await api("DELETE", "/api/higgsfield/connection");
+    toast("Higgsfield disconnected."); await viewModels(view);
+  };
   $("#save-models").onclick = async () => {
     const user = {...settings.user,
       style_defaults: {...(settings.user.style_defaults || {}), default_engine: $("#new-engine").value},

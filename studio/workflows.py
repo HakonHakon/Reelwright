@@ -507,8 +507,9 @@ def infinitetalk_size(s: dict) -> tuple[int, int]:
     return (max(16, round(math.sqrt(px * ratio) / 16) * 16), max(16, round(math.sqrt(px / ratio) / 16) * 16))
 
 
-def infinitetalk(s: dict, image: str, audio: str, prompt: str, frames: int, seed: int, prefix: str = "studio/take") -> dict:
-    """Wan 2.1 I2V + InfiniteTalk (ComfyUI native), one speaker. Chunks of `chunk` frames, each continuing from the
+def infinitetalk(s: dict, image: str, audio: str, prompt: str, frames: int, seed: int, prefix: str = "studio/take",
+                 audio2: str | None = None, masks: tuple[str, str] | None = None) -> dict:
+    """Wan 2.1 I2V + InfiniteTalk (ComfyUI native), with optional two-speaker tracks and masks. Chunks of `chunk` frames, each continuing from the
     last `motion_frames` frames of the one before, so any length plays at the audio's pace (25 fps)."""
     it = s["infinitetalk"]; W, H = infinitetalk_size(s)
     LEN, MOTION = int(it["chunk"]), int(it["motion_frames"])
@@ -529,13 +530,27 @@ def infinitetalk(s: dict, image: str, audio: str, prompt: str, frames: int, seed
         "aud": {"class_type": "LoadAudio", "inputs": {"audio": audio}},
         "ae": {"class_type": "AudioEncoderEncode", "inputs": {"audio_encoder": ["ael", 0], "audio": ["aud", 0]}},
     }
+    if audio2 and masks:
+        wf.update({
+            "aud2": {"class_type": "LoadAudio", "inputs": {"audio": audio2}},
+            "ae2": {"class_type": "AudioEncoderEncode", "inputs": {"audio_encoder": ["ael", 0], "audio": ["aud2", 0]}},
+            "maskimg1": {"class_type": "LoadImage", "inputs": {"image": masks[0]}},
+            "maskimg2": {"class_type": "LoadImage", "inputs": {"image": masks[1]}},
+            "mask1": {"class_type": "ImageToMask", "inputs": {"image": ["maskimg1", 0], "channel": "red"}},
+            "mask2": {"class_type": "ImageToMask", "inputs": {"image": ["maskimg2", 0], "channel": "red"}},
+        })
     chunks = 1 + max(0, -(-(frames - LEN) // (LEN - MOTION)))
     prev = None
     for k in range(chunks):
-        node = {"mode": "single_speaker", "model": ["shift", 0], "model_patch": ["patch", 0], "positive": ["pos", 0],
+        two_speakers = bool(audio2 and masks)
+        mode = "two_speakers" if two_speakers else "single_speaker"
+        node = {"mode": mode, "model": ["shift", 0], "model_patch": ["patch", 0], "positive": ["pos", 0],
                 "negative": ["neg", 0], "vae": ["vae", 0], "width": W, "height": H, "length": LEN,
                 "clip_vision_output": ["cve", 0], "start_image": ["img", 0], "audio_encoder_output_1": ["ae", 0],
                 "motion_frame_count": MOTION, "audio_scale": 1.0}
+        if two_speakers:
+            node.update({"mode.audio_encoder_output_2": ["ae2", 0],
+                         "mode.mask_1": ["mask1", 0], "mode.mask_2": ["mask2", 0]})
         if prev:
             node["previous_frames"] = [prev, 0]
         wf[f"it{k}"] = {"class_type": "WanInfiniteTalkToVideo", "inputs": node}

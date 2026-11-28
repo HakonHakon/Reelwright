@@ -21,6 +21,13 @@ VIDEO_MODELS = [
 
 def engine_problem(s, engine):
     """Why an engine cannot run on this install (a readable sentence), or "" when it can."""
+    if engine == "higgsfield":
+        from . import higgsfield
+        if not higgsfield.status()["connected"]:
+            return "Connect Higgsfield from Studio → Video models to use its cloud video engines."
+        if not higgsfield.video_models():
+            return "Higgsfield is connected, but no video models are available to this account."
+        return ""
     if engine == "ltx_lipsync":
         from . import lipsync_engine
         if not os.path.isfile(lipsync_engine.template(s)):
@@ -38,6 +45,18 @@ def engine_problem(s, engine):
 
 
 def validate_model(engine, model=""):
+    if engine == "higgsfield_claude":
+        from . import claude_bridge
+        if model and not claude_bridge.valid_model(model):
+            raise ValueError("Choose a Higgsfield model id such as seedance_2_5.")
+        return
+    if engine == "higgsfield":
+        from . import higgsfield
+        if not model:
+            return
+        if model not in {m["id"] for m in higgsfield.video_models()}:
+            raise ValueError("Choose a video model available from the connected Higgsfield account.")
+        return
     if engine not in {m["engine"] for m in VIDEO_MODELS}:
         raise ValueError(f"Unknown video engine: {engine}")
     if model and not any(m["engine"] == engine and m["id"] == model for m in VIDEO_MODELS):

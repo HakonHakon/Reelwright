@@ -285,6 +285,62 @@ This integration uses first frames only; end frames, local LoRAs and voice sampl
 not passed to MiniMax. Cancelling stops local polling; an already submitted cloud job
 may continue and incur charges.
 
+### Higgsfield MCP video generation
+
+On **Models**, select **Connect Higgsfield** and authorize the account in the browser
+tab that opens. The connected account's video models then appear in **Takes** and the
+project's engine list as **Higgsfield (cloud)**. A take uploads its approved first
+frame and motion prompt to Higgsfield, downloads the completed video into the episode,
+and records the remote job ID. OAuth tokens are stored in the owner-only
+`studio_data/secrets.json` file; disconnecting removes this connection. Higgsfield
+uses its own credits. The selected frame and prompt leave the local computer; audio
+generation is disabled, so use the episode's Cut timeline for its soundtrack. If a
+local Reelwright job is cancelled after Higgsfield accepts a render, the remote render
+may continue and may still consume credits.
+
+### Higgsfield via Claude chat
+
+Higgsfield's unlimited trial generations only work in Claude chat, Claude Cowork and
+ChatGPT. Reelwright's own connection above and Claude Code are refused. The **Higgsfield
+via Claude chat** engine queues takes for Claude chat to render with its Higgsfield
+connector:
+
+1. In **Takes**, choose a video model ending in **· Higgsfield via Claude chat**, or
+   set a shot's engine to it, and render. No GPU work happens: each take is queued on
+   its shot card as *waiting for Claude chat*.
+2. In the Claude desktop app, open a chat with the Higgsfield connector on and send:
+   *Render my pending RealWright takes with Higgsfield using the unlimited trial.*
+3. Claude lists the queue through Reelwright's local MCP server. For each take,
+   Reelwright uploads the frame from disk to the upload slot Claude got from Higgsfield.
+   Claude then generates with `use_unlim: true` and hands back the video URL, and
+   Reelwright downloads it as a new take. While takes are waiting, the Takes tab
+   checks every 15 seconds and shows each new take as it arrives.
+
+Failed requests show their reason with **Retry** and **Cancel**. A claim that goes
+quiet for 30 minutes returns to the queue. Once Claude has a Higgsfield job id, it is
+saved on the request, so a new chat resumes waiting for that job and does not
+generate it again. Not every model is covered by the unlimited trial. Seedance 2.5 is
+the default.
+
+**Add the MCP server to the Claude desktop app.** Open Settings → Developer → Edit
+Config (on Linux this is `~/.config/Claude/claude_desktop_config.json`). Add this
+entry, then quit and reopen the app:
+
+```json
+{
+  "mcpServers": {
+    "realwright": {
+      "command": "python3",
+      "args": ["/home/hakon/RealAI/Reelwright/studio/mcp_server.py"],
+      "env": {"REALWRIGHT_URL": "http://127.0.0.1:8020"}
+    }
+  }
+}
+```
+
+The server uses only the Python standard library and talks to the running Studio. The
+bridge endpoints accept calls only from this computer.
+
 Face correction defaults to **Qwen Image Edit · every frame**. In First frames,
 **Correct face · Qwen** edits an existing image using its shot's uploaded character
 portrait. In Takes, **Correct faces** edits every decoded frame with Qwen and

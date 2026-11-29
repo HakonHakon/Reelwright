@@ -104,3 +104,21 @@ def test_identity_flags_name_the_drifting_character():
     flags = jobs.identity_flags(check)
     assert flags == ["identity: Maryam appears 2 times", "identity drift: maryam looks like its reference only 0.21"]
     assert jobs.identity_flags(None) == []
+
+
+def test_image_references_are_resolved_never_silently_dropped(tmp_path, monkeypatch):
+    from studio import openart_images, store
+    monkeypatch.setattr(settings, "DATA_ROOT", str(tmp_path))
+    ref = tmp_path / "series" / "s" / "bible" / "characters" / "m" / "refs" / "a.png"
+    ref.parent.mkdir(parents=True)
+    Image.new("RGB", (8, 8)).save(ref)
+    rel = store.rel(str(ref))
+    assert not rel.startswith("/") and openart_images.resolve_refs([rel]) == [str(ref)]
+    with pytest.raises(ValueError, match="missing"):
+        openart_images.resolve_refs([rel, "series/s/gone.png"])
+    sent = {}
+    monkeypatch.setattr(openart_mcp, "generate_images", lambda job, prompt, model, mode, count, aspect, refs, *a: sent.update(refs=refs) or [])
+    openart_images.generate(FakeJob(), "openart_mcp_image", "gpt-image-2-5-flare", "image2image", "x", 1, "9:16", [rel])
+    assert sent["refs"] == [str(ref)]                       # absolute, existing: the model really gets them
+    with pytest.raises(ValueError, match="needs reference images"):
+        openart_images.generate(FakeJob(), "openart_mcp_image", "gpt-image-2-5-flare", "image2image", "x", 1, "9:16", [])

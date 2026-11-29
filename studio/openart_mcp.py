@@ -693,8 +693,14 @@ def generate_images(job, prompt: str, model: str, mode: str, count: int, aspect:
     client = _mcp_client()
     if model not in {item["id"] for item in image_models()}:
         raise OpenArtMCPError("That OpenArt MCP image model is no longer available. Refresh models and request approval.")
+    missing = [p for p in (refs or []) if not os.path.isfile(p)]
+    if missing:
+        raise OpenArtMCPError(f"Reference image(s) not found: {', '.join(os.path.basename(m) for m in missing)}. "
+                              "Nothing was submitted.")
+    if mode == "image2image" and not refs:
+        raise OpenArtMCPError("An image-to-image generation needs reference images; nothing was submitted.")
     reference_urls = []
-    for index, path in enumerate([p for p in (refs or []) if os.path.isfile(p)][:8], 1):
+    for index, path in enumerate(list(refs or [])[:8], 1):
         label = (ref_labels[index - 1] if ref_labels and index <= len(ref_labels)
                  else f"Reference image {index}")
         reference_urls.append(reference(job, client, path, purpose="create-image", label=str(label)))
@@ -728,6 +734,10 @@ def generate_images(job, prompt: str, model: str, mode: str, count: int, aspect:
         else:
             raise OpenArtMCPError("OpenArt MCP image generation timed out. Check its creation in your OpenArt library.")
         resources = result.get("resources") or []
+        ran = str(result.get("capabilityId") or "")
+        if mode == "image2image" and ran.endswith(":text2image"):
+            job.say(f"⚠ OpenArt ran image {index + 1} as text-to-image ({ran}): the reference images were not used, "
+                    "so faces and the room will not match. Report this; do not approve this frame.")
         image = next((item for item in resources if item.get("mediaType") == "image" and item.get("url")), None)
         if not image:
             raise OpenArtMCPError("OpenArt MCP completed without returning an image URL.")

@@ -1,6 +1,7 @@
 """OpenArt image-model discovery and routing for the Frames page."""
 from __future__ import annotations
 
+import os
 from io import BytesIO
 
 from PIL import Image
@@ -19,6 +20,21 @@ def validate_prompt(prompt: str) -> None:
             f"This OpenArt model accepts prompts up to {MCP_PROMPT_LIMIT} characters; this shot is {length}. "
             "Shorten the shot description or project style before requesting approval."
         )
+
+
+def resolve_refs(refs: list[str] | None) -> list[str]:
+    """Absolute paths of the reference images. Callers pass project media paths ("series/..."); they used to be
+    checked relative to the server's working directory, so every reference was silently dropped and OpenArt ran
+    the paid generation as text-to-image. A missing reference is now an error before anything is submitted."""
+    from . import store
+    out, missing = [], []
+    for ref in refs or []:
+        path = ref if os.path.isabs(ref) else store.abs_media(ref)
+        (out if os.path.isfile(path) else missing).append(path)
+    if missing:
+        raise ValueError(f"Reference image(s) missing on disk: {', '.join(os.path.basename(m) for m in missing)}. "
+                         "Nothing was submitted.")
+    return out
 
 
 def fit(prompt: str, removable: list | None = None) -> str:
@@ -92,6 +108,9 @@ def generate(job, engine: str, model: str, mode: str, prompt: str, count: int,
     count = 1
     prompt = fit(prompt)            # safety net for every OpenArt image call (sheets, plates, playground)
     validate_prompt(prompt)
+    refs = resolve_refs(refs)
+    if mode == "image2image" and not refs:
+        raise ValueError("This image needs reference images, but none were found; nothing was submitted.")
     if engine == "openart_cli_image":
         images = openart.generate_images(job, prompt, model, count, refs)
     elif engine == "openart_mcp_image":

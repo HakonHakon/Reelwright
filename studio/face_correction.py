@@ -79,8 +79,9 @@ def qwen_correct_take(job, settings, source, destination, character):
         os.makedirs(os.path.dirname(os.path.abspath(destination)), exist_ok=True)
         media._run([settings["ffmpeg"], "-y", "-v", "error", "-framerate", str(info["fps"]),
                     "-i", str(corrected / "%06d.png"), "-i", source,
-                    "-map", "0:v:0", "-map", "1:a:0?", "-frames:v", str(len(frames)),
-                    "-t", str(len(frames) / info["fps"]), "-c:v", "libx264", "-crf", "16",
+                    # The folder holds exactly the corrected frames, so no -frames:v or -t: either one ends the
+                    # file at the last video frame and newer ffmpeg then drops the take's final audio packet.
+                    "-map", "0:v:0", "-map", "1:a:0?", "-c:v", "libx264", "-crf", "16",
                     "-pix_fmt", "yuv420p", "-c:a", "copy", "-movflags", "+faststart", destination])
         result = media.probe(settings["ffprobe"], destination)
         if abs(result["duration"] - info["duration"]) > max(.15, 2 / info["fps"]):

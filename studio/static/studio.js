@@ -1283,6 +1283,13 @@ async function viewAssistant(view) {
     }
     return names;
   };
+  // A photo has to be seen to be named: show it, and open it full size on tap.
+  const previewOf = f => f.kind === "image" && f.file ? (f.url ||= URL.createObjectURL(f.file)) : "";
+  const fileThumb = f => {
+    const url = previewOf(f);
+    if (url) return `<button type="button" class="assistant-file-thumb" data-preview="${esc(url)}" aria-label="View ${esc(f.name)} full size"><img src="${esc(url)}" alt=""></button>`;
+    return `<span class="assistant-file-thumb" aria-hidden="true">${ic(f.kind === "audio" ? "activity" : "clapper")}</span>`;
+  };
   const unmatchedPhotos = () => attachments.filter(f => f.kind === "image" && ["", "other"].includes(roleOf(f.name)));
   const roleSelect = (f, i) => {
     const role = roleOf(f.name);
@@ -1302,7 +1309,7 @@ async function viewAssistant(view) {
     do { candidate = `${stem} (${n++})${ext}`; } while (used.has(candidate));
     return candidate;
   };
-  const chips = (files, removable) => files.map((f, i) => `<span class="assistant-chip">${f.kind === "image" ? "🖼" : f.kind === "audio" ? "🎵" : "🎬"} ${esc(f.name)}${removable ? ` <button class="link" data-unpend="${i}" aria-label="Remove ${esc(f.name)}">✕</button>` : ""}</span>`).join("");
+  const chips = (files, removable) => files.map((f, i) => `<span class="assistant-chip">${previewOf(f) ? `<img class="assistant-chip-thumb" src="${esc(previewOf(f))}" alt="">` : f.kind === "audio" ? "🎵" : f.kind === "image" ? "🖼" : "🎬"} ${esc(f.name)}${removable ? ` <button class="link" data-unpend="${i}" aria-label="Remove ${esc(f.name)}">✕</button>` : ""}</span>`).join("");
   let busy = false, build = null;
   const modelOptions = () => {
     const options = ai.choices.text.filter(item => !item.ref.startsWith("chatgpt_plan:"));
@@ -1334,7 +1341,7 @@ async function viewAssistant(view) {
             <div><label for="assistant-project">Project name</label><input id="assistant-project" maxlength="100" value="${esc(projectName)}" placeholder="Suggested from your story"></div>
             <div><label for="assistant-episode">Episode title</label><input id="assistant-episode" maxlength="120" value="${esc(episodeTitle)}" placeholder="Episode 1"></div>
             <div class="full"><label for="assistant-story">Story / creative brief</label><textarea id="assistant-story" rows="8" maxlength="40000" placeholder="Describe the story, scenes, style, timing, character and ending.">${esc(storyDraft)}</textarea></div>
-            <div class="full"><label>Files from the chat — confirm who or what each one is</label><div id="assistant-files">${attachments.length ? attachments.map((f, i) => `<div class="row small"><span class="grow">${f.kind === "image" ? "🖼" : f.kind === "audio" ? "🎵" : "🎬"} ${esc(f.name)}</span>${roleSelect(f, i)}<button class="link" data-unattach="${i}" aria-label="Remove ${esc(f.name)}">Remove</button></div>`).join("") : `<span class="muted small">Attach photos, songs or videos in the chat with 📎.</span>`}${unmatchedPhotos().length && knownCharacters().length ? `<p class="small" style="margin:.3em 0 0;color:var(--warn,#b45309)">⚠ ${unmatchedPhotos().length} photo(s) not matched to a character. Unmatched photos are given out in upload order, which can put a face on the wrong person.</p>` : ""}</div></div>
+            <div class="full"><label>Files from the chat — confirm who or what each one is</label><div id="assistant-files">${attachments.length ? attachments.map((f, i) => `<div class="assistant-file">${fileThumb(f)}<div class="assistant-file-body"><span class="assistant-file-name" title="${esc(f.name)}">${esc(f.name)}</span>${roleSelect(f, i)}</div><button class="link" data-unattach="${i}" aria-label="Remove ${esc(f.name)}">Remove</button></div>`).join("") : `<span class="muted small">Attach photos, songs or videos in the chat with 📎.</span>`}${unmatchedPhotos().length && knownCharacters().length ? `<p class="small" style="margin:.3em 0 0;color:var(--warn,#b45309)">⚠ ${unmatchedPhotos().length} photo(s) not matched to a character. Unmatched photos are given out in upload order, which can put a face on the wrong person.</p>` : ""}</div></div>
             <div><label for="assistant-model">Planning model</label><select id="assistant-model">${modelOptions()}</select></div>
             <div><label for="assistant-engine">Video model for shots without dialogue</label><select id="assistant-engine">${engineOptionsHtml()}</select></div>
             <div class="full"><label class="row check"><input id="assistant-loop" type="checkbox" ${loopMusic ? "checked" : ""}> Loop a shorter soundtrack to cover the planned video</label></div>
@@ -1378,8 +1385,13 @@ async function viewAssistant(view) {
       setRole(file.name, role); render();
     });
     view.querySelectorAll("[data-unpend]").forEach(b => b.onclick = () => { pending.splice(Number(b.dataset.unpend), 1); render(); });
+    view.querySelectorAll("[data-preview]").forEach(b => b.onclick = () => {
+      const photos = attachments.map(previewOf).filter(Boolean);
+      LB.items = photos; LB.i = Math.max(0, photos.indexOf(b.dataset.preview)); lbShow(); $("#lightbox").classList.add("on");
+    });
     view.querySelectorAll("[data-unattach]").forEach(b => b.onclick = () => {
       const [gone] = attachments.splice(Number(b.dataset.unattach), 1);
+      if (gone?.url) URL.revokeObjectURL(gone.url);
       attachmentRoles = attachmentRoles.filter(item => item.name !== gone?.name); render();
     });
     $("#assistant-send", view).onclick = sendMessage;

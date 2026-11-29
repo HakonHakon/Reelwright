@@ -3,7 +3,7 @@
 import math
 import re
 
-from . import llm, store
+from . import llm, prompts, store
 
 FRAMINGS = ["extreme wide", "wide", "full", "medium wide", "medium", "medium close-up", "close-up",
             "extreme close-up", "over-the-shoulder", "two-shot", "insert"]
@@ -64,7 +64,7 @@ def draft_bible(s: dict, sid: str, story: str) -> dict:
     for l in data.get("locations", []):
         if not l.get("name") or l["name"].lower() in existing_l:
             continue
-        tod = (l.get("time_of_day") or "day").strip().lower() or "day"
+        tod = prompts.canonical_time(l.get("time_of_day") or "") or "day"
         loc = store.new_location(l["name"], description=l.get("description", ""),
                                  variants={tod: ""}, ambience=l.get("ambience", ""), draft=True)
         added["locations"].append(store.save_location(sid, loc, bump=False)["id"])
@@ -405,7 +405,7 @@ def bridge_scenes(s: dict, sid: str, b: dict, scenes: list[dict], log=print) -> 
             if existing:
                 lid = existing["id"]
             else:
-                tod = (data.get("time_of_day") or a.get("time_of_day") or "day").strip().lower() or "day"
+                tod = prompts.canonical_time(data.get("time_of_day") or a.get("time_of_day") or "") or "day"
                 loc = store.new_location(name, description=data.get("new_location_description", ""),
                                          variants={tod: ""}, draft=True)
                 saved = store.save_location(sid, loc, bump=False)

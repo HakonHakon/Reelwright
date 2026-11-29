@@ -966,7 +966,8 @@ async function viewLocation(view, sid, lid) {
     <div class="cards">${Object.entries(l.plates || {}).map(([v, f]) => `<div class="card"><img class="thumb" src="${media(f)}" data-zoom="${media(f)}"><div class="small muted">${esc(v)}</div></div>`).join("") || `<p class="muted">none</p>`}</div>
     <h3>Candidates</h3>
     <div class="cards">${(l.candidates || []).slice().reverse().map((c) => `<div class="card"><img class="thumb" src="${media(c.file)}" data-zoom="${media(c.file)}">
-      <div class="row small muted" style="margin-top:6px"><span class="grow">${esc(c.variant)} · ${sourceLabel(c.source)}</span><button data-approve="${esc(c.file)}" data-var="${esc(c.variant)}">Approve</button></div></div>`).join("")}</div>`;
+      <div class="row small muted" style="margin-top:6px"><span class="grow">${esc(c.variant)} · ${sourceLabel(c.source)}</span><button data-approve="${esc(c.file)}" data-var="${esc(c.variant)}" ${c.issues?.length ? 'data-issues="1"' : ""}>Approve</button></div>
+      ${c.issues?.length ? `<div class="small" style="color:var(--bad,#b91c1c)">⚠ ${c.issues.map(esc).join("; ")}: a plate must be an empty place, or these people are copied into every shot.</div>` : ""}</div>`).join("")}</div>`;
   $("#save").onclick = async () => {
     await PUT(`/api/s/${sid}/locations/${lid}`, { name: $("#f-name").value, palette: $("#f-pal").value, description: $("#f-desc").value.trim(), variants: textToKv($("#f-var").value), ambience: $("#f-amb").value });
     toast("Saved."); route();
@@ -1003,7 +1004,12 @@ async function viewLocation(view, sid, lid) {
   view.onclick = async (e) => {
     const t = e.target;
     if (t.dataset.zoom) zoom(t.dataset.zoom);
-    if (t.dataset.approve) { await POST(`/api/s/${sid}/locations/${lid}/approve`, { file: t.dataset.approve, variant: t.dataset.var }); route(); }
+    if (t.dataset.approve) {
+      if (t.dataset.issues && !(await ask("The detector found people in this plate. Every shot set here would copy them. Approve it anyway?", "Approve anyway", true))) return;
+      try { await POST(`/api/s/${sid}/locations/${lid}/approve`, { file: t.dataset.approve, variant: t.dataset.var }); }
+      catch (error) { toast(String(error.message || error), true); return; }
+      route();
+    }
   };
   App.refreshers.push(route);
 }

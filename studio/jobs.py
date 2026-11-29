@@ -875,12 +875,34 @@ def job_location_plate(job, sid, lid, variant, source="zimage", count=4, openart
     items = _render_images(job, s, c, source, prompt, seed, count, [], f"studio/{sid}/{lid}_{variant}",
                            openart_approval=openart_approval, shot_id=f"location:{lid}:{variant}",
                            sid=sid, eid=openart.ASSET_SCOPE_ID, aspect=b["style"].get("aspect") or "16:9")
-    paths = _save_outputs(c, items, os.path.join(store.loc_dir(sid, lid), "candidates"), f"{variant}_")
+    paths = _save_outputs(c, items, os.path.join(store.loc_dir(sid, lid), "candidates"),
+                          f"{prompts.canonical_time(variant) or 'plate'}_")
+    cands = []
+    for p in paths:
+        issues = plate_issues(p)
+        if issues:
+            job.say(f"  {os.path.basename(p)}: ⚠ {'; '.join(issues)} - not usable as a location plate.")
+        cands.append({"file": store.rel(p), "variant": variant, "seed": seed, "source": source, "issues": issues})
     cur = store.get_location(sid, lid)
-    cur["candidates"] = (cur.get("candidates") or []) + [
-        {"file": store.rel(p), "variant": variant, "seed": seed, "source": source} for p in paths]
+    cur["candidates"] = (cur.get("candidates") or []) + cands
     store.save_location(sid, cur, bump=False)
-    job.say("Done.")
+    clean = sum(1 for x in cands if not x["issues"])
+    job.say(f"Done: {clean} of {len(cands)} plate(s) are empty of people." + (
+        "" if clean else " Render again; if it keeps happening, remove people and story events from the "
+                         "location's description."))
+
+
+def plate_issues(path: str) -> list[str]:
+    """A location plate must show an empty place: people or faces in it would be copied into every shot."""
+    from . import detect
+    try:
+        found = detect.analyze(path, {})
+    except Exception:
+        return []                          # detector unavailable: leave the judgement to the user
+    people, faces = int(found.get("people") or 0), len(found.get("faces") or [])
+    if people or faces:
+        return [f"{max(people, faces)} {'person' if max(people, faces) == 1 else 'people'} in the picture"]
+    return []
 
 
 def job_playground(job, sid, body, openart_approval=None):

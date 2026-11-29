@@ -243,11 +243,14 @@ def image_prompt(shot: dict, bible: dict, composition: bool = False,
                  reference_ids: set[str] | None = None) -> str:
     """First-frame prompt: a still moment, composition first."""
     reference_ids = set() if composition else set(reference_ids or ())
+    empty = not characters_in(shot, bible)
     if shot.get("first_frame") is not None:
         prompt = blocking.image_prompt(shot, bible, composition=composition, reference_ids=reference_ids)
         performance = still_performance_instruction(shot)
         if performance:
             prompt = f"{prompt} {performance}"
+        if empty:
+            prompt = f"{prompt.rstrip()} {EMPTY_SHOT_RULE}"
         return _ensure_image_lora_triggers(_resolve_source_tokens(prompt, shot, bible), shot, bible)
     if shot.get("image_prompt_override"):
         prompt = shot["image_prompt_override"]
@@ -293,9 +296,13 @@ def image_prompt(shot: dict, bible: dict, composition: bool = False,
         # An insert drops the shot's extra notes and the look: their wardrobe, cast and "kid performances"
         # wording makes Z-Image draw the whole child again (measured on Hirad S02_SH01). The grade stays.
         "" if parts_only else shot.get("image_prompt_extra", ""),
-        "" if parts_only else blocking.still_style(style.get("look", ""), 240),
-        blocking.still_style(style.get("grade", ""), 130),
+        # Nobody in the shot: the project look often describes the leads ("flowing white fabric, direct eye
+        # contact") and would put a person into a landscape or an object insert, so only its place-safe clauses go in.
+        "" if parts_only else (blocking.still_style(_place_only(style.get("look", ""), _names(bible)), 240) if empty
+                               else blocking.still_style(style.get("look", ""), 240)),
+        blocking.still_style(_place_only(style.get("grade", ""), _names(bible)) if empty else style.get("grade", ""), 130),
         crop,               # repeated last: the shot's extra notes (wardrobe, cast) pull the whole figure back in
+        EMPTY_SHOT_RULE if empty and not parts_only else "",
     ]
     prompt = ". ".join(l.strip().rstrip(".") for l in lines if l and l.strip()) + "."
     prompt = _ensure_image_lora_triggers(_resolve_source_tokens(prompt, shot, bible), shot, bible)
@@ -431,10 +438,87 @@ def qwen_sheet_prompts(c: dict) -> list[tuple[str, str, tuple[int, int]]]:
     ]
 
 
+# ── Location plates: an empty set, photographed once, reused as the background reference of every shot ──
+
+TIMES = ("golden hour", "blue hour", "interior daylight", "interior night", "dawn", "sunrise", "morning", "midday",
+         "noon", "afternoon", "day", "sunset", "dusk", "evening", "twilight", "night", "midnight")
+_PEOPLE = re.compile(r"\b(people|person|persons|man|men|woman|women|boy|girl|child|children|kids?|couple|pair|crowd|"
+                     r"guests?|patrons?|diners?|staff|waiters?|figures?|silhouettes?|faces?|facial|portraits?|skin|"
+                     r"he|she|they|them|their|his|her|lovers?|lead|leads|actors?|cast|character|characters|someone|"
+                     r"anyone|identity|ethnicity|age|ages|hair|glasses|eyes)\b", re.I)
+_EDITING = re.compile(r"\b(shots?|montage|cut|cuts|edit|editing|sequence|scenes?|timeline|seconds?|timestamps?|"
+                      r"transition|transitions|boundaries|"
+                      r"continuity|story|moment|before|after|then|walks?|step|steps outside|kiss|dinner|party|date|"
+                      r"performances?|staging|eye contact|dialogue|narration|narrator|voice-?over|interpretation|"
+                      r"legend|myth|transformation|progress(?:es|ion)?|climax)\b",
+                      re.I)
+_META = re.compile(r"\b(unspecified|not specified|not established|is established|no named|undefined|unknown|"
+                   r"changing locations|across locations|supports a|establish(?:es|ed)? no|are established|"
+                   r"does not specify|is not specified|precise)\b", re.I)
+_PLATE_CONFLICT = re.compile(r"\b(shallow depth|depth of field|bokeh|blurred|blur|movement|motion|portraits?|tracking|"
+                             r"handheld|push[- ]in|\d+mm|lens|close-?ups?)\b", re.I)
+PLATE_RULES = (
+    "This is a LOCATION REFERENCE PLATE for a film's production design: one photograph of the empty place itself, "
+    "later used as the background reference for every shot set here. Show the whole space and its layout from eye "
+    "level, wide, with deep focus so walls, floor, doors, windows and fixed objects are all readable. "
+    "The place is completely empty of people: no person, figure, face, body, silhouette, shadow of a person, "
+    "reflection of a person, crowd or mannequin anywhere. One single continuous photograph: not a collage, grid, "
+    "storyboard, contact sheet, split screen, diptych or film strip, no inset pictures and no borders. "
+    "No text, captions, numbers, timestamps, lettering on signs, logos or watermarks."
+)
+
+
+def canonical_time(text: str) -> str:
+    """'dusk, between the apartment's daylight and dinner at night' -> 'dusk' (the first time-of-day word in it)."""
+    t = (text or "").lower()
+    hits = [(t.find(w), w) for w in TIMES if re.search(rf"\b{re.escape(w)}\b", t)]
+    return min(hits)[1] if hits else (t.split(",")[0].strip()[:40] if t else "")
+
+
+def _place_only(text: str, names: list[str]) -> str:
+    """Keep only the clauses of a description that describe the place: none naming a character, a person, an
+    editing term or a story event (those make an image model draw people or a storyboard)."""
+    name_re = re.compile(r"\b(" + "|".join(re.escape(n) for n in names if n) + r")\b", re.I) if any(names) else None
+    sentences = []
+    for sentence in re.split(r"(?<=[.;])\s+", text or ""):
+        sentence = sentence.strip().rstrip(".;")
+        # A sentence about editing, transitions between places or what the plan leaves open is not about how
+        # this place looks: drop it whole (its clauses would leak, e.g. another location's daylight).
+        if not sentence or _EDITING.search(sentence) or _META.search(sentence):
+            continue
+        clauses = [c.strip() for c in re.split(r",\s+|;\s+", sentence)
+                   if c.strip() and not _PEOPLE.search(c) and not _PLATE_CONFLICT.search(c)
+                   and not (name_re and name_re.search(c))]
+        if clauses:
+            sentences.append(", ".join(clauses))
+    return ". ".join(sentences)
+
+
+EMPTY_SHOT_RULE = ("Nobody is in this shot: no person, figure, face, body or silhouette anywhere in the frame; "
+                   "one single photograph, not a collage.")
+
+
+def _names(bible: dict) -> list[str]:
+    chars = (bible.get("characters") or {}).values()
+    return [str(c.get("name") or "") for c in chars] + [str(c.get("name") or "").split()[0] for c in chars if c.get("name")]
+
+
 def location_plate_prompt(loc: dict, variant: str, bible: dict) -> str:
     style = bible["style"]
-    return (f"{style.get('look', '')}. Wide establishing shot, no people. "
-            f"{_location_text(loc, variant)}. {style.get('grade', '')}")
+    names = _names(bible)
+    place = _place_only(loc.get("description", ""), names)
+    time_key = canonical_time(variant)
+    light = _place_only((loc.get("variants") or {}).get(variant, ""), names)
+    look = _place_only(style.get("look", ""), names)
+    grade = _place_only(style.get("grade", ""), names)
+    parts = [PLATE_RULES,
+             f"The place: {place}." if place else "",
+             f"Time of day: {time_key}" + (f"; {light}" if light else "") + "." if time_key or light else "",
+             f"Palette: {loc['palette']}." if loc.get("palette") else "",
+             f"Photographic treatment: {look}." if look else "",
+             f"Colour: {grade}." if grade else "",
+             "Remember: an empty place, nobody in it, one single photograph."]
+    return " ".join(p for p in parts if p)
 
 
 def infinitetalk_sing_prompt(shot: dict, bible: dict) -> str:

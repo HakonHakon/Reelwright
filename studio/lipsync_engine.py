@@ -8,7 +8,6 @@ import copy
 import json
 import math
 import os
-import subprocess
 
 from . import media, store
 from . import settings as settings_mod

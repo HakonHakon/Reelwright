@@ -3,12 +3,11 @@
 import math
 import re
 
-from . import llm, store
+from . import llm, prompts, store
 
 FRAMINGS = ["extreme wide", "wide", "full", "medium wide", "medium", "medium close-up", "close-up",
             "extreme close-up", "over-the-shoulder", "two-shot", "insert"]
 POSITIONS = ["left", "right", "center", "background", "foreground"]
-START_MODES = ["new", "chain", "reuse", "punch_in"]
 WIDE_FRAMINGS = {"extreme wide", "wide", "full", "medium wide"}
 PUNCH_FRAMINGS = {"medium", "medium close-up", "close-up", "extreme close-up", "over-the-shoulder", "two-shot"}
 
@@ -65,11 +64,39 @@ def draft_bible(s: dict, sid: str, story: str) -> dict:
     for l in data.get("locations", []):
         if not l.get("name") or l["name"].lower() in existing_l:
             continue
-        tod = (l.get("time_of_day") or "day").strip().lower() or "day"
+        tod = prompts.canonical_time(l.get("time_of_day") or "") or "day"
         loc = store.new_location(l["name"], description=l.get("description", ""),
                                  variants={tod: ""}, ambience=l.get("ambience", ""), draft=True)
         added["locations"].append(store.save_location(sid, loc, bump=False)["id"])
     return added
+
+
+_HAIR_TONES = {
+    "blonde": "blonde", "blond": "blonde", "platinum": "blonde", "golden": "blonde",
+    "black": "dark", "dark": "dark", "brunette": "dark", "brown": "dark", "chestnut": "dark",
+    "red": "red", "ginger": "red", "auburn": "red", "copper": "red",
+    "grey": "grey", "gray": "grey", "silver": "grey", "white": "grey",
+}
+_HAIR = re.compile(r"\b(" + "|".join(_HAIR_TONES) + r")[\w-]*(?:\s+(?!and\b|with\b|or\b)[\w-]+){0,2}?\s+hair\b"
+                   r"|\bhair\s+(?:is\s+|that\s+is\s+)?(" + "|".join(_HAIR_TONES) + r")\b", re.I)
+_BALD = re.compile(r"\b(bald|shaved head|shaven head)\b", re.I)
+
+
+def _hair(text: str) -> str:
+    if _BALD.search(text or ""):
+        return "bald"
+    m = _HAIR.search(text or "")
+    return _HAIR_TONES[(m.group(1) or m.group(2)).lower()] if m else ""
+
+
+def appearance_conflict(brief: str, photo: str) -> tuple[str, str] | None:
+    """('dark hair', 'blonde hair') when the brief's description and the photo description disagree on hair, the
+    trait a vision model reads most reliably. A mismatch usually means the photo went to the wrong character."""
+    a, b = _hair(brief), _hair(photo)
+    if a and b and a != b:
+        label = lambda tone: "bald" if tone == "bald" else f"{tone} hair"
+        return label(a), label(b)
+    return None
 
 
 # ── Scene pass ──────────────────────────────────────────────────────────
@@ -93,10 +120,15 @@ def _scene_schema(b: dict) -> dict:
     cids, lids = list(b["characters"].keys()), list(b["locations"].keys())
     return {
         "type": "object",
-        "properties": {"scenes": {"type": "array", "items": {"type": "object", "properties": {
+        "properties": {
+            "target_runtime_seconds": {"type": "number", "description": "total on-screen length the brief asks for, in seconds; 0 when the brief names none"},
+            "target_shot_count": {"type": "integer", "description": "number of shots the brief asks for or lists; 0 when the brief names none"},
+            "scenes": {"type": "array", "items": {"type": "object", "properties": {
             "location_id": _ids_schema(lids),
             "time_of_day": {"type": "string"},
             "summary": {"type": "string"},
+            "seconds": {"type": "number", "description": "this scene's share of the runtime in seconds (from the brief's timings when given)"},
+            "shot_count": {"type": "integer", "description": "shots the brief gives this scene; 0 when it does not say"},
             "characters": {"type": "array", "items": {"type": "object", "properties": {
                 "id": _ids_schema(cids), "outfit": {"type": "string"},
                 "condition": {"type": "string", "description": "e.g. wet, injured, holding umbrella; empty if none"},
@@ -109,19 +141,154 @@ def _scene_schema(b: dict) -> dict:
     }
 
 
+# ── Runtime budget: the brief's length and shot count are hard limits ───
+
+_MINUTES = re.compile(r"(\d+(?:[.,]\d+)?)\s*[- ]?(?:minutes?|mins?|min)\b", re.I)
+_SECONDS = re.compile(r"(\d+(?:[.,]\d+)?)\s*[- ]?(?:seconds?|secs?|sec|s)\b", re.I)
+_SHOTS = re.compile(r"(\d{1,3})\s*[- ]?(?:shots?|cuts?)\b", re.I)
+_TIMECODE = re.compile(r"(\d{1,2}):(\d{2}(?:[.,]\d+)?)\s*[–—-]\s*(\d{1,2}):(\d{2}(?:[.,]\d+)?)")
+BUDGET_TOLERANCE = 0.10
+
+
+def _num(text: str) -> float:
+    return float(text.replace(",", "."))
+
+
+_LISTED_SHOT = re.compile(r"^\s*(?:shot\s*)?\d{1,3}[.):]\s+(\d{1,2}:\d{2}(?:[.,]\d+)?\s*[–—-]\s*\d{1,2}:\d{2}(?:[.,]\d+)?)",
+                          re.I | re.M)
+_FORMAT_WORDS = re.compile(r"\b(film|video|movie|montage|clip|short|trailer|teaser|reel|runtime|length|duration|"
+                           r"long|format|commercial|advert|episode|drama|cut|sequence|story)\b", re.I)
+
+
+def brief_budget(story: str) -> dict:
+    """Runtime and shot count the brief states about the film itself (e.g. '30-second, 16-shot montage', 'a 2 min
+    film'). Only the head of the brief is read, and only lines that talk about the film's format, so 'she waits
+    5 seconds' or 'three shots ring out' inside the story are not taken as the film's length."""
+    lines = [line for line in (story or "")[:800].splitlines() if _FORMAT_WORDS.search(line)]
+    seconds, shots = 0.0, 0
+    for line in lines:
+        m = _MINUTES.search(line)
+        if not seconds and m and 0 < _num(m.group(1)) <= 30:
+            seconds = _num(m.group(1)) * 60
+        m = _SECONDS.search(line)
+        if not seconds and m and 3 <= _num(m.group(1)) <= 1800:
+            seconds = _num(m.group(1))
+        m = _SHOTS.search(line)
+        if not shots and m and 0 < int(m.group(1)) <= 300:
+            shots = int(m.group(1))
+    # A numbered, timecoded shot plan ("3. 00:03.6–00:05.1 — Hakon close-up") is the strongest statement of all.
+    listed = _LISTED_SHOT.findall(story or "")
+    if len(listed) >= 2:
+        shots = len(listed)
+        ends = [int(c) * 60 + _num(d) for _a, _b, c, d in (_TIMECODE.search(x).groups() for x in listed)]
+        seconds = seconds or round(max(ends), 1)
+    return {"seconds": round(seconds, 1), "shots": shots}
+
+
+def _timecode_seconds(text: str) -> float:
+    """'00:01.2–00:03.6' anywhere in the text → 2.4 seconds (sum of all ranges)."""
+    total = 0.0
+    for a, b, c, d in _TIMECODE.findall(text or ""):
+        span = (int(c) * 60 + _num(d)) - (int(a) * 60 + _num(b))
+        if 0 < span < 600:
+            total += span
+    return round(total, 2)
+
+
+def allocate_budget(scenes: list[dict], target_seconds: float, target_shots: int) -> None:
+    """Give every scene a 'budget' {seconds, shots}. Scene seconds come from the planner or the brief's timecodes,
+    rescaled to the target; shot counts are split in proportion (largest remainder, at least one per scene)."""
+    if not scenes or (not target_seconds and not target_shots):
+        return
+    raw = []
+    for sc in scenes:
+        sec = float(sc.get("seconds") or 0) or _timecode_seconds(" ".join([sc.get("summary", "")] + list(sc.get("beats") or [])))
+        raw.append(max(sec, 0.0))
+    if not any(raw):
+        raw = [1.0] * len(scenes)
+    raw = [r or (sum(raw) / max(1, sum(1 for x in raw if x))) for r in raw]
+    total = sum(raw)
+    secs = [r / total * target_seconds for r in raw] if target_seconds else raw
+    given = [int(sc.get("shot_count") or 0) for sc in scenes]
+    if target_shots:
+        if sum(given) == target_shots and all(given):
+            counts = given
+        else:
+            n = max(target_shots, len(scenes))
+            share = [s_ / sum(secs) * n for s_ in secs]
+            counts = [max(1, math.floor(x)) for x in share]
+            order = sorted(range(len(scenes)), key=lambda i: share[i] - math.floor(share[i]), reverse=True)
+            k = 0
+            while sum(counts) < n and order:
+                counts[order[k % len(order)]] += 1
+                k += 1
+            while sum(counts) > n and max(counts) > 1:
+                counts[counts.index(max(counts))] -= 1
+    else:
+        counts = [max(1, math.ceil(s_ / 2.5)) for s_ in secs]     # no count given: about one shot per 2.5 s at most
+    for sc, s_, k in zip(scenes, secs, counts):
+        sc["budget"] = {"seconds": round(s_, 2), "shots": int(k)}
+
+
+def fit_durations(shots: list[dict], scenes: list[dict], b: dict, max_seconds: float) -> None:
+    """Scale each scene's free action time so its shots fill the scene's budgeted seconds. Speech time and
+    locked durations are kept; only action_seconds moves, so later re-computes give the same length."""
+    budgets = {sc["id"]: (sc.get("budget") or {}).get("seconds") for sc in scenes}
+    for scene_id, target in budgets.items():
+        if not target:
+            continue
+        group = [sh for sh in shots if sh.get("scene_id") == scene_id]
+        free = [sh for sh in group if not sh.get("duration_locked")]
+        if not free:
+            continue
+        fixed = sum(float(sh.get("duration_s") or 0) for sh in group if sh.get("duration_locked"))
+        speech = sum(speech_seconds(sh, b) + 0.5 for sh in free)
+        old_action = sum(float(sh.get("action_seconds") or 0) for sh in free)
+        room = max(target - fixed - speech, 0.0)
+        for sh in free:      # keep the planner's relative pacing: a long beat stays longer than a glance
+            sh["min_seconds"] = BUDGET_MIN_SHOT_SECONDS
+            weight = (float(sh.get("action_seconds") or 0) / old_action) if old_action > 0 else 1 / len(free)
+            sh["action_seconds"] = round(room * weight, 2)
+            sh["duration_s"] = compute_duration(sh, b, max_seconds)
+
+
+def plan_check(budget: dict, shots: list[dict]) -> dict:
+    """How the plan compares with what the brief asked for; 'ok' is False when it runs long or has too many shots."""
+    seconds, count = runtime_seconds(shots), len(shots)
+    target_s, target_n = float(budget.get("seconds") or 0), int(budget.get("shots") or 0)
+    problems = []
+    if target_s and seconds > target_s * (1 + BUDGET_TOLERANCE):
+        problems.append(f"runs {seconds:.1f}s, the brief asks for {target_s:.0f}s")
+    if target_n and count > math.ceil(target_n * (1 + BUDGET_TOLERANCE)):
+        problems.append(f"has {count} shots, the brief asks for {target_n}")
+    return {"target_seconds": target_s, "target_shots": target_n, "planned_seconds": seconds,
+            "planned_shots": count, "ok": not problems,
+            "message": ("Plan matches the brief: " if not problems else "Plan is off the brief: ")
+            + (", ".join(problems) if problems else f"{count} shots, {seconds:.1f}s.")}
+
+
 TRANSITION_RULES = (
     "Geography: when a character leaves one location and appears in a different one, end the earlier scene "
     "with a clear exit beat (they cross to the door, leave) and open the later scene with an arrival or travel beat."
 )
 
 
-def plan_scenes(s: dict, b: dict, story: str, reference_mode: bool = False) -> list[dict]:
+BUDGET_RULES = (
+    "Runtime: if the brief states a total length or a number of shots, report them in target_runtime_seconds "
+    "and target_shot_count, and give every scene its seconds and shot_count so the scenes add up to exactly those "
+    "totals (use the brief's own timings when it gives them). These are hard limits: never add scenes, moments or "
+    "travel the brief does not ask for; one montage moment is one scene. "
+)
+
+
+def plan_scenes(s: dict, b: dict, story: str, reference_mode: bool = False) -> tuple[list[dict], dict]:
+    """Scenes plus the runtime/shot targets the planner read from the brief ({seconds, shots}, 0 = none)."""
     if not b["locations"]:
         raise ValueError("Add at least one location to the bible first (or use 'Draft bible from story').")
     data = llm.chat(
         s, "planner",
         "You break stories into film scenes. A new scene starts when the location or time changes. "
-        "Copy dialogue word for word from the story. Use only the given character and location ids. " +
+        "Copy dialogue word for word from the story. Use only the given character and location ids. " + BUDGET_RULES +
         ("This is source-video reconstruction. Use only actions, people, places and dialogue explicitly supported "
          "by the timestamped observations. Do not invent entrances, exits, travel, transition scenes, reactions, "
          "props or dialogue. Preserve the source cut order, including abrupt cuts. Mark uncertain details in notes. "
@@ -137,7 +304,12 @@ def plan_scenes(s: dict, b: dict, story: str, reference_mode: bool = False) -> l
         scenes.append(sc)
     if not scenes:
         raise ValueError("The planner returned no scenes. Try a longer story or another model.")
-    return scenes
+    try:
+        targets = {"seconds": max(0.0, float(data.get("target_runtime_seconds") or 0)),
+                   "shots": max(0, int(data.get("target_shot_count") or 0))}
+    except (TypeError, ValueError):
+        targets = {"seconds": 0.0, "shots": 0}
+    return scenes, targets
 
 
 # ── Bridge pass: how did they get there? ────────────────────────────────
@@ -233,7 +405,7 @@ def bridge_scenes(s: dict, sid: str, b: dict, scenes: list[dict], log=print) -> 
             if existing:
                 lid = existing["id"]
             else:
-                tod = (data.get("time_of_day") or a.get("time_of_day") or "day").strip().lower() or "day"
+                tod = prompts.canonical_time(data.get("time_of_day") or a.get("time_of_day") or "") or "day"
                 loc = store.new_location(name, description=data.get("new_location_description", ""),
                                          variants={tod: ""}, draft=True)
                 saved = store.save_location(sid, loc, bump=False)
@@ -264,14 +436,21 @@ def _shot_schema(b: dict, scene: dict) -> dict:
             "characters": {"type": "array", "items": {"type": "object", "properties": {
                 "id": _ids_schema(cids), "position": {"type": "string", "enum": POSITIONS}},
                 "required": ["id", "position"]}},
-            "action": {"type": "string", "description": "one main visible action"},
+            "action": {"type": "string", "description": "one main visible action; include linked @character and @location mentions inline in the action; do not append Cast:/Location: metadata; do not use camera-facing portrait posing as a default"},
+            "performances": {"type": "array", "description": "one explicit physical pose, body orientation and eyeline for every character in this shot's cast", "items": {
+                "type": "object", "properties": {
+                    "character": _ids_schema(cids),
+                    "pose": {"type": "string", "description": "specific visible stance, arm/hand position, gesture and prop interaction for this character in this exact moment"},
+                    "facing": {"type": "string", "description": "where the torso and head are physically turned, in relation to the other people, prop, or movement"},
+                    "gaze_target": {"type": "string", "description": "specific person, prop, path, or offscreen point the eyes focus on; use camera only when the story explicitly calls for direct address, a selfie, or a photo"}},
+                "required": ["character", "pose", "facing", "gaze_target"]}},
             "dialogue": {"type": "array", "items": {"type": "object", "properties": {
                 "speaker": _ids_schema(cids), "line": {"type": "string"},
                 "emotion": {"type": "string", "description": "acting direction for the voice, 3-8 words, e.g. thrilled, shouting with joy"}}, "required": ["speaker", "line"]}},
             "sound": {"type": "string"},
             "action_seconds": {"type": "number", "description": "seconds of action besides speech, 1-6"},
             "continuous_with_previous": {"type": "boolean"},
-        }, "required": ["framing", "camera", "characters", "action", "dialogue", "action_seconds"]}}},
+        }, "required": ["framing", "camera", "characters", "action", "performances", "dialogue", "action_seconds"]}}},
         "required": ["shots"],
     }
 
@@ -302,10 +481,32 @@ SHOT_CONTINUITY_RULES = (
 )
 
 
+def _budget_brief(scene: dict) -> str:
+    budget = scene.get("budget") or {}
+    if not budget.get("shots"):
+        return ""
+    k, secs = int(budget["shots"]), float(budget.get("seconds") or 0)
+    exact = "exactly" if scene.get("shot_count") else "at most"
+    return (f"\nBUDGET (hard limit from the brief): write {exact} {k} shot{'s' if k != 1 else ''}"
+            + (f" for about {secs:.1f} seconds on screen in total; set action_seconds so the shots add up to that"
+               if secs else "")
+            + ". Merge beats into fewer shots rather than exceeding it.")
+
+
 def plan_shots(s: dict, b: dict, scene: dict, prev: dict | None = None, nxt: dict | None = None,
                reference_mode: bool = False) -> list[dict]:
     rules = (
         "Rules: one main action per shot; at most two speaking characters in frame; "
+        "for every character listed in a shot, provide exactly one performance entry with a concrete physical pose, "
+        "body/head facing and a specific gaze target. Describe each person's own stance, arm and hand positions, "
+        "gesture and prop interaction so the image model can show what each one is doing. In a multi-person action, "
+        "state every person's action separately and keep each visible action readable. Choose the scene partner during "
+        "an interaction, the prop during a prop action, or "
+        "the path or focal point during movement. No one looks into the camera unless the story explicitly asks "
+        "for direct address, a selfie or a photo; never leave eyelines implied or use generic 'looks forward'. "
+        "The action text must also state the visible beat in present tense, not merely summarize intention. "
+        "Include each cast member and the assigned location as inline @mentions at the point they appear in the action. "
+        "Never append a trailing Cast: or Location: list. "
         "split long dialogue across shots so no shot has more than about 20 words; "
         "open the scene with a wider shot; keep each character on the same side of frame within the scene; "
         "set continuous_with_previous only when the action flows across the cut. "
@@ -322,30 +523,89 @@ def plan_shots(s: dict, b: dict, scene: dict, prev: dict | None = None, nxt: dic
          "timestamps leak into this shot. " if reference_mode else "") +
         ("" if reference_mode else SHOT_CONTINUITY_RULES)
     )
-    data = llm.chat(
-        s, "planner",
-        "You are a film director writing a shot list. " + rules,
-        f"{_bible_brief(b)}\n\nSCENE {scene['id']} at {scene.get('location_id')} ({scene.get('time_of_day', '')}):\n"
-        f"Summary: {scene.get('summary', '')}\nCharacters: {scene.get('characters')}\n"
-        f"Beats: {scene.get('beats')}\nDialogue: {scene.get('dialogue')}"
-        + (f"\nThis is a transition scene." if scene.get("transition") else "")
-        + _neighbour_brief(prev, nxt),
-        _shot_schema(b, scene), temperature=0.6)
+    user = (f"{_bible_brief(b)}\n\nSCENE {scene['id']} at {scene.get('location_id')} ({scene.get('time_of_day', '')}):\n"
+            f"Summary: {scene.get('summary', '')}\nCharacters: {scene.get('characters')}\n"
+            f"Beats: {scene.get('beats')}\nDialogue: {scene.get('dialogue')}"
+            + (f"\nThis is a transition scene." if scene.get("transition") else "")
+            + _neighbour_brief(prev, nxt) + _budget_brief(scene)
+            + (f"\nDIRECTOR NOTE for this scene (follow it): {scene['director_note']}" if scene.get("director_note") else ""))
+    system = "You are a film director writing a shot list. " + rules
+    data = llm.chat(s, "planner", system, user, _shot_schema(b, scene), temperature=0.6)
+    cap = int((scene.get("budget") or {}).get("shots") or 0)
+    if cap and len(data.get("shots") or []) > cap:      # one corrective pass; merge instead of dropping beats
+        data = llm.chat(s, "planner", system,
+                        user + f"\nYour previous answer had {len(data['shots'])} shots. Return at most {cap}, "
+                               "merging beats; keep every dialogue line.",
+                        _shot_schema(b, scene), temperature=0.4)
     outfits = {c["id"]: c.get("outfit") for c in scene.get("characters", [])}
     shots = []
     for i, sh in enumerate(data.get("shots", []), 1):
         store.normalize_cast(b["characters"], sh)
         for ch in sh.get("characters", []):
             ch["outfit"] = _match_outfit(b, ch["id"], outfits.get(ch["id"]))
+        action = _shot_action_with_performance(sh, b, scene)
         shots.append(new_shot(
             scene_id=scene["id"], id=f"{scene['id']}_SH{i:02d}",
             location_id=scene.get("location_id"), time_of_day=_match_tod(b, scene),
             framing=sh.get("framing", "medium"), camera=sh.get("camera", ""),
-            characters=sh.get("characters", []), action=sh.get("action", ""),
+            characters=sh.get("characters", []), action=action,
             dialogue=[d for d in sh.get("dialogue", []) if d.get("line", "").strip()],
             sound=sh.get("sound", ""), action_seconds=float(sh.get("action_seconds") or 2),
-            start_mode="chain" if sh.get("continuous_with_previous") and i > 1 else "new"))
+            # A chained shot never gets its own reference-built frame (it starts from the previous take's last
+            # frame), so identity drifts with every link. The planner only records the hint; chaining stays a
+            # deliberate choice in the shot list.
+            flows_from_previous=bool(sh.get("continuous_with_previous")) and i > 1, start_mode="new"))
     return shots
+
+
+def _shot_action_with_performance(sh: dict, bible: dict, scene: dict | None = None) -> str:
+    """Persist model-produced eyelines in the action text consumed by every image backend."""
+    cast = sh.get("characters") or []
+    if not cast:
+        return str(sh.get("action") or "")
+    directions = {str(item.get("character")): item for item in (sh.get("performances") or [])
+                  if isinstance(item, dict) and item.get("character")}
+    names = {str(cid): str(character.get("name") or cid)
+             for cid, character in (bible.get("characters") or {}).items()}
+    action = str(sh.get("action") or "").strip()
+    scene = scene or {}
+    source_cue = " ".join([
+        str(scene.get("summary") or ""),
+        " ".join(str(beat) for beat in (scene.get("beats") or [])),
+        " ".join(str(line.get("line") or "") for line in (scene.get("dialogue") or []) if isinstance(line, dict)),
+    ]).lower()
+    camera_allowed = bool(re.search(
+        r"\b(?:look(?:s|ing)?\s+(?:directly\s+)?(?:at|into)\s+(?:the\s+)?(?:camera|lens)|"
+        r"address(?:es|ing)?\s+(?:the\s+)?camera|speak(?:s|ing)?\s+(?:directly\s+)?to\s+(?:the\s+)?camera|"
+        r"direct-to-camera|selfie|pose\s+for\s+(?:a\s+)?photo)\b", source_cue))
+    interaction = bool(re.search(r"\b(look|gaze|watch|face|kiss|speak|talk|argue|confront|approach|embrace|hold hands)\w*\b", action, re.I))
+    moving = bool(re.search(r"\b(walk|run|enter|leave|exit|cross|move|approach|turn away|head toward)\w*\b", action, re.I))
+    directions_out = []
+    for i, role in enumerate(cast):
+        cid = str(role.get("id") or "")
+        name = names.get(cid, cid or "The character")
+        other = next((names.get(str(r.get("id") or ""), str(r.get("id") or ""))
+                      for r in cast if str(r.get("id") or "") != cid), "")
+        data = directions.get(cid, {})
+        facing = str(data.get("facing") or "").strip()
+        target = str(data.get("gaze_target") or "").strip()
+        if not target or (re.search(r"\b(camera|lens|viewer)\b", target, re.I) and not camera_allowed):
+            target = other if other and interaction and not moving else (
+                "the path ahead" if moving else "the focal point of the action")
+        if not facing or (re.search(r"\b(camera|lens)\b", facing, re.I) and not camera_allowed):
+            facing = f"in a natural three-quarter turn toward {target}"
+        # Resolve character ids in the generated direction to the names shown in the prompt.
+        for other_id, other_name in names.items():
+            if other_id != cid:
+                target = re.sub(rf"(?<!\w){re.escape(other_id)}(?!\w)", other_name, target, flags=re.I)
+                facing = re.sub(rf"(?<!\w){re.escape(other_id)}(?!\w)", other_name, facing, flags=re.I)
+        pose = str(data.get("pose") or "").strip()
+        pose_text = f"{name}: {pose}; " if pose else ""
+        directions_out.append(f"{pose_text}{name} faces {facing} and looks at {target}")
+    if not directions_out:
+        return action
+    instruction = "Performance and eyelines: " + "; ".join(directions_out) + "."
+    return f"{action} {instruction}".strip()
 
 
 def _match_outfit(b, cid, outfit_text):
@@ -390,25 +650,41 @@ def new_shot(**fields) -> dict:
 
 # ── Durations ───────────────────────────────────────────────────────────
 
-def compute_duration(shot: dict, b: dict, max_seconds: float) -> float:
-    if shot.get("duration_locked") and shot.get("duration_s"):
-        return float(shot["duration_s"])
+MIN_SHOT_SECONDS = 2.0
+BUDGET_MIN_SHOT_SECONDS = 1.0      # a brief that times its cuts (1.2 s close-ups) may go below the usual floor
+
+
+def speech_seconds(shot: dict, b: dict) -> float:
     speech = 0.0
     for d in shot.get("dialogue", []) or []:
         c = store.find_character(b["characters"], d.get("speaker"))
         wpm = float(((c or {}).get("voice") or {}).get("wpm") or 140)
         words = len(re.findall(r"\w+", d.get("line", "")))
         speech += words / wpm * 60.0 + 0.3
-    total = speech + float(shot.get("action_seconds") or 0) + 0.5
-    return round(min(max(total, 2.0), max_seconds), 1)
+    return speech
 
 
-def plan_episode(s: dict, sid: str, story: str, log=print, reference_mode: bool = False) -> tuple[list, list]:
+def compute_duration(shot: dict, b: dict, max_seconds: float) -> float:
+    if shot.get("duration_locked") and shot.get("duration_s"):
+        return float(shot["duration_s"])
+    total = speech_seconds(shot, b) + float(shot.get("action_seconds") or 0) + 0.5
+    floor = float(shot.get("min_seconds") or MIN_SHOT_SECONDS)
+    return round(min(max(total, floor), max_seconds), 1)
+
+
+def plan_episode(s: dict, sid: str, story: str, log=print, reference_mode: bool = False) -> tuple[list, list, dict]:
+    """(scenes, shots, check): check compares the plan with the runtime / shot count the brief asks for."""
     b = store.bible(sid)
     log("Scene pass...")
-    scenes = plan_scenes(s, b, story, reference_mode=reference_mode)
+    scenes, read = plan_scenes(s, b, story, reference_mode=reference_mode)
+    stated = brief_budget(story)            # explicit numbers in the brief win over the model's reading
+    budget = {"seconds": stated["seconds"] or read["seconds"], "shots": stated["shots"] or read["shots"]}
     log(f"  {len(scenes)} scenes")
-    if s.get("plan_bridges", True) and not reference_mode:
+    if budget["seconds"] or budget["shots"]:
+        log(f"  budget from the brief: {budget['seconds'] or '?'}s, {budget['shots'] or 'any number of'} shots")
+        allocate_budget(scenes, budget["seconds"], budget["shots"])
+    elif s.get("plan_bridges", True) and not reference_mode:
+        # Bridge scenes add travel the brief did not ask for, so they are only offered without a stated budget.
         log("Bridge pass (how characters get from place to place)...")
         scenes = bridge_scenes(s, sid, b, scenes, log)
     shots = []
@@ -420,7 +696,76 @@ def plan_episode(s: dict, sid: str, story: str, log=print, reference_mode: bool 
         shots.extend(sc_shots)
     for sh in shots:
         sh["duration_s"] = compute_duration(sh, b, s["ltx"]["max_seconds"])
-    return scenes, shots
+    if budget["seconds"]:
+        fit_durations(shots, scenes, b, s["ltx"]["max_seconds"])
+    check = plan_check(budget, shots)
+    log(("✓ " if check["ok"] else "⚠ ") + check["message"])
+    return scenes, shots, check
+
+
+def add_entity_mentions(shots: list[dict], sid: str) -> list[dict]:
+    """Place linked @entity tokens inline in each generated shot action."""
+    bible = store.bible(sid)
+    token_re = re.compile(r"(?<![\w@])@([\w-]+)", re.UNICODE)
+    for shot in shots:
+        cast_entities, all_entities = [], []
+        for cast in shot.get("characters") or []:
+            entity = bible["characters"].get(cast.get("id") or "")
+            if entity:
+                cast_entities.append(entity)
+                all_entities.append(entity)
+        location = bible["locations"].get(shot.get("location_id") or "")
+        if location:
+            all_entities.append(location)
+
+        def token_for(entity):
+            name, entity_id = str(entity.get("name") or ""), str(entity.get("id") or "")
+            return name if name and re.fullmatch(r"[\w-]+", name, re.UNICODE) else entity_id
+
+        action = str(shot.get("action") or "").strip()
+        action = re.sub(r"(?:\s*\.?\s*)(?:Cast|Characters):\s*[^.\n]+", "", action, flags=re.I).strip()
+        action = re.sub(r"(?:\s*\.?\s*)Location:\s*@?[\w-]+", "", action, flags=re.I).strip()
+        cast_prefix = " and ".join("@" + token_for(entity) for entity in cast_entities if token_for(entity))
+        if cast_prefix:
+            while action.startswith(cast_prefix + ": "):
+                action = action[len(cast_prefix) + 2:].lstrip()
+        location_token = token_for(location) if location else ""
+        if location_token:
+            while re.match(rf"^At @{re.escape(location_token)},\s*", action, re.I):
+                action = re.sub(rf"^At @{re.escape(location_token)},\s*", "", action, count=1, flags=re.I)
+
+        existing = {match.group(1).casefold() for match in token_re.finditer(action)}
+        missing_cast, missing_location = [], False
+        for entity in sorted(all_entities, key=lambda item: len(str(item.get("name") or "")), reverse=True):
+            token = token_for(entity)
+            if not token or token.casefold() in existing:
+                continue
+            aliases = sorted({str(entity.get("name") or ""), str(entity.get("id") or "")} - {""},
+                             key=len, reverse=True)
+            found = False
+            for alias in aliases:
+                match = re.search(rf"(?<![\w@]){re.escape(alias)}(?![\w])", action, re.I | re.UNICODE)
+                if match:
+                    action = action[:match.start()] + "@" + token + action[match.end():]
+                    existing.add(token.casefold())
+                    found = True
+                    break
+            if not found:
+                if location and entity.get("id") == location.get("id"):
+                    missing_location = True
+                elif cast_entities:
+                    missing_cast.append("@" + token)
+        if missing_cast:
+            cast_names = " and ".join(dict.fromkeys(missing_cast))
+            plural_start = re.match(r"^(?:they|both|the couple|the pair)\b", action, re.I)
+            if plural_start:
+                action = cast_names + action[plural_start.end():]
+            else:
+                action = f"{cast_names}: {action}" if action else cast_names
+        if missing_location:
+            action = f"At @{location_token}, {action[:1].lower() + action[1:] if action else 'the scene begins'}"
+        shot["action"] = action
+    return shots
 
 
 def replan_scene(s: dict, sid: str, scene: dict, scenes: list[dict] | None = None) -> list[dict]:
@@ -449,11 +794,20 @@ def estimate_render_seconds(shots: list[dict], spf: dict, takes: int, default_sp
 
 
 
+def chain_ok(prev: dict | None, shot: dict) -> bool:
+    """A chained shot starts from the previous take's last frame: only valid when that shot is in the same scene
+    and the same place (a chain across a location change would carry the old room into the new one)."""
+    return bool(prev) and prev.get("scene_id") == shot.get("scene_id") and \
+        (prev.get("location_id") or "") == (shot.get("location_id") or "")
+
+
 def assign_continuity(shots: list[dict]) -> list[dict]:
     """Film-coverage continuity: one master per scene, closer shots punched in from it,
     returns to the master angle reuse it, continuous action chains. Locked shots are left alone."""
     master_of: dict[str, dict] = {}
+    prev = None
     for sh in sorted(shots, key=lambda x: x.get("order", 0)):
+        before, prev = prev, sh
         if sh.get("frame", {}).get("locked"):
             continue
         scene = sh.get("scene_id") or ""
@@ -466,7 +820,9 @@ def assign_continuity(shots: list[dict]) -> list[dict]:
                 master_of[scene] = sh           # punch in on: the first shot WITH characters is (as frames expect)
             continue
         if sh.get("start_mode") == "chain":
-            continue
+            if chain_ok(before, sh):
+                continue                        # a chain the user chose, inside one scene and place
+            sh["start_mode"] = "new"
         if not has_chars:
             sh["start_mode"] = "new"            # inserts / cutaways
         elif framing in WIDE_FRAMINGS:
@@ -478,24 +834,7 @@ def assign_continuity(shots: list[dict]) -> list[dict]:
     return shots
 
 
-# ── Dialogue blocking: two-shot, then over-the-shoulder per turn ─────────
-
-def _look(b, cid, outfit):
-    c = store.find_character(b["characters"], cid) or {"name": cid}
-    wear = (c.get("outfits") or {}).get(outfit) or next(iter((c.get("outfits") or {"": ""}).values()), "")
-    return c, f"{c.get('name', cid)} (exact face from the reference photo), {c.get('appearance', '')}, wearing {wear}".strip()
-
-
-def _turns(lines):
-    """Consecutive lines of one speaker are one turn."""
-    turns = []
-    for d in lines:
-        if turns and turns[-1][0] == d.get("speaker"):
-            turns[-1][1].append(d)
-        else:
-            turns.append((d.get("speaker"), [d]))
-    return turns
-
+# ── Setting text for image prompts ───────────────────────────────────────
 
 _TEXTY = re.compile(r"\b(letter(ing|s)?|signs?|signage|menu|chalkboard|poster|logo|label|written|words?|neon)\b", re.I)
 
@@ -517,58 +856,3 @@ def setting_text(b, loc, time_of_day):
     return out
 
 
-def dialogue_blocking(episode, b, scene_id, sides=None):
-    """Shots for a two-person dialogue scene the way it is usually shot: an opening two-shot that sets the geography,
-    then one over-the-shoulder shot per turn on the speaker (the listener's shoulder in the foreground), every OTS on
-    one speaker sharing one frame. Dialogue shots use InfiniteTalk (the mouth follows the voice). Returns new shots; the
-    scene's old shots are the caller's to replace."""
-    old = [s for s in sorted(episode["shots"], key=lambda x: x.get("order", 0)) if s.get("scene_id") == scene_id]
-    lines = [dict(d) for s in old for d in s.get("dialogue") or [] if (d.get("line") or "").strip()]
-    cast = []
-    for s in old:
-        for ch in s.get("characters", []):
-            if ch["id"] not in [c["id"] for c in cast]:
-                cast.append(dict(ch))
-    if len(cast) != 2:
-        raise ValueError(f"{scene_id}: dialogue blocking is for two people (found {len(cast)})")
-    side = dict(sides or {})
-    for s in [x for x in episode["shots"] if len(x.get("characters", [])) == 2]:
-        for ch in s["characters"]:
-            if ch.get("position") in ("left", "right"):
-                side.setdefault(ch["id"], ch["position"])
-    side.setdefault(cast[0]["id"], "left"); side.setdefault(cast[1]["id"], "left" if side[cast[0]["id"]] == "right" else "right")
-    loc = b["locations"].get(old[0].get("location_id") or "") or {}
-    where = setting_text(b, loc, old[0].get("time_of_day"))
-    tail = ("No text, no letters, no signs anywhere. " + ((b.get("style") or {}).get("grade") or "") +
-            ". Photorealistic premium cinematic drama, shallow depth of field, subtle film grain.")
-    look = {c["id"]: _look(b, c["id"], c.get("outfit")) for c in cast}
-    first = lambda cid: (look[cid][0].get("name") or cid).split()[0]
-    pos = lambda: [{"id": c["id"], "position": side[c["id"]], "outfit": c.get("outfit", "default")} for c in cast]
-    base = dict(scene_id=scene_id, location_id=old[0].get("location_id"), time_of_day=old[0].get("time_of_day"),
-                frame_source="qwen_2511", engine="ltx_lipsync")
-    a, c2 = cast[0]["id"], cast[1]["id"]
-    shots = [new_shot(id=f"{scene_id}_TS01", framing="two-shot", camera="static, eye level", characters=pos(),
-                      dialogue=[], duration_s=3.0, duration_locked=True, action_seconds=3.0,
-                      action=(f"{first(a)} and {first(c2)} face each other across the room; nobody walks, nobody enters "
-                              "or leaves; only small natural movements."),
-                      image_prompt_override=(f"Vertical two-shot, eye level, static camera. Exactly two people in the whole picture, nobody else anywhere. "
-                          f"{side[a].upper()}: {look[a][1]}, three-quarter profile turned toward frame {side[c2]}. "
-                          f"{side[c2].upper()}: {look[c2][1]}, three-quarter profile turned toward frame {side[a]}. They "
-                          f"look at each other. Both faces clearly visible. Setting: {where}. {tail}"), **base)]
-    owner = {}
-    for n, (spk, said) in enumerate(_turns(lines), 1):
-        other = c2 if spk == a else a
-        sid_ = f"{scene_id}_OT{n:02d}"
-        shots.append(new_shot(
-            id=sid_, framing="over-the-shoulder", camera=f"static, eye level, over {first(other)}'s shoulder",
-            characters=pos(), dialogue=said, action_seconds=0.8, frame_from=owner.get(spk, ""), face=spk,
-            action=(f"Over {first(other)}'s shoulder: {first(spk)} speaks to {first(other)}. {first(other)}, seen from "
-                    "behind as a soft shoulder in the foreground, does not move. Nobody walks, enters or leaves."),
-            image_prompt_override=(f"Vertical over-the-shoulder shot, eye level. In the {side[other].upper()} foreground, "
-                f"out of focus and large, the back of the head and shoulder of {look[other][1]}, seen from behind. Facing "
-                f"three-quarters toward the camera in the {side[spk]}-centre of the frame, sharp, from the chest up: "
-                f"{look[spk][1]}, looking at {first(other)} toward frame {side[other]}, never into the lens. A candid film "
-                f"still; the reference photos give only the faces, not the pose or gaze. Setting: {where}. {tail}"),
-            **{**base, "engine": "infinitetalk"}))
-        owner.setdefault(spk, sid_)
-    return shots

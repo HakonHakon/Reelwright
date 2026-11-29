@@ -1,6 +1,7 @@
 """Single-GPU job queue and the job implementations for every stage."""
 
 import copy
+import hashlib
 import json
 import math
 import os
@@ -11,11 +12,13 @@ import threading
 import time
 import traceback
 import uuid
+
+from PIL import Image
 from collections import deque
 from contextlib import nullcontext
 
 from . import comfy as comfy_mod
-from . import blocking, claude_bridge, cloud, higgsfield, llm, media, planner, prompts, store, workflows, providers, lipsync_engine, lipsync, blender
+from . import blocking, claude_bridge, elements, cloud, higgsfield, llm, media, planner, prompts, store, workflows, providers, lipsync_engine, lipsync, openart, openart_mcp, openart_images
 from . import settings as settings_mod
 
 
@@ -30,15 +33,30 @@ class Job:
         self.status = "queued"
         self.log: list[str] = []
         self.progress = [0, 0]
+        self.phase = ""
+        self.phase_progress = None
         self.created = time.time()
         self.started = self.finished = None
         self.error = ""
         self.cancel_flag = False
+        self.log_path = ""          # set for queued jobs: the full log is also kept on disk
 
     def say(self, msg: str):
         line = f"{time.strftime('%H:%M:%S')} {msg}"
         self.log.append(line)
         del self.log[:-400]
+        if self.log_path:
+            try:
+                with open(self.log_path, "a", encoding="utf-8") as f:
+                    f.write(line + "\n")
+            except OSError:
+                pass
+
+    def activity(self, message: str, fraction: float | None = None):
+        """Expose the current remote generation phase in the jobs drawer."""
+        self.phase = message
+        self.phase_progress = max(0.0, min(1.0, float(fraction))) if fraction is not None else None
+        self.say(message)
 
     def check(self):
         if self.cancel_flag:
@@ -47,26 +65,85 @@ class Job:
     def public(self) -> dict:
         return {"id": self.id, "kind": self.kind, "title": self.title, "status": self.status,
                 "progress": self.progress, "error": self.error, "log": self.log[-60:],
+                "phase": self.phase, "phase_progress": self.phase_progress,
                 "created": self.created, "started": self.started, "finished": self.finished,
                 "params": {k: v for k, v in self.params.items() if isinstance(v, (str, int, float, bool, list))}}
 
 
+HISTORY_LIMIT = 200
+
+
+def _history_path() -> str:
+    return os.path.join(settings_mod.DATA_ROOT, "jobs", "history.json")
+
+
+def job_log_dir() -> str:
+    return os.path.join(settings_mod.DATA_ROOT, "logs", "jobs")
+
+
 class Queue:
+    """One GPU, one worker: jobs run in order. Every job's state is also written to disk, so the Activity list
+    survives a restart; a job that was queued or running when the server stopped shows as interrupted."""
+
     def __init__(self):
         self.jobs: dict[str, Job] = {}
         self.order: deque[str] = deque(maxlen=200)
         self.pending: deque[Job] = deque()
         self.cv = threading.Condition()
         self.current: Job | None = None
+        self._disk = threading.Lock()
         threading.Thread(target=self._worker, daemon=True, name="studio-worker").start()
+
+    def _read_history(self) -> list[dict]:
+        try:
+            with open(_history_path(), encoding="utf-8") as f:
+                data = json.load(f)
+            return data if isinstance(data, list) else []
+        except (OSError, ValueError):
+            return []
+
+    def _persist(self, job: Job) -> None:
+        record = job.public()
+        record["log"] = record["log"][-20:]
+        record["log_file"] = job.log_path
+        with self._disk:
+            rows = [r for r in self._read_history() if r.get("id") != job.id] + [record]
+            rows = rows[-HISTORY_LIMIT:]
+            try:
+                os.makedirs(os.path.dirname(_history_path()), exist_ok=True)
+                tmp = _history_path() + f".{uuid.uuid4().hex}.tmp"
+                with open(tmp, "w", encoding="utf-8") as f:
+                    json.dump(rows, f)
+                os.replace(tmp, _history_path())
+            except OSError:
+                pass
+
+    def history(self) -> list[dict]:
+        """Jobs from earlier server runs (not in memory); unfinished ones are reported as interrupted."""
+        out = []
+        for row in self._read_history():
+            if row.get("id") in self.jobs:
+                continue
+            if row.get("status") in ("queued", "running"):
+                row = {**row, "status": "interrupted",
+                       "error": "The studio stopped while this job was " + row["status"] + ". Start it again; "
+                                "finished parts (frames, takes, paid OpenArt videos) are kept."}
+            out.append(row)
+        return out
 
     def submit(self, kind: str, title: str, fn, **params) -> Job:
         job = Job(kind, title, fn, params)
+        try:
+            os.makedirs(job_log_dir(), exist_ok=True)
+            job.log_path = os.path.join(job_log_dir(), f"{time.strftime('%Y%m%d-%H%M%S')}_{job.id}.log")
+        except OSError:
+            job.log_path = ""
         with self.cv:
             self.jobs[job.id] = job
             self.order.append(job.id)
             self.pending.append(job)
             self.cv.notify()
+        self._persist(job)
         return job
 
     def cancel(self, job_id: str) -> bool:
@@ -78,10 +155,13 @@ class Queue:
             if job in self.pending:
                 self.pending.remove(job)
                 job.status = "cancelled"
+        self._persist(job)
         return True
 
     def list(self) -> list[dict]:
-        return [self.jobs[i].public() for i in reversed(self.order) if i in self.jobs]
+        live = [self.jobs[i].public() for i in reversed(self.order) if i in self.jobs]
+        past = sorted(self.history(), key=lambda r: r.get("created") or 0, reverse=True)
+        return (live + past)[:HISTORY_LIMIT]
 
     @staticmethod
     def _update_assistant_status(job: Job, status: str, error: str = "") -> None:
@@ -110,6 +190,7 @@ class Queue:
                 job = self.pending.popleft()
             self.current = job
             job.status, job.started = "running", time.time()
+            self._persist(job)
             try:
                 job.fn(job, **job.params)
                 job.status = "done"
@@ -125,6 +206,7 @@ class Queue:
             finally:
                 job.finished = time.time()
                 self.current = None
+                self._persist(job)
 
 
 QUEUE = Queue()
@@ -222,6 +304,34 @@ def _character_refs(sh, b) -> list[tuple[dict, str]]:
 
 
 _FACE_SIZE: dict = {}
+_REFERENCE_DIGEST: dict = {}
+
+
+def _reference_digest(rel: str) -> str:
+    path = store.abs_media(rel)
+    stat = os.stat(path)
+    key = (path, stat.st_mtime_ns, stat.st_size)
+    if key not in _REFERENCE_DIGEST:
+        digest = hashlib.sha256()
+        with open(path, "rb") as source:
+            for block in iter(lambda: source.read(1024 * 1024), b""):
+                digest.update(block)
+        _REFERENCE_DIGEST[key] = digest.hexdigest()
+    return _REFERENCE_DIGEST[key]
+
+
+def _validate_distinct_character_refs(entries: list[tuple[dict, str]]) -> None:
+    """Reject an identical photo assigned to different cast members before it can confuse identity mapping."""
+    owners = {}
+    for character, rel in entries:
+        digest = _reference_digest(rel)
+        previous = owners.get(digest)
+        if previous and previous[0] != character.get("id"):
+            raise ValueError(
+                f"The same reference photo is assigned to both {previous[1]} and {character.get('name') or character.get('id')}. "
+                "Remove it from the wrong character's References before generating."
+            )
+        owners[digest] = (character.get("id"), character.get("name") or character.get("id"))
 
 
 def _face_size(rel: str) -> int:
@@ -354,7 +464,7 @@ def _identity_check(path: str, sh, b) -> dict:
     a second, smaller copy) or more faces than the cast is a fail; ranks the rest by likeness to the photos."""
     from . import detect
     cast = [c for c, _ in prompts.characters_in(sh, b)]
-    refs = {c["id"]: [store.abs_media(r) for r in c.get("refs") or []] for c in cast}
+    refs = {character["id"]: [store.abs_media(rel)] for character, rel in _character_refs(sh, b)}
     try:
         measured = detect.analyze(path, refs)
     except Exception as exc:
@@ -372,11 +482,19 @@ def _identity_check(path: str, sh, b) -> dict:
             critical.append(f"detector: {names[cid]} appears {owners.count(cid)} times")
     if len(measured["faces"]) > len(cast):
         critical.append(f"detector: {len(measured['faces'])} faces, the shot has {len(cast)} people")
-    vals = [v for v in best.values() if v > 0]
+    per_character = {c["id"]: max((face["sims"].get(c["id"], 0) for face in measured["faces"]), default=0)
+                     for c in cast if c["id"] in refs}
+    low_identity = [f"detector: {names[cid]} does not sufficiently resemble its reference "
+                    f"(best similarity {score:.2f}; expected at least {detect.RESEMBLES:.2f})"
+                    for cid, score in per_character.items() if score < detect.RESEMBLES]
+    vals = [v for v in per_character.values() if v > 0]
     # A face-identity detector cannot establish eyeline. Leave gaze unverified so
     # these candidates cannot be auto-selected before a composition check.
-    return {"matches": not critical, "score": max(0, 10 - 4 * len(critical)), "looks_at_camera": None,
-            "camera_gaze_allowed": False, "issues": critical + ["(minor) camera gaze not checked"], "critical": critical,
+    return {"matches": not critical, "score": max(0, 10 - 4 * len(critical) - 3 * len(low_identity)),
+            "looks_at_camera": None, "camera_gaze_allowed": False,
+            "issues": critical + low_identity + ["(minor) camera gaze not checked"], "critical": critical,
+            "identity_match": not low_identity,
+            "identity_similarity": {cid: round(score, 3) for cid, score in per_character.items()},
             "resemblance": round(sum(vals) / len(vals), 3) if vals else None, "detector": measured}
 
 
@@ -399,14 +517,15 @@ def qwen2511_prompt(sh, b, refs) -> str:
                      "each appears once. Reference images supply identity only, not additional people or panels. "
                      "Do not reproduce reference portraits, inset photos, duplicates or reflected copies.")
     lines.append("Create a brand-new cinematic film still: one single continuous image, not a collage or split screen. "
-                 "Preserve every subject's exact identity and distinguishing design from its mapped reference: for "
+                 "Each mapped reference is the sole identity source for its named character. Preserve that person's "
+                 "exact identity; if written appearance details conflict with the photo, follow the photo. For "
                  "people, retain the face, age, hair and skin tone; for animated or nonhuman characters, retain the "
                  "species, silhouette, proportions, colors, materials and distinctive features. Do not humanize or "
                  "redesign animated or nonhuman characters. Each subject appears exactly once in a new pose; do not "
                  "copy a reference photo's pose, framing or background. Follow the scene's framing, lighting and "
                  "clothes exactly. No microphone unless the scene names one.")
     lines.append("Scene:")
-    scene = prompts.image_prompt(sh, b)
+    scene = prompts.image_prompt(sh, b, reference_ids={c["id"] for c, _ in refs})
     for c, ch in prompts.characters_in(sh, b):
         outfit = (c.get("outfits") or {}).get(ch.get("outfit") or c.get("default_outfit") or "default", "")
         if outfit:
@@ -439,6 +558,7 @@ def _character_views(c: dict, ch: dict, close: bool) -> list[str]:
     outfit_ref = (c.get("outfit_refs") or {}).get(outfit)
     outfit_ref = outfit_ref if outfit_ref and os.path.exists(store.abs_media(outfit_ref)) else None
     view_of = {x.get("file"): x.get("view") or "photo" for x in (c.get("sheet") or []) if x.get("file")}
+    view_of.update({rel: view for rel, view in (c.get("ref_views") or {}).items() if view})
     pool = [r for r in (c.get("refs") or []) if r and os.path.exists(store.abs_media(r))]
     if not pool and not outfit_ref:
         pool = [r for r in view_of if os.path.exists(store.abs_media(r))]
@@ -485,6 +605,7 @@ def _cloud_refs(s, sid, sh, b, max_refs: int, want_plate: bool):
     cap = max(1, int(cfg.get("per_character", 3)))
     close = (sh.get("framing") or "").lower() in prompts.CLOSE_FRAMINGS
     people = [(c, v) for c, ch in prompts.characters_in(sh, b) if (v := _character_views(c, ch, close))]
+    _validate_distinct_character_refs([(character, rel) for character, views in people for rel in views])
     people = people[:max_refs]
     if mode == "single" or not people:
         groups = [(c, v[:1], "views") for c, v in people]
@@ -499,33 +620,51 @@ def _cloud_refs(s, sid, sh, b, max_refs: int, want_plate: bool):
     return groups, bool(want_plate) and used < max_refs
 
 
-def _refs_prompt(base: str, groups, has_plate: bool) -> str:
+def _refs_prompt(base: str, groups, has_plate: bool, mention_entities: bool = False) -> str:
     """Map cloud reference images to characters, followed by the shot's normal prompt.
     groups: [(name, image count, kind)] in upload order (a bare list of names means one image each)."""
     groups = [g if isinstance(g, tuple) else (g, 1, "views") for g in groups]
     parts, i = [], 1
     for name, count, kind in groups:
+        referenced_name = f"@{name}" if mention_entities else name
         if kind == "turnaround":
-            parts.append(f"Image {i} is a reference sheet of {name}: several views of this one person side by side.")
+            parts.append(f"Image {i} is a reference sheet of {referenced_name}: several views of this one person side by side.")
         elif count == 1:
-            parts.append(f"Image {i} is {name}.")
+            parts.append(f"Image {i} is {referenced_name}.")
         else:
-            parts.append(f"Images {i}-{i + count - 1} are {name}, the same person from different angles.")
+            parts.append(f"Images {i}-{i + count - 1} are {referenced_name}, the same person from different angles.")
         i += count
     if has_plate:
         parts.append(f"Image {i} is the room; keep this location.")
-    parts.append("Create a new picture of the following scene. Each person keeps the exact face, hair, skin tone "
-                 "and age of their reference images.")
+        parts.append("New scene. Each mapped photo is the identity source for that named person: preserve their face, "
+                     "age, hair and skin tone. If appearance text conflicts, follow the photo. Follow the prompt "
+                     "for pose, clothing, setting and action.")
     if any(count > 1 or kind == "turnaround" for _, count, kind in groups):
-        parts.append("Draw each person exactly once, in the pose the scene describes; never copy a reference "
-                     "image's pose, layout or background.")
+            parts.append("Show each person once, in the described pose; do not copy reference pose, layout or background.")
     return " ".join(parts) + " " + base
 
 
 def _render_images(job, s, c, source, prompt, seed, n, loras, prefix, init_image=None, denoise=1.0,
-                   ref_images=None, ref_files=None):
+                   ref_images=None, ref_files=None, openart_approval=None, shot_id="", sid="", eid="", aspect="16:9",
+                   image_options=None, ref_labels=None):
     """ComfyUI output items, or {"data": png bytes} items for the cloud sources (ref_files: local paths)."""
     w, h = s["image"]["width"], s["image"]["height"]
+    openart_source = openart_images.parse_source(source)
+    if openart_source:
+        engine, model = openart_source
+        n = 1
+        mode = "image2image" if ref_files else "text2image"
+        line = openart.authorize_generation(openart_approval, shot_id, model, int(n), engine)
+        try:
+            data = openart_images.generate(job, engine, model, mode, prompt, n, aspect, ref_files or [],
+                                           image_options, ref_labels)
+        except Exception:
+            for _ in range(int(n)):
+                openart.finish_generation(openart_approval, line, sid, eid, shot_id, "uncertain")
+            raise
+        for _ in data:
+            openart.finish_generation(openart_approval, line, sid, eid, shot_id, "complete")
+        return [{"data": item} for item in data]
     if cloud.is_image_source(source):
         neg = (s.get("_negative") or "").strip()
         full = prompt + (f" Avoid: {neg}." if neg else "")
@@ -647,15 +786,16 @@ def job_draft_bible(job, sid, story, model=""):
     job.say(f"Added {len(added['characters'])} characters, {len(added['locations'])} locations (marked draft).")
 
 
-def job_character_sheet(job, sid, cid, source="flux_lora"):
+def job_character_sheet(job, sid, cid, source="flux_lora", openart_approval=None, add_angles=False):
     s, c = _ctx()
-    if not cloud.is_image_source(source):
+    is_openart_image = openart_images.is_source(source)
+    if not cloud.is_image_source(source) and not is_openart_image:
         _gpu_prepare(job, s, c)
     b = store.bible(sid)
     ch = b["characters"][cid]
     # Cloud models keep the face of the character's first uploaded photo.
     refs = [r for r in (ch.get("refs") or [])[:1] if os.path.exists(store.abs_media(r))] \
-        if cloud.is_image_source(source) else []
+        if cloud.is_image_source(source) or is_openart_image else []
     loras = []
     if source == "flux_lora" and (ch.get("image_lora") or {}).get("name"):
         image_lora = ch["image_lora"]
@@ -663,7 +803,7 @@ def job_character_sheet(job, sid, cid, source="flux_lora"):
                   "model_family": image_lora.get("model_family", "flux1")}]
     out_dir = os.path.join(store.char_dir(sid, cid), "sheet")
     if source == "qwen_refs":
-        return _qwen_character_sheet(job, s, c, sid, ch, out_dir)
+        return _qwen_character_sheet(job, s, c, sid, ch, out_dir, add_angles=add_angles)
     views = prompts.character_sheet_prompts(ch, b)
     job.progress = [0, len(views)]
     new = []
@@ -674,7 +814,9 @@ def job_character_sheet(job, sid, cid, source="flux_lora"):
         if refs:
             prompt = f"Image 1 is {ch.get('name')}; keep exactly this person's face, hair, skin tone and age. " + prompt
         items = _render_images(job, s, c, source, prompt, seed, 1, loras, f"studio/{sid}/{cid}_{view}",
-                               ref_files=refs)
+                               ref_files=refs, openart_approval=openart_approval,
+                               shot_id=f"character:{cid}:{view}", sid=sid, eid=openart.ASSET_SCOPE_ID,
+                               aspect=b["style"].get("aspect") or "16:9")
         for p in _save_outputs(c, items, out_dir, f"{view}_"):
             new.append({"file": store.rel(p), "view": view, "seed": seed, "source": source})
         job.progress = [i + 1, len(views)]
@@ -684,28 +826,37 @@ def job_character_sheet(job, sid, cid, source="flux_lora"):
     job.say(f"Done: {len(new)} sheet images. Approve the good ones as references.")
 
 
-def _qwen_character_sheet(job, s, c, sid, ch, out_dir):
+def _qwen_character_sheet(job, s, c, sid, ch, out_dir, add_angles=False):
     """Local sheet FROM the character's photo: Qwen Image Edit redraws the same person in each view, so the sheet
     has the photo's face (text-only Z-Image/Flux sheets invent a new one). Each view is scored against the photo
     with the face detector; low scores are flagged rather than dropped (profiles score lower by nature)."""
     from . import detect
-    photo = next((r for r in (ch.get("refs") or []) if os.path.exists(store.abs_media(r))), None)
-    if not photo:
+    # Up to three of the character's own photos (Qwen Edit takes three inputs), front-facing ones first:
+    # more angles of the real face give every redrawn view more to hold on to than one photo does.
+    rank = {"front": 0, "photo": 1, "three_quarter": 2, "profile": 3, "full_body": 4}
+    sheet_files = {x.get("file") for x in ch.get("sheet") or []}
+    pool = [r for r in (ch.get("refs") or []) if os.path.exists(store.abs_media(r))]
+    own = [r for r in pool if r not in sheet_files] or pool          # real photos before earlier sheet views
+    photos = sorted(own, key=lambda r: rank.get(elements.ref_view(ch, r), 1))[:3]
+    if not photos:
         raise ValueError(f"{ch.get('name')}: upload a photo first - the local sheet is drawn from it.")
-    name = c.upload(store.abs_media(photo), f"studio_sheet_{uuid.uuid4().hex[:8]}{os.path.splitext(photo)[1]}")
-    views = prompts.qwen_sheet_prompts(ch)
+    photo = photos[0]
+    token = uuid.uuid4().hex[:8]
+    names = [c.upload(store.abs_media(r), f"studio_sheet_{token}_{i}{os.path.splitext(r)[1]}") for i, r in enumerate(photos)]
+    job.say(f"Drawing {ch.get('name')}'s sheet from {len(photos)} photo(s).")
+    views = prompts.qwen_sheet_prompts(ch, len(photos))
     job.progress = [0, len(views)]
     new = []
     for i, (view, prompt, (w, h)) in enumerate(views):
         job.check()
         seed = _seed()
         job.say(f"Rendering {view} from {os.path.basename(photo)} (Qwen Edit)...")
-        wf = workflows.qwen_edit_image(s, prompt, seed, w, h, 1, [name], f"studio/{sid}/{ch['id']}_{view}")
+        wf = workflows.qwen_edit_image(s, prompt, seed, w, h, 1, names, f"studio/{sid}/{ch['id']}_{view}")
         res = c.run(wf, cancel=lambda: job.cancel_flag)
         for p in _save_outputs(c, res["images"], out_dir, f"{view}_"):
-            entry = {"file": store.rel(p), "view": view, "seed": seed, "source": "qwen_edit", "from": photo}
+            entry = {"file": store.rel(p), "view": view, "seed": seed, "source": "qwen_edit", "from": photo, "from_photos": photos}
             try:
-                sims = [f["sims"].get(ch["id"], 0) for f in detect.analyze(p, {ch["id"]: [store.abs_media(photo)]})["faces"]]
+                sims = [f["sims"].get(ch["id"], 0) for f in detect.analyze(p, {ch["id"]: [store.abs_media(r) for r in photos]})["faces"]]
                 entry["likeness"] = round(max(sims), 3) if sims else None
             except Exception as exc:          # detector models missing offline: the sheet is still usable
                 job.say(f"  likeness not measured: {exc}")
@@ -720,34 +871,80 @@ def _qwen_character_sheet(job, s, c, sid, ch, out_dir):
     c.free()
     cur = store.get_character(sid, ch["id"])
     cur["sheet"] = (cur.get("sheet") or []) + new
-    store.save_character(sid, cur, bump=False)
+    added = []
+    if add_angles and not cur.get("locked"):
+        # The quote dialog's "Fix and continue": take the three-quarter and profile views that read as this person
+        # but are not a pasted copy of the photo, as references, so the frames queued after this job use them.
+        from . import detect
+        have = {elements.ref_view(cur, r) for r in elements.character_refs(cur)}
+        for entry in new:
+            likeness = entry.get("likeness")
+            if (entry["view"] in ("three_quarter", "profile") and entry["view"] not in have and likeness is not None
+                    and detect.RESEMBLES <= likeness < detect.PASTED):
+                cur["refs"] = (cur.get("refs") or []) + [entry["file"]]
+                cur.setdefault("ref_views", {})[entry["file"]] = entry["view"]
+                have.add(entry["view"])
+                added.append(f"{entry['view'].replace('_', '-')} ({likeness})")
+    store.save_character(sid, cur, bump=bool(added))
+    if added:
+        job.say(f"Added {', '.join(added)} as {cur.get('name')}'s references.")
+    elif add_angles:
+        job.say(f"No new view of {cur.get('name')} read clearly as the same person; nothing was added. "
+                "Review the sheet on the character page.")
     job.say(f"Done: {len(new)} sheet images drawn from the photo. Approve the good ones as references.")
 
 
-def job_location_plate(job, sid, lid, variant, source="zimage", count=4):
+def job_location_plate(job, sid, lid, variant, source="zimage", count=4, openart_approval=None):
     s, c = _ctx()
-    if not cloud.is_image_source(source):
+    if not cloud.is_image_source(source) and not openart_images.is_source(source):
         _gpu_prepare(job, s, c)
     b = store.bible(sid)
     loc = b["locations"][lid]
     prompt = prompts.location_plate_prompt(loc, variant, b)
     seed = _seed()
     job.say(f"Rendering {count} plates for {loc['name']} / {variant} ({source})...")
-    items = _render_images(job, s, c, source, prompt, seed, count, [], f"studio/{sid}/{lid}_{variant}")
-    paths = _save_outputs(c, items, os.path.join(store.loc_dir(sid, lid), "candidates"), f"{variant}_")
+    items = _render_images(job, s, c, source, prompt, seed, count, [], f"studio/{sid}/{lid}_{variant}",
+                           openart_approval=openart_approval, shot_id=f"location:{lid}:{variant}",
+                           sid=sid, eid=openart.ASSET_SCOPE_ID, aspect=b["style"].get("aspect") or "16:9")
+    paths = _save_outputs(c, items, os.path.join(store.loc_dir(sid, lid), "candidates"),
+                          f"{prompts.canonical_time(variant) or 'plate'}_")
+    cands = []
+    for p in paths:
+        if media.trim_letterbox(p):
+            job.say(f"  {os.path.basename(p)}: removed the black bars the model painted around it.")
+        issues = plate_issues(p)
+        if issues:
+            job.say(f"  {os.path.basename(p)}: ⚠ {'; '.join(issues)} - not usable as a location plate.")
+        cands.append({"file": store.rel(p), "variant": variant, "seed": seed, "source": source, "issues": issues})
     cur = store.get_location(sid, lid)
-    cur["candidates"] = (cur.get("candidates") or []) + [
-        {"file": store.rel(p), "variant": variant, "seed": seed, "source": source} for p in paths]
+    cur["candidates"] = (cur.get("candidates") or []) + cands
     store.save_location(sid, cur, bump=False)
-    job.say("Done.")
+    clean = sum(1 for x in cands if not x["issues"])
+    job.say(f"Done: {clean} of {len(cands)} plate(s) are empty of people." + (
+        "" if clean else " Render again; if it keeps happening, remove people and story events from the "
+                         "location's description."))
 
 
-def job_playground(job, sid, body):
+def plate_issues(path: str) -> list[str]:
+    """A location plate must show an empty place: people or faces in it would be copied into every shot."""
+    from . import detect
+    try:
+        found = detect.analyze(path, {})
+    except Exception:
+        return []                          # detector unavailable: leave the judgement to the user
+    people, faces = int(found.get("people") or 0), len(found.get("faces") or [])
+    if people or faces:
+        return [f"{max(people, faces)} {'person' if max(people, faces) == 1 else 'people'} in the picture"]
+    return []
+
+
+def job_playground(job, sid, body, openart_approval=None):
     """Render one director's playground still, kept separate from episode frames and project canon."""
     s, c = _ctx()
     b = store.bible(sid)
     source = str(body.get("source") or "")
-    if not cloud.is_image_source(source):
+    is_openart_image = openart_images.is_source(source)
+    if not cloud.is_image_source(source) and not is_openart_image:
         _gpu_prepare(job, s, c)
     location_id = str(body.get("location_id") or "")
     loc = b["locations"].get(location_id)
@@ -809,17 +1006,19 @@ def job_playground(job, sid, body):
     prompt = prompts.image_prompt(shot, b)
     if camera:
         prompt = f"{framing.capitalize()} shot. Camera: {camera}. " + prompt
-    refs = []
+    character_refs = []
     for ch in chars:
         for rel in ch.get("refs") or []:
             if os.path.isfile(store.abs_media(rel)):
-                refs.append(rel)
+                character_refs.append((ch, rel))
                 break
+    _validate_distinct_character_refs(character_refs)
+    refs = [rel for _character, rel in character_refs]
     plates = loc.get("plates") or {}
     plate = plates.get(shot["time_of_day"] or "") or next(iter(plates.values()), "")
     if plate and os.path.isfile(store.abs_media(plate)):
         refs.append(plate)
-    if cloud.is_image_source(source) and refs:
+    if (cloud.is_image_source(source) or is_openart_image) and refs:
         max_refs = cloud.max_refs(s, source)
         refs = refs[:max_refs]
         groups = [(ch.get("name") or ch["id"], 1, "views") for ch in chars if any(r in refs for r in (ch.get("refs") or []))]
@@ -862,7 +1061,10 @@ def job_playground(job, sid, body):
         ref_images = [c.upload(store.abs_media(rel), f"playground_{uuid.uuid4().hex[:8]}{os.path.splitext(rel)[1]}") for rel in refs]
     if source != "qwen_2511":
         items = _render_images(job, s, c, source, prompt, seed, 1, [], f"playground/{sid}",
-                               ref_files=refs if cloud.is_image_source(source) else None, ref_images=ref_images)
+                               ref_files=refs if cloud.is_image_source(source) or is_openart_image else None,
+                               ref_images=ref_images, openart_approval=openart_approval,
+                               shot_id="playground", sid=sid, eid=openart.ASSET_SCOPE_ID,
+                               aspect=b["style"].get("aspect") or "16:9")
     paths = _save_outputs(c, items, store.playground_dir(sid), "render_")
     row = {"file": store.rel(paths[0]), "prompt": prompt, "source": source, "seed": seed,
            "character_ids": [ch["id"] for ch in chars], "location_id": location_id,
@@ -873,6 +1075,21 @@ def job_playground(job, sid, body):
 
 # ── Episode planning ────────────────────────────────────────────────────
 
+def assign_engines(shots, sid, e, job=None):
+    """Per-shot engine from the project's default (lip-sync only where a face must follow a voice or the song)."""
+    style = store.get_style(sid)
+    default = style.get("default_engine") or ""
+    if not default:
+        return
+    has_song = bool((e.get("music") or {}).get("file"))
+    for shot in shots:
+        if shot.get("engine"):
+            continue
+        engine, model, reason = providers.choose_engine(shot, default, "", lip_sync_to_song=has_song)
+        if engine != default:
+            shot["engine"], shot["engine_reason"] = engine, reason
+
+
 def job_plan(job, sid, eid, model=""):
     s, _ = _ctx()
     s = llm.with_choice(s, "planner", model)
@@ -880,10 +1097,12 @@ def job_plan(job, sid, eid, model=""):
     if not (e.get("story") or "").strip():
         raise ValueError("Paste a story first.")
     llm.prepare(s, "planner", job.say)
-    scenes, shots = planner.plan_episode(s, sid, e["story"], log=job.say)
+    scenes, shots, check = planner.plan_episode(s, sid, e["story"], log=job.say)
+    assign_engines(shots, sid, e)
 
     def apply(ep):
         ep["scenes"], ep["shots"] = scenes, shots
+        ep["plan_check"] = check
         store.renumber_shots(ep)
         planner.assign_continuity(ep["shots"])
         ep["gates"] = {"shots": False, "frames": False, "animatic": False, "takes": False}
@@ -892,7 +1111,7 @@ def job_plan(job, sid, eid, model=""):
 
 
 def job_assistant_build(job, sid, eid, reference_files=None, model_ref="", video_engine="infinitetalk",
-                        video_model="", loop_music=True, generate_frames=False):
+                        video_model="", loop_music=True, generate_frames=False, generate_sheets=True):
     """Build a new local project from the Assistant brief, uploads, and existing planning pipeline."""
     from . import chatgpt_plan, timeline
 
@@ -956,7 +1175,7 @@ def job_assistant_build(job, sid, eid, reference_files=None, model_ref="", video
                 store.new_character("Lead performer", appearance="Lead performer shown in the supplied reference photos."),
                 bump=False,
             )
-        targets = [(primary, unassigned)] if unassigned and primary else []
+        targets = []
         for name, photos in by_name.items():
             match = next((c for c in store.list_characters(sid)
                           if name.casefold() in (str(c.get("name") or "").casefold(), str(c.get("id") or "").casefold())), None)
@@ -964,6 +1183,24 @@ def job_assistant_build(job, sid, eid, reference_files=None, model_ref="", video
                 match = store.save_character(sid, store.new_character(name, appearance=f"{name}, as shown in the reference photos."),
                                              bump=False)
             targets.append((match, photos))
+        # The chat model can fail to classify one of several photos. Keep every image and
+        # associate unclassified photos with the remaining characters drafted from the story,
+        # in their original upload order, instead of silently piling them onto the lead.
+        explicitly_targeted = {character["id"] for character, _photos in targets}
+        warnings = []
+        remaining_characters = [c for c in store.list_characters(sid)
+                                if c["id"] in added.get("characters", [])
+                                and c["id"] not in explicitly_targeted]
+        for rel in unassigned:
+            if remaining_characters:
+                guess = remaining_characters.pop(0)
+                targets.append((guess, [rel]))
+                warnings.append(f"{os.path.basename(rel)} was not matched to a character in the chat; it was given "
+                                f"to {guess['name']} by upload order. Check it on the Characters page.")
+            elif primary:
+                targets.append((primary, [rel]))
+        for note in warnings:
+            job.say("⚠ " + note)
         for character, photos in targets:
             target = store.char_dir(sid, character["id"])
             ref_dir = os.path.join(target, "refs")
@@ -977,14 +1214,44 @@ def job_assistant_build(job, sid, eid, reference_files=None, model_ref="", video
                 copied.append(store.rel(dest))
             character = store.get_character(sid, character["id"]) or character
             character["refs"] = list(dict.fromkeys([*(character.get("refs") or []), *copied]))
+            if copied and llm.provider(s, "vision") == "ollama":
+                try:
+                    described = llm.chat(
+                        s, "vision",
+                        "You are a careful visual character-reference describer. The uploaded photo is the authority "
+                        "for this character's visible identity. Describe only stable visible physical traits that help "
+                        "an image model preserve the same person: hair, face shape, eyes, skin appearance, build, and "
+                        "distinctive marks. Do not infer a real person's identity, ethnicity, personality, or backstory. "
+                        "Do not describe clothing or pose in the identity description.",
+                        "Write a concise, accurate visual identity description for the person in this photo. "
+                        "This text will accompany the photo as a consistency hint; preserve the photo's appearance.",
+                        {"type": "object", "properties": {"appearance": {"type": "string"}},
+                         "required": ["appearance"]},
+                        images=[store.abs_media(copied[0])], temperature=0.1,
+                    )
+                    appearance = str(described.get("appearance") or "").strip()
+                    conflict = planner.appearance_conflict(character.get("appearance") or "", appearance)
+                    if appearance and conflict:
+                        character["photo_notes"] = appearance[:500]
+                        character["identity_from_reference"] = True
+                        warnings.append(f"{character['name']}: the brief says {conflict[0]} but the photo looks "
+                                        f"{conflict[1]}. Kept the brief's description; if the photo is right, edit "
+                                        f"the appearance, otherwise the photo may belong to someone else.")
+                        job.say("⚠ " + warnings[-1])
+                    elif appearance:
+                        character["appearance"] = appearance[:500]
+                        character["identity_from_reference"] = True
+                        job.say(f"Set {character['name']}'s visual identity from the uploaded reference photo.")
+                except Exception as exc:
+                    job.say(f"Could not derive {character['name']}'s appearance from its photo; keeping the brief description ({type(exc).__name__}).")
             store.save_character(sid, character, bump=False)
             job.say(f"Attached {len(copied)} reference photo(s) to {character['name']}.")
 
         style_schema = {
             "type": "object",
             "properties": {
-                "look": {"type": "string"},
-                "grade": {"type": "string"},
+                "look": {"type": "string", "maxLength": 500},
+                "grade": {"type": "string", "maxLength": 300},
                 "negative": {"type": "string"},
                 "aspect": {"type": "string"},
                 "music_policy": {"type": "string"},
@@ -993,8 +1260,12 @@ def job_assistant_build(job, sid, eid, reference_files=None, model_ref="", video
         }
         style = llm.chat(
             s, "planner",
-            "You are a film art director. Convert the brief into concise, production-ready project style settings. "
-            "Preserve its requested genre and avoid adding story events. Aspect must be a supported ratio such as "
+            "You are a film art director. Convert the brief into concise, reusable visual settings shared by all shots. "
+            "The look may describe only persistent visual qualities such as medium, genre, lighting character, texture "
+            "and atmosphere. The grade may describe only palette, contrast and color treatment. Do not put story events, "
+            "shot actions, character identity or wardrobe rules, camera moves, shot order, scene changes, timestamps, "
+            "montage instructions or continuity directions in either field; those belong to individual shots or the "
+            "project bible. Keep look under 500 characters and grade under 300. Aspect must be a supported ratio such as "
             "16:9, 9:16, 1:1, 4:3 or 3:4. The music policy must preserve the uploaded soundtrack when one exists.",
             f"BRIEF:\n{planning_story}\n\nUploaded soundtrack present: {bool((e.get('music') or {}).get('file'))}.",
             style_schema, temperature=0.35,
@@ -1004,8 +1275,8 @@ def job_assistant_build(job, sid, eid, reference_files=None, model_ref="", video
         if aspect not in {"16:9", "9:16", "1:1", "4:3", "3:4", "4:5", "3:2", "2:3"}:
             aspect = current_style.get("aspect") or "16:9"
         store.save_style(sid, {
-            "look": str(style.get("look") or current_style["look"])[:1200],
-            "grade": str(style.get("grade") or current_style["grade"])[:600],
+            "look": str(style.get("look") or current_style["look"])[:500],
+            "grade": str(style.get("grade") or current_style["grade"])[:300],
             "negative": str(style.get("negative") or current_style["negative"])[:600],
             "aspect": aspect,
             "music_policy": str(style.get("music_policy") or current_style["music_policy"])[:600],
@@ -1014,22 +1285,29 @@ def job_assistant_build(job, sid, eid, reference_files=None, model_ref="", video
         job.say(f"Defined the project look and grade ({aspect}).")
 
         job.say("Planning scenes and shots…")
-        scenes, shots = planner.plan_episode(s, sid, planning_story, log=job.say)
+        scenes, shots, check = planner.plan_episode(s, sid, planning_story, log=job.say)
+        planner.add_entity_mentions(shots, sid)
     if not shots:
         raise ValueError("The Assistant did not produce any shots. Add more story detail and try again.")
 
+    has_song = bool((e.get("music") or {}).get("file"))
+    engines = {}
     for shot in shots:
-        shot["engine"] = video_engine
-        if engine_model:
-            shot["video_model"] = engine_model
-        shot.setdefault("sound", "Use the uploaded music as the sole soundtrack; do not add dialogue or music.")
+        engine, model, reason = providers.choose_engine(shot, video_engine, engine_model, lip_sync_to_song=has_song)
+        shot["engine"], shot["engine_reason"] = engine, reason
+        if model:
+            shot["video_model"] = model
+        engines[engine] = engines.get(engine, 0) + 1
+    job.say("Video engines per shot: " + ", ".join(f"{name} × {n}" for name, n in engines.items()) + ".")
     planner.assign_continuity(shots)
 
     def apply(ep):
         ep["scenes"], ep["shots"] = scenes, shots
-        ep["gates"] = {"shots": False, "previz": False, "frames": False, "animatic": False, "takes": False}
+        ep["gates"] = {"shots": False, "frames": False, "animatic": False, "takes": False}
         ep.setdefault("assistant", {})["status"] = "planned"
         ep["assistant"]["reference_count"] = len(refs)
+        ep["assistant"]["warnings"] = warnings
+        ep["plan_check"] = check
         ep["assistant"]["planner"] = llm.describe(s, "planner")
         store.renumber_shots(ep)
 
@@ -1053,8 +1331,28 @@ def job_assistant_build(job, sid, eid, reference_files=None, model_ref="", video
         timeline.save(sid, eid, edit, cfg)
         job.say(f"Music set to {music_frames / fps:.1f}s{'; loops to cover the cut' if loop else ''}.")
     if generate_frames:
-        job.say("Rendering first-frame candidates for the new shot list…")
-        job_frames(job, sid, eid, shot_ids=[shot["id"] for shot in shots])
+        if any(openart_images.is_source(_resolve_source(shot, store.bible(sid))) for shot in shots):
+            job.say("OpenArt image models need a separate credit quote and approval; render these first frames from the Frames page.")
+        else:
+            job.say("Rendering first-frame candidates for the new shot list…")
+            job_frames(job, sid, eid, shot_ids=[shot["id"] for shot in shots])
+    # Characters arrive with one photo; a face only holds at other angles with three-quarter and profile
+    # references. Queue the free local sheet for every character with a photo so the views are ready to approve.
+    with_photos = [ch for ch in store.list_characters(sid) if elements.character_refs(ch)]
+    if with_photos and generate_sheets:
+        _s_, comfy_client = _ctx()
+        try:
+            comfy_up = bool(comfy_client and comfy_client.alive())
+        except Exception:
+            comfy_up = False
+        if comfy_up:
+            for ch in with_photos:
+                QUEUE.submit("sheet", f"Character sheet: {ch['id']}", job_character_sheet, sid=sid, cid=ch["id"],
+                             source="qwen_refs")
+            job.say(f"Queued three-quarter and profile views for {', '.join(ch['name'] for ch in with_photos)} "
+                    "(local, free). Approve the best ones on each character page before rendering frames.")
+        else:
+            job.say("ComfyUI is not running, so no character sheets were queued; render them from each character page.")
     job.progress = [len(shots), len(shots)]
     job.say(f"Project ready for review: {len(scenes)} scene(s), {len(shots)} shot(s), "
             f"{planner.runtime_seconds(shots):.1f}s planned. Review the shot list and frames before rendering takes.")
@@ -1164,6 +1462,7 @@ def job_replan_scene(job, sid, eid, scene_id, model=""):
     llm.prepare(s, "planner", job.say)
     job.say(f"Re-planning shots for {scene_id}...")
     new = planner.replan_scene(s, sid, scene, e["scenes"])
+    assign_engines(new, sid, e)
 
     def apply(ep):
         keep = [sh for sh in ep["shots"] if sh.get("scene_id") != scene_id]
@@ -1350,17 +1649,61 @@ def _ep_path(sid, eid, *parts):
     return os.path.join(store.ep_dir(sid, eid), *parts)
 
 
-def job_frames(job, sid, eid, shot_ids=None, force=False, source_override="", check_model=""):
+ASPECTS = {"16:9": (16, 9), "9:16": (9, 16), "1:1": (1, 1), "4:3": (4, 3), "3:4": (3, 4), "4:5": (4, 5),
+           "3:2": (3, 2), "2:3": (2, 3)}
+
+
+def frame_size(s, e, b) -> dict:
+    """The local first-frame size at the project's aspect ratio (same pixel area as the configured size).
+    An episode with its own image size keeps it. Before, only reference rebuilds turned vertical, so a 9:16 project
+    got landscape frames and punch-ins."""
+    image = dict(s["image"])
+    if e.get("image"):
+        return image
+    aspect = ((e.get("style_override") or {}).get("aspect")
+              or ((e.get("reference_rebuild") or {}).get("style_override") or {}).get("aspect")
+              or b["style"].get("aspect") or "")
+    if aspect not in ASPECTS:
+        return image
+    aw, ah = ASPECTS[aspect]
+    area = int(image["width"]) * int(image["height"])
+    image["width"] = max(384, round(math.sqrt(area * aw / ah) / 64) * 64)
+    image["height"] = max(384, round(math.sqrt(area * ah / aw) / 64) * 64)
+    return image
+
+
+def punch_target(master_file: str, sh, b):
+    """The face box (x, y, w, h) in the master frame of the person this close shot is about: the shot's speaking
+    face, else its first character; found by likeness to their references, else by screen side."""
+    from . import detect
+    cast = [c for c, _ in prompts.characters_in(sh, b)]
+    if not cast:
+        return None
+    face_id = sh.get("face") if isinstance(sh.get("face"), str) else cast[0]["id"]
+    refs = {c["id"]: [store.abs_media(r) for r in elements.character_refs(c)] for c in cast}
+    try:
+        found = detect.analyze(master_file, {k: v for k, v in refs.items() if v})["faces"]
+    except Exception:
+        return None
+    if not found:
+        return None
+    best = max(found, key=lambda f: f["sims"].get(face_id, -1))
+    if best["sims"].get(face_id, -1) < 0.2:          # nobody recognisable: fall back to the planned screen side
+        side = next((ch.get("position") for ch in sh.get("characters") or [] if ch.get("id") == face_id), "center")
+        width = Image.open(master_file).width
+        want = media.POSITION_X.get(side or "center", 0.5) * width
+        best = min(found, key=lambda f: abs(f["box"][0] + f["box"][2] / 2 - want))
+    return tuple(best["box"])
+
+
+def job_frames(job, sid, eid, shot_ids=None, force=False, source_override="", check_model="", openart_approval=None,
+               image_options=None):
     s, c = _ctx()
     s = llm.with_choice(s, "vision", check_model)
     e = store.get_episode(sid, eid)
     s = settings_mod.for_episode(s, e)
     b = _episode_bible(sid, e)
-    if (e.get("reference_rebuild") or {}).get("style_override", {}).get("aspect") == "9:16":
-        area = int(s["image"]["width"]) * int(s["image"]["height"])
-        width = max(384, round(math.sqrt(area * 9 / 16) / 64) * 64)
-        height = max(640, round(math.sqrt(area * 16 / 9) / 64) * 64)
-        s = {**s, "image": {**s["image"], "width": width, "height": height}}
+    s = {**s, "image": frame_size(s, e, b)}
     shots = [sh for sh in e["shots"] if (not shot_ids or sh["id"] in shot_ids)]
     todo = []
     for sh in shots:
@@ -1368,7 +1711,7 @@ def job_frames(job, sid, eid, shot_ids=None, force=False, source_override="", ch
             continue
         if not force and not shot_ids and sh["frame"].get("candidates"):
             continue
-        if sh.get("start_mode") == "chain":
+        if is_chained(e, sh):
             job.say(f"{sh['id']}: chained to previous shot - its frame comes from the previous take.")
             continue
         if sh.get("frame_from") and not sh["frame"].get("candidates"):
@@ -1393,7 +1736,7 @@ def job_frames(job, sid, eid, shot_ids=None, force=False, source_override="", ch
             raise ValueError(f"{sh['id']}: " + "; ".join(errors))
         plan.append((order.get(src, 5), sh["order"], sh, src))
     plan.sort(key=lambda x: (x[0], x[1]))
-    if any(not cloud.is_image_source(p[3]) for p in plan):
+    if any(not cloud.is_image_source(p[3]) and not openart_images.is_source(p[3]) for p in plan):
         _gpu_prepare(job, s, c)
     s = {**s, "_negative": b["style"].get("negative", "")}
     n = int(s["candidates_per_shot"])
@@ -1403,11 +1746,27 @@ def job_frames(job, sid, eid, shot_ids=None, force=False, source_override="", ch
     rejected = []
     for i, (_, _, sh, src) in enumerate(plan):
         job.check()
+        candidate_count = 1 if openart_images.is_source(src) else n
         if last_src and src != last_src and src != "reuse" and not cloud.is_image_source(src):
             c.free()
         last_src = src
         sig = store.bible_signature(b, sh)
         out_dir = _ep_path(sid, eid, "frames", sh["id"])
+        if src == "punch_in":
+            # A punch-in is a crop of the master: only usable when the face is big enough to crop without inventing
+            # detail. Otherwise render the shot fresh from the references, locally (never on a paid model).
+            master_ = _scene_master(store.get_episode(sid, eid), sh)
+            sel_ = _selected_frame(master_) if master_ else None
+            framing_ = (sh.get("framing") or "").lower()
+            if sel_ and framing_ in media.FACE_SHARE:
+                face_ = punch_target(store.abs_media(sel_["file"]), sh, b)
+                fit_ = media.face_punch_box(Image.open(store.abs_media(sel_["file"])).size, face_, framing_,
+                                            s["image"]["width"], s["image"]["height"]) if face_ else None
+                if fit_ and fit_[1] > media.MAX_PUNCH_SCALE and _character_refs(sh, b):
+                    job.say(f"{sh['id']}: the face in {master_['id']} is too small for a {framing_} "
+                            f"(×{fit_[1]:.1f} enlargement); rendering it fresh from the reference photos instead "
+                            "(Qwen 2511, local).")
+                    src = "qwen_2511"
         if src in ("reuse", "punch_in"):
             e = store.get_episode(sid, eid)
             master = _scene_master(e, sh)
@@ -1428,13 +1787,21 @@ def job_frames(job, sid, eid, shot_ids=None, force=False, source_override="", ch
                 frac = float(cont["crop"].get(framing, 0.5))
                 pos = (sh.get("characters") or [{}])[0].get("position") or "center"
                 crop = os.path.join(out_dir, f"punch_src_{int(time.time())}.png")
-                media.punch_crop(store.abs_media(sel["file"]), crop, s["image"]["width"], s["image"]["height"], frac, pos)
+                master_path = store.abs_media(sel["file"])
+                face = punch_target(master_path, sh, b) if framing in media.FACE_SHARE else None
+                fitted = media.face_punch_box(Image.open(master_path).size, face, framing,
+                                              s["image"]["width"], s["image"]["height"]) if face else None
+                if fitted:
+                    media.crop_to(master_path, crop, fitted[0], s["image"]["width"], s["image"]["height"])
+                    pos = f"on the face, ×{fitted[1]:.1f}"
+                else:                       # two-shots, over-the-shoulder, or no face found: the planned screen side
+                    media.punch_crop(master_path, crop, s["image"]["width"], s["image"]["height"], frac, pos)
                 name = c.upload(crop, f"studio_{eid}_{sh['id']}_punch.png")
                 eng = "flux_lora" if prompts.image_loras(sh, b, 1.0) or prompts.frame_source(sh, b) == "flux_lora" else "zimage"
                 loras = prompts.image_loras(sh, b, float(s["flux"]["second_lora_scale"])) if eng == "flux_lora" else []
                 prompt, seed, dn = prompts.image_prompt(sh, b), _seed(), float(cont["punch_in_denoise"])
                 job.say(f"{sh['id']}: punch-in from master {master['id']} ({framing}, crop {frac:.2f}, {pos}, denoise {dn})...")
-                items = _render_images(job, s, c, eng, prompt, seed, n, loras, f"studio/{eid}/{sh['id']}",
+                items = _render_images(job, s, c, eng, prompt, seed, candidate_count, loras, f"studio/{eid}/{sh['id']}",
                                        init_image=name, denoise=dn)
                 paths = _save_outputs(c, items, out_dir, "p")
                 cands = [{"file": store.rel(p), "source": "punch_in", "from": sel["file"], "seed": seed,
@@ -1448,15 +1815,15 @@ def job_frames(job, sid, eid, shot_ids=None, force=False, source_override="", ch
                 prompt = qwen2511_prompt(sh, b, found)
                 names = [c.upload(store.abs_media(rel), f"studio_2511_{uuid.uuid4().hex[:8]}{os.path.splitext(rel)[1]}")
                          for _, rel in found]
-                job.say(f"{sh['id']}: {n} candidates via Qwen 2511 from {len(found)} photo(s) "
+                job.say(f"{sh['id']}: {candidate_count} candidates via Qwen 2511 from {len(found)} photo(s) "
                         f"({', '.join(ch['name'] for ch, _ in found)})...")
-                wf = workflows.qwen2511_image(s, prompt, seed, w, h, n, names, f"studio/{eid}/{sh['id']}")
+                wf = workflows.qwen2511_image(s, prompt, seed, w, h, candidate_count, names, f"studio/{eid}/{sh['id']}")
                 items = c.run(wf, cancel=lambda: job.cancel_flag)["images"]
                 c.free()                        # the next shot may need Z-Image; Qwen 2511 fills the 3090
             else:                               # nobody's face is in the shot (insert, back of head): text is enough
                 prompt = prompts.image_prompt(sh, b)
-                job.say(f"{sh['id']}: no visible face with a photo - {n} candidates via Z-Image (text)...")
-                items = _render_images(job, s, c, "zimage", prompt, seed, n, [], f"studio/{eid}/{sh['id']}")
+                job.say(f"{sh['id']}: no visible face with a photo - {candidate_count} candidates via Z-Image (text)...")
+                items = _render_images(job, s, c, "zimage", prompt, seed, candidate_count, [], f"studio/{eid}/{sh['id']}")
             paths = _save_outputs(c, items, out_dir, "c")
             job.say(f"  {len(paths)} images in {time.time() - t0:.0f}s")
             cands = [{"file": store.rel(p), "source": "qwen_2511" if found else "zimage", "seed": seed,
@@ -1469,7 +1836,7 @@ def job_frames(job, sid, eid, shot_ids=None, force=False, source_override="", ch
         elif src == "qwen_refs" or (src == "zimage" and sh.get("first_frame") is not None):
             # A planned frame always goes compose -> check -> retry, even with nobody's face in it.
             try:
-                cands = _reference_frame_candidates(job, s, c, sh, b, n, sig, out_dir,
+                cands = _reference_frame_candidates(job, s, c, sh, b, candidate_count, sig, out_dir,
                                                     f"studio/{eid}/{sh['id']}")
             except CompositionRejected as exc:
                 rejected.append(sh["id"])
@@ -1482,34 +1849,62 @@ def job_frames(job, sid, eid, shot_ids=None, force=False, source_override="", ch
             seed = _seed()
             plate, init_name, denoise = _location_plate(s, b, sh), None, 1.0
             ref_files = []
-            is_cloud = cloud.is_image_source(src)
+            is_openart_image = openart_images.is_source(src)
+            if is_openart_image:
+                prompt = prompts.openart_mentions(prompt, sh, b)
+            ref_labels = []
+            is_cloud = cloud.is_image_source(src) or is_openart_image
             if is_cloud:
-                max_refs = cloud.max_refs(s, src)
+                max_refs = 8 if is_openart_image else cloud.max_refs(s, src)
                 found, use_plate = _cloud_refs(s, sid, sh, b, max_refs, bool(plate))
                 ref_files = [rel for _, rels, _ in found for rel in rels]
+                ref_labels = [f"{'@' if is_openart_image else ''}{ch.get('name') or ch.get('id')} character reference"
+                              for ch, rels, _kind in found for _rel in rels]
                 groups = [(ch.get("name") or ch.get("id"), len(rels), kind) for ch, rels, kind in found]
                 if use_plate:
                     ref_files.append(plate)
+                    ref_labels.append("Location reference")
                 if found or use_plate:
-                    prompt = _refs_prompt(prompt, groups, use_plate)
+                    prompt = prompts.image_prompt(sh, b, reference_ids={ch["id"] for ch, _rels, _kind in found})
+                    if is_openart_image:
+                        prompt = prompts.openart_mentions(prompt, sh, b)
+                    prompt = _refs_prompt(prompt, groups, use_plate, mention_entities=is_openart_image)
                 plate = plate if use_plate else None
+                if is_openart_image:
+                    before = len(prompt)
+                    prompt = openart_images.fit(prompt, prompts.prompt_removables(sh, b, bool(found), bool(use_plate)))
+                    if len(prompt) < before:
+                        job.say(f"{sh['id']}: prompt shortened from {before} to {len(prompt)} characters for OpenArt's "
+                                f"{openart_images.MCP_PROMPT_LIMIT}-character limit (the reference images carry the rest).")
             elif plate:
                 if plate not in plate_uploads:
                     plate_uploads[plate] = c.upload(store.abs_media(plate), f"studio_plate_{os.path.basename(plate)}")
                 init_name, denoise = plate_uploads[plate], float(s["location_ref"]["denoise"])
-            job.say(f"{sh['id']}: {n} candidates via {src}{' + ' + str(len(loras)) + ' LoRA' if loras else ''}"
+            job.say(f"{sh['id']}: {candidate_count} candidate(s) via {src}{' + ' + str(len(loras)) + ' LoRA' if loras else ''}"
                     f"{f' from {len(ref_files)} reference image(s)' if ref_files else ''}"
                     f"{f' on location plate (denoise {denoise})' if plate else ''}...")
             t0 = time.time()
-            items = _render_images(job, s, c, src, prompt, seed, n, loras, f"studio/{eid}/{sh['id']}",
+            items = _render_images(job, s, c, src, prompt, seed, candidate_count, loras, f"studio/{eid}/{sh['id']}",
                                    init_image=init_name, denoise=denoise,
-                                   ref_files=ref_files)
+                                   ref_files=ref_files, openart_approval=openart_approval,
+                                   shot_id=sh["id"], sid=sid, eid=eid,
+                                   aspect=b["style"].get("aspect") or "16:9", image_options=image_options or {},
+                                   ref_labels=ref_labels)
             paths = _save_outputs(c, items, out_dir, "c")
             job.say(f"  {len(paths)} images in {time.time() - t0:.0f}s")
             cands = [{"file": store.rel(p), "source": src, "seed": seed, "batch_index": k, "sig": sig,
-                      "prompt": prompt, "loras": loras, "plate": plate, "refs": ref_files, "check": None}
+                      "prompt": prompt, "loras": loras, "plate": plate, "refs": ref_files,
+                      "ref_labels": ref_labels,
+                      "image_options": image_options or {},
+                      "check": _identity_check(p, sh, b) if is_cloud and found else None}
                      for k, p in enumerate(paths)]
+            for cand in cands:
+                check = cand.get("check") or {}
+                if check.get("issues") and any("does not sufficiently resemble" in issue for issue in check["issues"]):
+                    job.say(f"  {os.path.basename(cand['file'])}: reference likeness needs review — "
+                            f"{', '.join(issue for issue in check['issues'] if 'does not sufficiently resemble' in issue)}")
         _add_candidates(sid, eid, sh["id"], cands)
+        job.say(f"{sh['id']}: {len(cands)} first-frame candidate(s) saved in this episode’s Frames library.")
         if src in ("qwen_refs", "qwen_2511") and any(cand.get("check") for cand in cands):
             auto_select_frames(sid, eid, [sh["id"]])        # only when nothing is selected yet
         job.progress = [i + 1, len(plan)]
@@ -1518,33 +1913,6 @@ def job_frames(job, sid, eid, shot_ids=None, force=False, source_override="", ch
     if rejected:
         raise RuntimeError(f"No composition passed for {len(rejected)} shot(s): {', '.join(rejected)}. Their layouts "
                            "are kept for review; every other shot rendered. Fix their blocking, then render them again.")
-
-
-def job_previz_blender(job, sid, eid, shot_id, seconds=6, fps=24, out_path=""):
-    """Render a Blender previz animation for one shot from its approved blockout state."""
-    s, c = _ctx()
-    s = settings_mod.for_episode(s, store.get_episode(sid, eid))
-    b = store.bible(sid)
-    e = store.get_episode(sid, eid)
-    shot = store.find_shot(e, shot_id)
-    if not out_path:
-        out_path = os.path.join(store.ep_dir(sid, eid), "previz", f"{shot_id}.mp4")
-    os.makedirs(os.path.dirname(out_path), exist_ok=True)
-    cfg = s.get("blender") or {}
-    client = blender.BlenderMCPClient(host=cfg.get("host", "127.0.0.1"), port=int(cfg.get("port", 9876)))
-    if not client.alive():
-        raise blender.BlenderMCPError(f"Blender MCP not reachable at {cfg.get('host', '127.0.0.1')}:{cfg.get('port', 9876)}. "
-                                      "Start Blender with the BlenderMCP server first.")
-    job.say(f"Blender MCP alive. Rendering previz for {shot_id} ({seconds}s @ {fps}fps)...")
-    result = blender.previz_blender(client, shot, b, out_path, fps=fps, seconds=seconds)
-    def apply(ep):
-        shot = store.find_shot(ep, shot_id)
-        shot["previz"] = dict(shot.get("previz") or {})
-        shot["previz"]["blender_file"] = store.rel(out_path)
-        shot["previz"]["blender_frames"] = result["frames"]
-        shot["previz"]["blender_seconds"] = result["seconds"]
-    store.update_episode(sid, eid, apply)
-    job.say(f"Blender previz rendered: {out_path}")
 
 
 def _scene_master(e, sh):
@@ -1670,6 +2038,11 @@ def _prev_shot(e, sh):
     return shots[i - 1] if i > 0 else None
 
 
+def is_chained(e, sh) -> bool:
+    """The shot really starts from the previous take: chain mode, same scene and same place as that shot."""
+    return sh.get("start_mode") == "chain" and planner.chain_ok(_prev_shot(e, sh), sh)
+
+
 def _selected_frame(sh):
     sel = sh["frame"].get("selected")
     if sel is None:
@@ -1698,10 +2071,131 @@ def _anchor_end(s, sh) -> bool:
     return sh.get("start_mode") == "punch_in" or (sh.get("framing") or "").lower() in prompts.CLOSE_FRAMINGS
 
 
-CLOUD_ENGINES = {"minimax", "higgsfield", "higgsfield_claude"}
+CLOUD_ENGINES = {"minimax", "higgsfield", "higgsfield_claude", "openart", "openart_mcp"}
 
 
-def job_takes(job, sid, eid, shot_ids=None, takes=None, force=False, engine_override="", model_override=""):
+VIDEO_MODES = ("auto", "image2video", "element2video")
+
+
+def video_mode(e, sh, b, engine, model) -> str:
+    """How a cloud take starts. image2video animates the shot's approved first frame; element2video hands the
+    model each character's reference photo and the location plate instead (OpenArt's own consistency mode).
+    'auto' animates an approved frame when the shot has one (it was already built and reviewed from the
+    references) and otherwise uses the references directly, when the model supports it."""
+    if engine != "openart_mcp" or not model:
+        return "image2video"
+    wanted = sh.get("video_mode") or "auto"
+    modes = openart_mcp.video_modes(model)
+    if wanted == "element2video":
+        if "element2video" not in modes:
+            raise ValueError(f"{sh['id']}: {model} has no reference-image (element) mode; choose another model "
+                             "or set the shot to start from its first frame.")
+        return "element2video"
+    if wanted == "image2video" or "element2video" not in modes:
+        return "image2video"
+    has_frame = bool(_selected_frame(sh)) or bool(sh.get("frame_from")) or is_chained(e, sh)
+    has_refs = any(elements.character_refs(c) for c, _ in prompts.characters_in(sh, b))
+    return "element2video" if has_refs and not has_frame else "image2video"
+
+
+def _element_plate(b, sh) -> str | None:
+    loc = b["locations"].get(sh.get("location_id") or "") or {}
+    plates = {k: v for k, v in (loc.get("plates") or {}).items() if v and os.path.exists(store.abs_media(v))}
+    return plates.get(sh.get("time_of_day") or "") or next(iter(plates.values()), None)
+
+
+def element_references(s, sid, sh, b, model, motion: str) -> tuple[list[tuple[str, str]], str]:
+    """([(media path, label)], prompt) for an element2video take: every character's reference views, then the
+    location plate if a slot is left, with the prompt mapping each image to its @name."""
+    plate = _element_plate(b, sh)
+    found, use_plate = _cloud_refs(s, sid, sh, b, openart_mcp.max_references(model), bool(plate))
+    refs = [(store.abs_media(rel), f"@{c.get('name') or c['id']} character reference")
+            for c, rels, _kind in found for rel in rels]
+    if use_plate:
+        refs.append((store.abs_media(plate), "Location reference"))
+    groups = [(c.get("name") or c["id"], len(rels), kind) for c, rels, kind in found]
+    return refs, _refs_prompt(motion, groups, use_plate, mention_entities=True)
+
+
+def _set_openart_pending(sid, eid, shot_id, pending: dict) -> None:
+    """Remember a submitted (paid) OpenArt generation on its shot until its video is saved, so an interrupted
+    job or a server restart collects it instead of paying for a new one."""
+    store.update_episode(sid, eid, lambda ep: store.find_shot(ep, shot_id)["takes"].__setitem__("openart_pending", pending))
+
+
+def openart_pending(e) -> list[dict]:
+    """Shots whose OpenArt generation was submitted (and paid) but whose video was never saved."""
+    return [{"shot_id": sh["id"], **sh["takes"]["openart_pending"]} for sh in e.get("shots") or []
+            if (sh.get("takes") or {}).get("openart_pending", {}).get("history_id")]
+
+
+def job_resume_openart(job, sid, eid):
+    """Collect paid OpenArt generations that an interrupted job or a restart left behind. Submits nothing new."""
+    s, _ = _ctx()
+    e = store.get_episode(sid, eid)
+    b = _episode_bible(sid, e)
+    s = settings_mod.for_episode(s, e)
+    rows = openart_pending(e)
+    if not rows:
+        job.say("No interrupted OpenArt generations in this episode.")
+        return
+    job.progress = [0, len(rows)]
+    for n, row in enumerate(rows, 1):
+        job.check()
+        sh = store.find_shot(e, row["shot_id"])
+        out_dir = _ep_path(sid, eid, "takes", sh["id"])
+        try:
+            path, elapsed, model = openart_mcp.generate(
+                job, None, "", row["model"], float(row.get("seconds") or sh.get("duration_s") or 5),
+                b["style"].get("aspect") or "16:9", out_dir, mode=row.get("mode") or "image2video",
+                resume_history_id=row["history_id"])
+        except openart_mcp.OpenArtMCPError as exc:
+            job.say(f"{sh['id']}: could not collect generation {row['history_id'][:12]}: {exc}")
+            if "fail" in str(exc).lower() or "cancel" in str(exc).lower():
+                store.update_episode(sid, eid, lambda ep, i=sh["id"]: store.find_shot(ep, i)["takes"].pop("openart_pending", None))
+            continue
+        info = media.probe(s["ffprobe"], path)
+        check = take_identity_check(s, path, sh, b, info["duration"])
+        item = {"file": store.rel(path), "engine": "openart_mcp", "model": model, "mode": row.get("mode") or "image2video",
+                "seed": None, "frames": max(1, round(info["duration"] * info["fps"])), "seconds": round(info["duration"], 2),
+                "render_s": round(elapsed), "flags": media.qc_video(path, info["duration"], info["duration"]) + identity_flags(check),
+                "first_frame": row.get("first_frame") or "", "references": row.get("references") or [],
+                "identity": ({k: check.get(k) for k in ("identity_match", "identity_similarity", "critical")} if check else None),
+                "sig": store.bible_signature(b, sh), "created": store.now(), "resumed": True}
+
+        def add(ep, i=sh["id"], item_=item):
+            takes_ = store.find_shot(ep, i)["takes"]
+            takes_["items"].append(item_)
+            takes_.pop("openart_pending", None)
+        store.update_episode(sid, eid, add)
+        job.say(f"{sh['id']}: collected the interrupted OpenArt video ({store.rel(path)}).")
+        job.progress = [n, len(rows)]
+
+
+def take_identity_check(s, path, sh, b, seconds) -> dict | None:
+    """Faces in the middle of a finished take compared with the character references (None: nothing to check)."""
+    if not _character_refs(sh, b):
+        return None
+    still = os.path.splitext(path)[0] + "_qa.png"
+    try:
+        media.frame_at(s["ffmpeg"], path, still, max(0.0, float(seconds or 0) / 2))
+    except media.MediaError:
+        return None
+    return _identity_check(still, sh, b)
+
+
+def identity_flags(check: dict | None) -> list[str]:
+    if not check:
+        return []
+    flags = [issue.replace("detector: ", "identity: ") for issue in check.get("critical") or []]
+    for cid, score in (check.get("identity_similarity") or {}).items():
+        if check.get("identity_match") is False and score is not None:
+            flags.append(f"identity drift: {cid} looks like its reference only {score:.2f}")
+    return flags
+
+
+def job_takes(job, sid, eid, shot_ids=None, takes=None, force=False, engine_override="", model_override="",
+              openart_approval=None):
     s, c = _ctx()
     e = store.get_episode(sid, eid)
     b = _episode_bible(sid, e)
@@ -1713,6 +2207,7 @@ def job_takes(job, sid, eid, shot_ids=None, takes=None, force=False, engine_over
     if not todo:
         job.say("Nothing to render.")
         return
+    n_takes = int(takes or s["takes_per_shot"])
     engines = {engine_override or sh.get("engine") or b["style"].get("default_engine") or "ltx" for sh in todo}
     for engine in engines:
         if engine == claude_bridge.ENGINE:
@@ -1726,6 +2221,14 @@ def job_takes(job, sid, eid, shot_ids=None, takes=None, force=False, engine_over
                 requested = [higgsfield.default_video_model()]
             for model in requested:
                 providers.validate_model(engine, model)
+        elif engine in ("openart", "openart_mcp"):
+            for sh in todo:
+                shot_engine = engine_override or sh.get("engine") or b["style"].get("default_engine") or "ltx"
+                if shot_engine != engine:
+                    continue
+                model = model_override if engine_override == engine else str(sh.get("video_model") or "")
+                providers.validate_model(engine, model)
+                openart.authorize_generation(openart_approval, sh["id"], model, n_takes, engine)
         else:
             providers.validate_model(engine, model_override if engine_override else "")
         problem = providers.engine_problem(s, engine)
@@ -1733,7 +2236,6 @@ def job_takes(job, sid, eid, shot_ids=None, takes=None, force=False, engine_over
             raise ValueError(problem)
     if engines - CLOUD_ENGINES:
         _gpu_prepare(job, s, c)
-    n_takes = int(takes or s["takes_per_shot"])
     job.progress = [0, len(todo) * n_takes]
     done = 0
     last_engine = None
@@ -1746,8 +2248,11 @@ def job_takes(job, sid, eid, shot_ids=None, takes=None, force=False, engine_over
             c.free()
         last_engine = engine
 
-        first = _first_frame_for(job, s, sid, eid, e, sh)
-        if not first:
+        mode = "image2video"
+        if engine == "openart_mcp":
+            mode = video_mode(e, sh, b, engine, model_override if engine_override == engine else str(sh.get("video_model") or ""))
+        first = None if mode == "element2video" else _first_frame_for(job, s, sid, eid, e, sh)
+        if not first and mode != "element2video":
             done += n_takes
             continue
         if engine == "ltx_lipsync" and lipsync_engine.square_portrait(s):
@@ -1786,14 +2291,14 @@ def job_takes(job, sid, eid, shot_ids=None, takes=None, force=False, engine_over
                     "Ask Claude chat to render pending RealWright takes.")
             continue
         cloud_engine = engine in CLOUD_ENGINES
-        first_name = None if cloud_engine else c.upload(first, f"studio_{eid}_{sh['id']}_first.png")
+        first_name = None if cloud_engine or not first else c.upload(first, f"studio_{eid}_{sh['id']}_first.png")
         end_name = None
         if not cloud_engine and sh.get("end_frame"):
             end_name = c.upload(store.abs_media(sh["end_frame"]), f"studio_{eid}_{sh['id']}_end.png")
         elif engine == "ltx" and _anchor_end(s, sh):
             end_name = first_name
             job.say(f"{sh['id']}: end anchored to the first frame (hold the framing)")
-        max_s = 15.0 if engine == "higgsfield" else float(s[engine]["max_seconds"])
+        max_s = 30.0 if engine in ("openart", "openart_mcp") else 15.0 if engine == "higgsfield" else float(s[engine]["max_seconds"])
         seconds = min(float(sh.get("duration_s") or 3), max_s)
         if engine in ("ltx_lipsync", "infinitetalk"):
             row = next(r for r in lipsync_engine.layout(e, max_s) if r["id"] == sh["id"])
@@ -1801,6 +2306,62 @@ def job_takes(job, sid, eid, shot_ids=None, takes=None, force=False, engine_over
             if any(d.get("line") for d in sh.get("dialogue") or []) and not row["lines"]:
                 job.say(f"{sh['id']}: its lines are not voiced yet - voice the dialogue first (Cut page); rendering it silent")
         out_dir = _ep_path(sid, eid, "takes", sh["id"])
+        if engine in ("openart", "openart_mcp"):
+            model = model_override if engine_override == engine else str(sh.get("video_model") or "")
+            approved_line = openart.authorize_generation(openart_approval, sh["id"], model, n_takes, engine)
+            if approved_line.get("mode", "image2video") != mode:
+                raise openart.OpenArtError(f"{sh['id']}: the video mode changed after approval "
+                                           f"({approved_line.get('mode', 'image2video')} → {mode}). Request a new quote.")
+            motion = prompts.openart_mentions(prompts.motion_prompt(sh, b, engine), sh, b)
+            references = []
+            if mode == "element2video":
+                references, motion = element_references(s, sid, sh, b, model, motion)
+                job.say(f"{sh['id']}: element video from {len(references)} reference image(s) "
+                        f"({', '.join(label for _p, label in references)}).")
+            for _ in range(n_takes):
+                job.check()
+                pending = (store.find_shot(store.get_episode(sid, eid), sh["id"])["takes"].get("openart_pending") or {})
+                resume = pending.get("history_id") if pending.get("model") == model and pending.get("mode") == mode else ""
+                try:
+                    if engine == "openart_mcp":
+                        path, elapsed, model = openart_mcp.generate(
+                            job, first, motion, model, seconds, b["style"].get("aspect") or "16:9", out_dir,
+                            mode=mode, references=references, resume_history_id=resume,
+                            on_submit=lambda hid, sid_=sh["id"], m=model: _set_openart_pending(
+                                sid, eid, sid_, {"history_id": hid, "model": m, "mode": mode, "created": store.now(),
+                                                 "seconds": seconds, "first_frame": store.rel(first) if first else "",
+                                                 "references": [store.rel(p) for p, _l in references]}))
+                    else:
+                        path, elapsed, model = openart.generate(job, first, motion, model, seconds,
+                                                                b["style"].get("aspect") or "16:9", out_dir)
+                    info = media.probe(s["ffprobe"], path)
+                    frames = max(1, round(info["duration"] * info["fps"]))
+                    check = take_identity_check(s, path, sh, b, info["duration"])
+                    item = {"file": store.rel(path), "engine": engine, "model": model, "mode": mode,
+                            "seed": None, "frames": frames, "seconds": round(info["duration"], 2),
+                            "render_s": round(elapsed),
+                            "flags": media.qc_video(path, seconds, info["duration"]) + identity_flags(check),
+                            "first_frame": store.rel(first) if first else "",
+                            "references": [store.rel(p) for p, _l in references],
+                            "identity": ({k: check.get(k) for k in ("identity_match", "identity_similarity", "critical")}
+                                         if check else None),
+                            "sig": store.bible_signature(b, sh),
+                            "created": store.now(), "credit_estimate": approved_line["credits_per_generation"]}
+
+                    def add(ep, sid_=sh["id"], item_=item):
+                        takes_ = store.find_shot(ep, sid_)["takes"]
+                        takes_["items"].append(item_)
+                        takes_.pop("openart_pending", None)
+                    store.update_episode(sid, eid, add)
+                    openart.finish_generation(openart_approval, approved_line, sid, eid, sh["id"], "complete")
+                    job.say(f"{sh['id']}: video saved in Takes → Take library ({store.rel(path)})"
+                            + (f"; ⚠ {'; '.join(identity_flags(check))}" if identity_flags(check) else "") + ".")
+                except BaseException:
+                    openart.finish_generation(openart_approval, approved_line, sid, eid, sh["id"], "uncertain")
+                    raise
+                done += 1
+                job.progress = [done, len(todo) * n_takes]
+            continue
         for t in range(n_takes):
             job.check()
             seed = _seed()
@@ -2201,7 +2762,7 @@ def job_song_lipsync_correct(job, sid, eid, shot_ids=None):
 
 
 def _first_frame_for(job, s, sid, eid, e, sh):
-    if sh.get("start_mode") == "chain":
+    if is_chained(e, sh):
         prev = _prev_shot(e, sh)
         take = _selected_take(prev) if prev else None
         if not take:

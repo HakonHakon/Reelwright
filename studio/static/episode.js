@@ -2,7 +2,7 @@
 "use strict";
 
 const TABS = [["story", "1. Story", null, "Story"], ["shots", "2. Shot list", "shots", "Shots"], ["frames", "3. Multi-shot video", "frames", "Create"],
-  ["animatic", "4. Animatic", "animatic", "Animatic"], ["previz", "5. Previz", "previz", "Previz"], ["takes", "6. Takes", "takes", "Takes"], ["cut", "7. Cut", null, "Cut"]];
+  ["animatic", "4. Animatic", "animatic", "Animatic"], ["takes", "5. Takes", "takes", "Takes"], ["cut", "6. Cut", null, "Cut"]];
 const FRAMINGS = ["extreme wide", "wide", "full", "medium wide", "medium", "medium close-up", "close-up", "extreme close-up", "over-the-shoulder", "two-shot", "insert"];
 const POSITIONS = ["left", "right", "center", "background", "foreground"];
 const CAMERAS = ["static", "static, eye level", "static, low angle", "slow push-in", "slow push-in, eye level", "slow tilt up", "tracking", "handheld"];
@@ -12,20 +12,117 @@ const FF_ENUMS = {
   visibility: ["full_body", "upper_body", "partial", "back_of_head", "silhouette", "offscreen"],
 };
 
+// What the planner could not satisfy: a plan longer than the brief asks for, or photos it had to guess about.
+function planNotices(e) {
+  const check = e.plan_check, warnings = (e.assistant || {}).warnings || [];
+  const items = [];
+  if (check && !check.ok) items.push(esc(check.message) + " Re-plan, or delete or merge shots in the Shot list.");
+  for (const w of warnings) items.push(esc(w));
+  return items.length ? `<div class="notice" role="status">${items.map(x => `<div>⚠ ${x}</div>`).join("")}</div>` : "";
+}
+
+// Elements: the characters and locations this episode uses, whether the image models have a reference for each,
+// and a lock that keeps an approved identity from changing.
+// The panel is drawn at its final height straight away (last result, or a placeholder of the same height) and
+// filled in when the readiness check returns, so nothing below it jumps while the page is in use.
+const ELEMENTS_HTML = {};
+const ELEMENT_TABS = ["story", "shots", "frames"];   // where references are approved; Takes/Cut keep the editor's space
+const ELEMENTS_PLACEHOLDER = `<details class="card"><summary><b>Elements</b> <span class="chip">…</span>
+  <span class="muted small">Characters and locations are kept consistent by their reference images.</span></summary></details>`;
+async function paintElements(host, ctx) {
+  if (!host) return;
+  let data;
+  try { data = await GET(`${ctx.base}/elements`); } catch { return; }
+  if (!data.total && !data.unknown.length) { host.innerHTML = ELEMENTS_HTML[ctx.eid] = ""; return; }
+  const wasOpen = host.querySelector("details")?.open ?? false;
+  const row = (x) => {
+    const link = `#/s/${ctx.sid}/${x.kind === "character" ? "c" : "l"}/${encodeURIComponent(x.id)}`;
+    const meta = x.kind === "character" ? `${pl(x.refs, "photo")} · outfits: ${esc(x.outfits.join(", "))}` : `${pl(x.plates, "plate")}${x.times.length ? " · " + esc(x.times.join(", ")) : ""}`;
+    return `<div class="row small el-row">${x.thumb ? `<img src="${media(x.thumb)}" alt="" style="width:36px;height:36px;object-fit:cover;border-radius:6px">` : `<span style="width:36px;text-align:center">${x.kind === "character" ? "👤" : "🏠"}</span>`}
+      <span class="grow"><a href="${link}"><b>${esc(x.name)}</b></a> <span class="muted">${x.kind} · ${pl(x.shots, "shot")} · ${meta}</span>
+      ${x.issues.length ? `<br><span style="color:var(--warn,#b45309)">⚠ ${x.issues.map(esc).join("; ")}</span>` : ""}</span>
+      <span class="chip ${x.ready ? "good" : "accent"}">${x.ready ? "ready" : "needs work"}</span>
+      <button class="small" data-lock="${esc(x.kind)}:${esc(x.id)}" data-locked="${x.locked ? 1 : 0}" title="${x.locked ? "Unlock to change its photos, appearance or plates" : "Lock this identity so nothing changes it"}">${x.locked ? "🔒 Locked" : "🔓 Lock"}</button></div>`;
+  };
+  host.innerHTML = `<details class="card" ${wasOpen ? "open" : ""}><summary><b>Elements</b> <span class="chip ${data.ok ? "good" : "accent"}">${data.ready}/${data.total} ready</span>
+    <span class="muted small">Characters and locations are kept consistent by their reference images.</span></summary>
+    ${data.unknown.length ? `<div class="notice small">Shots name elements the bible lacks: ${esc(data.unknown.join(", "))}.</div>` : ""}
+    ${data.elements.map(row).join("")}</details>`;
+  ELEMENTS_HTML[ctx.eid] = host.innerHTML.replace(/<details class="card" open/, '<details class="card"');
+  host.querySelectorAll("[data-lock]").forEach((b) => b.onclick = async () => {
+    const [kind, id] = b.dataset.lock.split(":");
+    try { await POST(`/api/s/${ctx.sid}/elements/lock`, { kind, id, locked: b.dataset.locked !== "1" }); }
+    catch (error) { toast(String(error.message || error), true); }
+    paintElements(host, ctx);
+  });
+}
+
+// The Director: chat about this episode; it proposes changes, you apply them one by one (studio/director.py).
+const Director = { open: false, busy: false };
+async function paintDirector(host, ctx) {
+  if (!host) return;
+  if (!Director.open) { host.innerHTML = ""; return; }
+  let messages = [];
+  try { messages = (await GET(`${ctx.base}/director`)).messages; } catch (error) { toast(String(error.message || error), true); }
+  const card = (a) => `<div class="row small dir-action" style="border:1px solid var(--line,#ddd);border-radius:8px;padding:6px 8px;margin:4px 0">
+      <span class="grow"><b>${esc(a.summary || a.type)}</b>${a.reason ? `<br><span class="muted">${esc(a.reason)}</span>` : ""}
+      ${a.value && a.type !== "delete_shot" ? `<details><summary class="muted">value</summary><div style="white-space:pre-wrap">${esc(a.value)}</div></details>` : ""}</span>
+      ${a.status === "applied" ? `<span class="chip good">applied</span>` : a.status === "invalid" ? `<span class="chip">not applicable</span>`
+        : `<button class="primary small" data-apply="${esc(a.id)}">Apply</button>`}</div>`;
+  const msg = (m) => `<div class="assistant-message ${m.role === "user" ? "user" : "bot"}"><b>${m.role === "user" ? "You" : "Director"}</b>
+      <div>${esc(m.content).replace(/\n/g, "<br>")}</div>${(m.actions || []).map(card).join("")}</div>`;
+  const pending = messages.flatMap((m) => (m.actions || []).filter((a) => a.status === "proposed"));
+  host.innerHTML = `<section class="card">
+    <div class="row"><h3 class="grow" style="margin:0">🎬 Director</h3>
+      ${pending.length > 1 ? `<button class="small" id="dir-apply-all">Apply all ${pending.length}</button>` : ""}
+      ${messages.length ? `<button class="small link" id="dir-clear">Clear chat</button>` : ""}</div>
+    <p class="muted small" style="margin:.2em 0 .6em">Ask for changes in your own words: “make shot 3 a close-up”, “Maryam wears the red dress from scene 2 on”, “we are 6 seconds too long”.
+      The Director proposes; nothing changes until you apply it. It never spends credits.</p>
+    <div class="assistant-thread" id="dir-thread" style="max-height:340px">${messages.map(msg).join("") || `<span class="muted small">No messages yet.</span>`}</div>
+    <div class="row" style="margin-top:6px"><textarea id="dir-input" rows="2" class="grow" maxlength="8000" placeholder="Tell the Director what to change…"></textarea>
+      <button class="primary" id="dir-send" ${Director.busy ? "disabled" : ""}>${Director.busy ? "Thinking…" : "Send"}</button></div></section>`;
+  const thread = $("#dir-thread", host); thread.scrollTop = thread.scrollHeight;
+  const applyOne = async (id) => {
+    try { const r = await POST(`${ctx.base}/director/apply`, { id }); if (r.job) toast("Re-planning in the background (Activity)."); return true; }
+    catch (error) { toast(String(error.message || error), true); return false; }
+  };
+  const after = () => { if (typeof route === "function") route(); };
+  host.querySelectorAll("[data-apply]").forEach((b) => b.onclick = async () => { b.disabled = true; if (await applyOne(b.dataset.apply)) after(); else b.disabled = false; });
+  const all = $("#dir-apply-all", host);
+  if (all) all.onclick = async () => { all.disabled = true; for (const a of pending) await applyOne(a.id); after(); };
+  const clear = $("#dir-clear", host);
+  if (clear) clear.onclick = async () => { await POST(`${ctx.base}/director/clear`, {}); paintDirector(host, ctx); };
+  const send = async () => {
+    const input = $("#dir-input", host), text = input.value.trim();
+    if (!text || Director.busy) return;
+    Director.busy = true; paintDirector(host, ctx);
+    try { await POST(`${ctx.base}/director/chat`, { message: text }); }
+    catch (error) { toast(String(error.message || error), true); }
+    Director.busy = false; paintDirector(host, ctx);
+  };
+  $("#dir-send", host).onclick = send;
+  $("#dir-input", host).onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } };
+}
+
 async function viewEpisode(view, sid, eid, tab) {
   const [d, e] = await Promise.all([getSeries(sid), GET(`/api/s/${sid}/e/${eid}`)]);
   const ctx = { sid, eid, d, e, base: `/api/s/${sid}/e/${eid}`, chars: d.bible.characters, locs: d.bible.locations };
   crumbs([[d.series.name, `#/s/${sid}`], [e.title, null]]);
-  view.innerHTML = `<div id="ep-head"></div><div id="tab"></div>`;
+  view.innerHTML = `<div id="ep-head"></div><div id="director-panel"></div><div id="tab"></div>`;
   const paintHead = () => {
     const e = ctx.e, g = e.gates || {};
-    const done = { story: e.shots.length > 0 || (e.scenes || []).length > 0, shots: !!g.shots, previz: !!g.previz, frames: !!g.frames, animatic: !!g.animatic, takes: !!g.takes, cut: !!(e.outputs && e.outputs.final) };
+    const done = { story: e.shots.length > 0 || (e.scenes || []).length > 0, shots: !!g.shots, frames: !!g.frames, animatic: !!g.animatic, takes: !!g.takes, cut: !!(e.outputs && e.outputs.final) };
     const nDone = Object.values(done).filter(Boolean).length;
     $("#ep-head").innerHTML = `
     <div class="page-head"><div class="grow"><h1>${esc(e.title)}</h1>
-      <div class="row sub"><span class="chip">${e.shots.length} shots</span><span class="chip">runtime ${fmtSec(e._runtime)}</span><span class="chip">est. render ${fmtSec(e._estimate_s)} at ${e._settings.takes_per_shot} takes/shot</span><span class="chip ${nDone === 7 ? "good" : "accent"}">${nDone}/7 stages done</span></div></div></div>
+      <div class="row sub"><span class="chip">${e.shots.length} shots</span><span class="chip">runtime ${fmtSec(e._runtime)}</span><span class="chip">est. render ${fmtSec(e._estimate_s)} at ${e._settings.takes_per_shot} takes/shot</span><span class="chip ${nDone === 6 ? "good" : "accent"}">${nDone}/6 stages done</span></div></div>
+      <button id="director-toggle" class="${Director.open ? "primary" : ""}" aria-expanded="${Director.open}">🎬 Director</button></div>
+    ${planNotices(e)}
+    ${ELEMENT_TABS.includes(tab) ? `<div id="ep-elements">${ELEMENTS_HTML[ctx.eid] ?? ELEMENTS_PLACEHOLDER}</div>` : ""}
     <nav class="tabs" aria-label="Episode stages">${TABS.map(([k, label, gate, short], i) => `<a href="#/s/${sid}/e/${eid}/${k}" class="${k === tab ? "on" : ""} ${done[k] ? "done" : ""}" ${k === tab ? 'aria-current="page"' : ""}><span class="n">${done[k] ? ic("check") : i + 1}</span><span class="tl">${label.replace(/^\d+\.\s*/, "")}</span><span class="ts">${short}</span>${gate && g[gate] ? `<span class="gate chip good">approved</span>` : ""}</a>`).join("")}</nav>
-    <div class="progress"><div style="width:${Math.round((nDone / 7) * 100)}%"></div></div>`;
+    <div class="progress"><div style="width:${Math.round((nDone / 6) * 100)}%"></div></div>`;
+    paintElements($("#ep-elements"), ctx);
+    $("#director-toggle").onclick = () => { Director.open = !Director.open; paintHead(); paintDirector($("#director-panel"), ctx); };
     pageMenu($("#ep-head"), [["Clone episode…", () => cloneEpisode(sid, eid, e.title)], ["Delete episode…", async () => {
       if (await ask(`Delete episode ${ctx.e.title}? Files are kept in a .deleted folder.`, "Delete", true)) {
         await api("DELETE", ctx.base); location.hash = `#/s/${sid}`;
@@ -33,9 +130,10 @@ async function viewEpisode(view, sid, eid, tab) {
     }, true]]);
   };
   paintHead();
+  paintDirector($("#director-panel"), ctx);
   document.body.classList.add("has-stepper");  // phones: the stage stepper takes the bottom bar
   const el = $("#tab");
-  const fn = { story: tabStory, shots: tabShots, frames: tabFrames, animatic: tabAnimatic, previz: tabPreviz, takes: tabTakes, cut: tabCut }[tab] || tabStory;
+  const fn = { story: tabStory, shots: tabShots, frames: tabFrames, animatic: tabAnimatic, takes: tabTakes, cut: tabCut }[tab] || tabStory;
   await fn(el, ctx);
   const bulkRoot = () => (tab === "takes" ? $("#take-library", el) : el);
   const setupBulk = () => {
@@ -49,14 +147,32 @@ async function viewEpisode(view, sid, eid, tab) {
   setupBulk();
   // Soft reload: fetch the episode again and repaint only what changed. The page, the scroll position, open panels,
   // playing videos and the timeline editor (with its undo history) stay as they are.
-  if (["frames", "takes", "animatic", "previz"].includes(tab)) {
+  if (["frames", "takes", "animatic"].includes(tab)) {
     let chain = Promise.resolve();
     const run = async () => {
       let fresh;
       try { fresh = await GET(ctx.base); } catch { return route(); }
-      if (App.dirty) return;  // Keep prompt and cast edits in the multi-shot composer until the user saves them.
       const old = ctx.e;
       if (fresh.shots.length !== old.shots.length || fresh.shots.some((s, i) => s.id !== old.shots[i].id)) return route();  // shots added or removed
+      // A render can finish while the user has unsaved prompt/cast edits. Merge generated
+      // assets into the live shots without replacing those edits, so candidates appear
+      // automatically and the composer stays intact.
+      if (App.dirty) {
+        const assetFields = ["frame", "takes", "end_frame"];
+        const changed = [];
+        fresh.shots.forEach((serverShot, i) => {
+          const localShot = old.shots[i];
+          let updated = false;
+          for (const field of assetFields) {
+            if (JSON.stringify(localShot[field]) !== JSON.stringify(serverShot[field])) {
+              localShot[field] = serverShot[field]; updated = true;
+            }
+          }
+          if (updated) changed.push(localShot.id);
+        });
+        if (changed.length && ctx.repaint) ctx.repaint(changed);
+        return;
+      }
       const changed = fresh.shots.filter((s, i) => JSON.stringify(s) !== JSON.stringify(old.shots[i])).map((s) => s.id);
       old.shots.splice(0, old.shots.length, ...fresh.shots);  // same arrays and object, so open handlers see the new data
       const { shots: _ignored, ...rest } = fresh; Object.assign(old, rest);
@@ -82,6 +198,9 @@ function frameSourceValues(cur) {
   if (cur && !v.includes(cur)) v.push(cur);
   return v;
 }
+const isOpenArtMcpImageSource = (source) => String(source || "").startsWith("openart_mcp_image:");
+const openArtImagePrefs = () => { try { return JSON.parse(localStorage.getItem("rw-openart-image-options") || "{}"); } catch { return {}; } };
+const saveOpenArtImagePrefs = (options) => localStorage.setItem("rw-openart-image-options", JSON.stringify(options));
 const charName = (ctx, id) => ctx.chars[id]?.name || `${id} (missing from bible)`;
 const selFrame = (sh) => (sh.frame.selected != null ? sh.frame.candidates[sh.frame.selected] : null);
 const gateBtn = (ctx, gate, label) => ctx.e.gates[gate]
@@ -92,6 +211,18 @@ const gateBtn = (ctx, gate, label) => ctx.e.gates[gate]
 // Frame and take cards fold to their header, like the shot list. They start folded; what you open stays open
 // across repaints and reloads of the tab.
 const openCards = { frames: new Set(), takes: new Set() };
+function groupShotsByScene(shots, scenes) {
+  const byId = new Map((scenes || []).map((scene) => [scene.id, scene]));
+  const groups = new Map();
+  for (const shot of shots) {
+    const id = shot.scene_id || "__unassigned__";
+    if (!groups.has(id)) groups.set(id, { id, scene: byId.get(id), shots: [] });
+    groups.get(id).shots.push(shot);
+  }
+  const ordered = (scenes || []).map((scene) => groups.get(scene.id)).filter(Boolean);
+  for (const [id, group] of groups) if (id === "__unassigned__" || !byId.has(id)) ordered.push(group);
+  return ordered;
+}
 const foldBtn = (kind, id) => { const on = openCards[kind].has(id);
   return `<button class="sr-toggle" data-card-fold="${esc(id)}" aria-expanded="${on}" aria-label="${on ? "Collapse" : "Expand"} ${esc(id)}">${ic("chev")}</button>`; };
 const foldAllLabel = (kind) => (openCards[kind].size ? "Collapse all" : "Expand all");
@@ -172,12 +303,10 @@ async function tabStory(el, ctx) {
 }
 
 // ── 2. Shot list ────────────────────────────────────────────────────────
-function charsToText(list) { return (list || []).map((c) => [c.id, c.position, c.outfit].filter(Boolean).join(":")).join(", "); }
 function textToChars(t) {
   return t.split(",").map((x) => x.trim()).filter(Boolean).map((x) => { const [id, position, outfit] = x.split(":").map((y) => (y || "").trim()); return { id, position: position || "", outfit: outfit || "" }; });
 }
 // Dialogue lines: "speaker [acting direction]: line" (the direction is optional)
-function dlgToText(list) { return (list || []).map((d) => `${d.speaker}${d.emotion ? ` [${d.emotion}]` : ""}: ${d.line}`).join("\n"); }
 function textToDlg(t) {
   return t.split("\n").map((l) => l.trim()).filter(Boolean).map((l) => {
     const i = l.indexOf(":"); if (i < 0) return { speaker: "", line: l };
@@ -189,6 +318,49 @@ function textToDlg(t) {
 }
 
 function entityMentionPicker(root, entities, onChoose) {
+  const highlightMentionFields = () => {
+    const known = new Set(entities().flatMap((item) => [item.name, item.id].filter(Boolean).map((value) => String(value).toLocaleLowerCase())));
+    root.querySelectorAll("textarea[data-entity-mentions]").forEach((field) => {
+      let editor = field.parentElement?.classList.contains("mention-editor") ? field.parentElement : null;
+      if (!editor) {
+        editor = document.createElement("div"); editor.className = "mention-editor";
+        field.before(editor);
+        const mirror = document.createElement("div"); mirror.className = "mention-highlight"; mirror.setAttribute("aria-hidden", "true");
+        editor.append(mirror, field);
+      }
+      const mirror = editor.querySelector(".mention-highlight"), style = getComputedStyle(field);
+      ["fontFamily", "fontSize", "fontWeight", "fontStyle", "lineHeight", "letterSpacing", "wordSpacing", "textAlign", "textIndent", "textTransform", "fontKerning", "fontFeatureSettings", "paddingTop", "paddingRight", "paddingBottom", "paddingLeft", "borderTopWidth", "borderRightWidth", "borderBottomWidth", "borderLeftWidth", "borderRadius", "boxSizing", "tabSize"].forEach((key) => { mirror.style[key] = style[key]; });
+      // Copying border widths alone leaves border-style "none", which collapses them to 0 and shifts the text.
+      mirror.style.borderStyle = "solid"; mirror.style.borderColor = "transparent";
+      mirror.style.width = `${field.offsetWidth}px`; mirror.style.height = `${field.offsetHeight}px`;
+      // The textarea's scrollbar narrows its text box; the mirror has none, so pad it by the same amount or lines wrap differently.
+      const bars = field.offsetWidth - field.clientWidth - parseFloat(style.borderLeftWidth) - parseFloat(style.borderRightWidth);
+      mirror.style.paddingRight = `${parseFloat(style.paddingRight) + Math.max(0, bars)}px`;
+      const text = field.value;
+      let html = "", cursor = 0;
+      for (const match of text.matchAll(/@[\w-]+/gu)) {
+        const token = match[0], start = match.index, name = token.slice(1), before = text[start - 1] || "";
+        html += esc(text.slice(cursor, start));
+        html += (!before || !/[\w-]/u.test(before)) && known.has(name.toLocaleLowerCase())
+          ? `<span class="entity-mention-link">${esc(token)}</span>` : esc(token);
+        cursor = start + token.length;
+      }
+      html += esc(text.slice(cursor)) + "\u200b";
+      if (mirror.dataset.rendered !== html) { mirror.innerHTML = html; mirror.dataset.rendered = html; }
+      mirror.scrollTop = field.scrollTop; mirror.scrollLeft = field.scrollLeft;
+      if (!field.dataset.mentionHighlightBound) {
+        field.dataset.mentionHighlightBound = "1";
+        field.addEventListener("input", highlightMentionFields);
+        field.addEventListener("scroll", highlightMentionFields, { passive: true });
+        if (window.ResizeObserver) new ResizeObserver(highlightMentionFields).observe(field);
+      }
+    });
+  };
+  const observer = new MutationObserver((records) => {
+    if (records.some((record) => !record.target.closest?.(".mention-highlight"))) highlightMentionFields();
+  });
+  observer.observe(root, { childList: true, subtree: true });
+  highlightMentionFields();
   const menu = document.createElement("div");
   menu.className = "entity-mention-menu";
   menu.hidden = true;
@@ -404,6 +576,7 @@ async function tabShots(el, ctx) {
             ${f("Start", sel("start_mode", i, sh.start_mode, ["new", "punch_in", "reuse", "chain"], ["New frame (master)", "Punch-in from scene master", "Reuse master angle", "Chain: last frame of prev take"]))}
             ${f("Frame source", sel("frame_source", i, sh.frame_source, frameSourceValues(sh.frame_source), frameSourceValues(sh.frame_source).map((v) => v ? sourceLabel(v) : "Inherit (" + sourceLabel(sh._source) + ")")))}
             ${f("Video engine", sel("engine", i, sh.engine, ["", ...VIDEO_ENGINES], ["Project default", ...VIDEO_ENGINES.map(x => ENGINE_NAMES[x])]))}
+            ${(sh.engine || "") === "openart_mcp" ? f("OpenArt video starts from", sel("video_mode", i, sh.video_mode || "auto", ["auto", "image2video", "element2video"], ["Auto: approved frame, else references", "The approved first frame", "Character & location references"])) : ""}
             ${f("Speaking face · InfiniteTalk", sel("face", i, typeof sh.face === "string" ? sh.face : "", ["", ...(sh.characters || []).map(ch => ch.id)], ["Auto (one speaker)", ...(sh.characters || []).map(ch => charName(ctx, ch.id))]))}
           </div>
           <details class="sr-blocking"><summary>First-frame blocking${sh.first_frame ? " · planned" : " · legacy prompt"}</summary>
@@ -569,9 +742,10 @@ function cropModal(file, aspect) {
     modal(`<h3>Crop your photo</h3><p id="crop-status" class="muted small" aria-live="polite">Opening photo…</p>
       <div class="crop-stage"><div class="crop-wrap" id="cw"><img id="ci" alt="Photo to crop" draggable="false"><div class="crop-box" id="cb" tabindex="0" role="group" aria-label="Crop area. Drag or use arrow keys to move."></div></div></div>
       <div class="crop-controls"><label for="cs">Crop size</label><input type="range" id="cs" min="20" max="100" value="100" aria-label="Crop size">
-      <div class="row"><button id="cn">Cancel</button><button class="primary" id="ck" disabled>Use this crop</button></div></div>`);
+      <p class="muted small">Fit full photo keeps every part of your picture and adds dark padding where needed.</p>
+      <div class="row"><button id="cn">Cancel</button><button class="primary" id="cf" disabled>Fit full photo</button><button id="ck" disabled>Use this crop</button></div></div>`);
     $("#modal-body").classList.add("crop-dialog");
-    const img = $("#ci"), box = $("#cb"), slider = $("#cs"), confirm = $("#ck"), status = $("#crop-status");
+    const img = $("#ci"), box = $("#cb"), slider = $("#cs"), confirm = $("#ck"), fitFull = $("#cf"), status = $("#crop-status");
     const finish = (value) => {
       if (done) return;
       done = true; modalCleanup = null; controller.abort(); observer?.disconnect();
@@ -590,13 +764,13 @@ function cropModal(file, aspect) {
     };
     img.onload = () => {
       if (done) return;
-      ready = true; confirm.disabled = false;
+      ready = true; confirm.disabled = false; fitFull.disabled = false;
       status.textContent = "Drag the frame with your finger. Adjust its size below.";
       layout();
     };
     img.onerror = async () => {
       if (done) return;
-      ready = false; confirm.disabled = true;
+      ready = false; confirm.disabled = true; fitFull.disabled = true;
       if (triedPreview) { status.textContent = "This photo could not be opened. Choose another photo."; return; }
       triedPreview = true; status.textContent = "Preparing photo…";
       try {
@@ -656,6 +830,7 @@ function cropModal(file, aspect) {
       };
     };
     tap($("#cn"), () => finish(null));
+    tap(fitFull, () => { if (ready) finish({fit: "contain"}); });
     tap(confirm, () => {
       layout();
       if (!ready || !img.clientWidth || !img.clientHeight) return;
@@ -673,7 +848,10 @@ async function uploadFrame(ctx, shotId, file, end) {
     const crop = await cropModal(file, size.width / size.height);
     if (!crop) return;
     modal(`<h3>Uploading photo…</h3><p role="status">Keep this screen open while your photo is saved.</p><progress aria-label="Uploading photo"></progress>`);
-    const fd = new FormData(); fd.append("file", file); fd.append("crop", JSON.stringify(crop)); if (end) fd.append("end", "1");
+    const fd = new FormData(); fd.append("file", file);
+    if (crop.fit === "contain") fd.append("fit", "contain");
+    else { fd.append("fit", "cover"); fd.append("crop", JSON.stringify(crop)); }
+    if (end) fd.append("end", "1");
     await FORM(`${ctx.base}/shots/${shotId}/upload_frame`, fd);
     closeModal(); toast(end ? "End frame set." : "Uploaded and selected."); await reload();
   } catch (error) {
@@ -692,7 +870,7 @@ function checkChip(c) {
 function framesStatus(ctx) {
   const needs = ctx.e.shots.filter((s) => s.start_mode !== "chain" && s.frame.selected == null).length;
   return { needs, html: `${needs ? `<span class="chip warn">${pl(needs, "shot")} without a frame</span>` : `<span class="chip good">${ic("check")} Every shot has a frame</span>`}
-      <span class="muted small">${ctx.e._settings.candidates_per_shot} candidates per render. Chained shots get their frame from the previous take in Takes.</span>` };
+      <span class="muted small">Local models: ${ctx.e._settings.candidates_per_shot} candidates per render; OpenArt CLI/MCP: 1 image per shot. Chained shots get their frame from the previous take in Takes.</span>` };
 }
 
 async function tabFrames(el, ctx) {
@@ -735,6 +913,31 @@ async function tabFrames(el, ctx) {
     for (const prop of shot.first_frame.props || []) if (prop.holder !== "none" && !ids.includes(prop.holder)) prop.holder = "none";
   };
   const shotLabel = (_shot, index) => `Shot ${index + 1}`;
+  const sceneGroups = () => groupShotsByScene(shots, ctx.e.scenes);
+  const configureOpenArtOptions = async (source) => {
+    const box = $("#oa-image-options", el);
+    if (!box) return;
+    if (!isOpenArtMcpImageSource(source)) { box.hidden = true; box.innerHTML = ""; return; }
+    box.hidden = false; box.innerHTML = `<span class="muted small">Loading OpenArt options…</span>`;
+    try {
+      const params = new URLSearchParams({source, mode: "image2image", aspect: aspectOf()});
+      const data = await GET(`/api/openart/image-options?${params}`), prefs = openArtImagePrefs();
+      const supported = data.supported || {}, defaults = data.defaults || {};
+      const specs = [["resolutionTier", "Size"], ["resolution", "Size"], ["quality", "Quality"]]
+        .filter(([key]) => Array.isArray(supported[key]));
+      if (!specs.length) { box.innerHTML = `<span class="muted small">This model has no adjustable size or quality options.</span>`; return; }
+      box.innerHTML = specs.map(([key, label]) => {
+        const choices = supported[key], value = choices.includes(prefs[key]) ? prefs[key] : defaults[key] ?? choices[0];
+        return `<label class="small">${label}<select data-openart-option="${key}">${choices.map(v => `<option value="${esc(v)}" ${v === value ? "selected" : ""}>${esc(String(v).toUpperCase())}</option>`).join("")}</select></label>`;
+      }).join("");
+    } catch (error) { box.innerHTML = `<span class="chip warn">${esc(error.message || "Could not load OpenArt settings")}</span>`; }
+  };
+  const selectedOpenArtOptions = () => {
+    const options = {};
+    $$('[data-openart-option]', el).forEach((select) => { options[select.dataset.openartOption] = select.value; });
+    if (Object.keys(options).length) saveOpenArtImagePrefs(options);
+    return options;
+  };
   const renderComposer = () => {
     const root = $("#ms-composer", el);
     if (!root) return;
@@ -760,11 +963,20 @@ async function tabFrames(el, ctx) {
     const outputDims = { standard: { "16:9": "1024 × 576", "9:16": "576 × 1024", "1:1": "1024 × 1024", "4:5": "800 × 1000", "4:3": "1024 × 768", "3:4": "768 × 1024" },
       "720p": { "16:9": "1280 × 720", "9:16": "720 × 1280", "1:1": "1280 × 1280", "4:5": "1024 × 1280", "4:3": "1280 × 960", "3:4": "960 × 1280" } };
     const standardValue = outputDims.standard[aspect], hdValue = outputDims["720p"][aspect];
+    const activeSceneGroup = sceneGroups().find((group) => group.shots.includes(shot)) || sceneGroups()[0];
     root.innerHTML = `
       <div class="ms-topline"><div><p class="eyebrow">MULTI-SHOT VIDEO</p><h2>Build the sequence</h2><p class="muted small">Describe each shot, cast project elements, then choose its opening and ending frames.</p></div>
         <a class="ms-link-button" href="#/s/${ctx.sid}/e/${ctx.eid}/shots">Detailed shot controls</a></div>
-      <div class="ms-shot-tabs" role="tablist" aria-label="Shots">
-        ${shots.map((s, i) => `<button type="button" role="tab" aria-selected="${s.id === activeShotId}" class="${s.id === activeShotId ? "on" : ""}" data-ms-shot="${esc(s.id)}">${esc(shotLabel(s, i))}</button>`).join("")}
+      <div class="ms-mobile-picker" aria-label="Choose scene and shot">
+        <label>Scene<select id="ms-scene">${sceneGroups().map((group) => `<option value="${esc(group.id)}" ${group.id === activeSceneGroup?.id ? "selected" : ""}>${esc(group.scene?.summary ? `${group.id} · ${group.scene.summary}` : group.id === "__unassigned__" ? "Unassigned" : group.id)}</option>`).join("")}</select></label>
+        <label>Shot<select id="ms-shot">${(activeSceneGroup?.shots || []).map((item) => `<option value="${esc(item.id)}" ${item.id === shot.id ? "selected" : ""}>${esc(shotLabel(item, shots.indexOf(item)))} · ${esc(item.id)}</option>`).join("")}</select></label>
+      </div>
+      <div class="ms-shot-scenes" aria-label="Shots by scene">
+        ${sceneGroups().map((group) => `<section class="ms-scene-group"><div class="ms-scene-label"><b>${esc(group.id === "__unassigned__" ? "Unassigned" : `Scene ${group.id}`)}</b>${group.scene?.summary ? `<span>${esc(group.scene.summary)}</span>` : ""}</div>
+          <div class="ms-shot-tabs" role="tablist" aria-label="${esc(group.scene?.summary || group.id)}">${group.shots.map((s) => {
+            const i = shots.indexOf(s);
+            return `<button type="button" role="tab" aria-selected="${s.id === activeShotId}" class="${s.id === activeShotId ? "on" : ""}" data-ms-shot="${esc(s.id)}">${esc(shotLabel(s, i))}</button>`;
+          }).join("")}</div></section>`).join("")}
         <button type="button" class="ms-add-shot" data-ms-add>＋ Add shot</button>
       </div>
       <section class="ms-prompt card">
@@ -807,11 +1019,13 @@ async function tabFrames(el, ctx) {
       <span class="grow"></span>
       ${gateBtn(ctx, "frames", "frames")}
     </div>
+    <div id="oa-image-options" class="row" hidden aria-label="OpenArt image quality and size"></div>
     <p class="status-line">${framesStatus(ctx).html}</p>
     <p class="muted small">Z-Image + Qwen identity: Z-Image Turbo composes the shot from text, then Qwen Edit applies the reference faces while preserving pose, gaze and framing.</p>
     <div class="list-bar"><button data-fold-all="1">${foldAllLabel("frames")}</button><label class="row small" style="margin:0"><input type="checkbox" id="only-needs"> Only shots that still need a frame</label></div>
-    <div id="frames-list">${shots.map((sh) => frameCard(ctx, sh)).join("")}</div></details>`;
+    <div id="frames-list">${sceneGroups().map((group) => `<section class="frame-scene-group"><div class="scene-head"><b>${esc(group.id === "__unassigned__" ? "Unassigned scene" : `Scene ${group.id}`)}</b>${group.scene?.summary ? `<span>${esc(group.scene.summary)}</span>` : ""}</div>${group.shots.map((sh) => frameCard(ctx, sh)).join("")}</section>`).join("")}</div></details>`;
   renderComposer();
+  configureOpenArtOptions(shots[0]?._source || shots[0]?.frame_source || "");
   entityMentionPicker(el, () => projectMentionEntities(ctx), (item, _field, caret) => {
     const shot = shots.find((s) => s.id === activeShotId);
     if (!shot) return;
@@ -838,9 +1052,47 @@ async function tabFrames(el, ctx) {
     $(".status-line", el).innerHTML = s.html; b.disabled = !s.needs; b.className = s.needs ? "primary" : ""; b.title = s.needs ? "" : "Every shot already has a frame";
   };
   const checker = () => $("#check-model")?.value || "";
+  const submitFrames = async (body, fixedNote = "") => {
+    const selected = new Set(body.shot_ids || []), explicit = selected.size > 0;
+    const targets = shots.filter(shot => (!explicit || selected.has(shot.id))
+      && !(shot.frame?.locked && !body.force)
+      && (body.force || explicit || !(shot.frame?.candidates || []).length)
+      && !["chain", "reuse", "punch_in"].includes(shot.start_mode));
+    const optionSource = body.source || (targets.length === 1 ? (targets[0]._source || targets[0].frame_source) : "");
+    if (isOpenArtMcpImageSource(optionSource)) body.image_options = selectedOpenArtOptions();
+    const paid = source => String(source || "").startsWith("openart_cli_image:") || String(source || "").startsWith("openart_mcp_image:");
+    if (!paid(body.source) && !targets.some(shot => paid(shot._source || shot.frame_source)))
+      return startJob(`${ctx.base}/frames`, body);
+    let quote;
+    try { quote = await POST(`${ctx.base}/frames/quote`, body); }
+    catch (error) { return toast(error.message || "Could not check the OpenArt image cost.", true); }
+    if (!quote.required) return startJob(`${ctx.base}/frames`, body);
+    const breakdown = quote.lines.map(line => `${line.shot_id}: ${line.model} (${line.mode}${Object.values(line.image_options || {}).length ? ", " + Object.values(line.image_options).join(" / ") : ""}), ${Number(line.credits_per_generation).toLocaleString()} × ${quote.count}`).join("; ");
+    const warnings = fixedNote ? [] : (quote.warnings || []);
+    if (warnings.length) {
+      const fixes = warnings.flatMap(w => w.risks.map(r => r.fix).filter(Boolean));
+      const list = warnings.map(w => `<li><b>${esc(w.shot_id)}</b>: ${w.risks.map(r => esc(r.text) + (r.fix ? ` <span class="muted">→ fix: ${esc(r.fix.label)}</span>` : "")).join("; ")}</li>`).join("");
+      const choice = await choose(`<h3 style="margin:0 0 6px;font-size:16px">These frames will probably not look like your characters</h3>
+        <ul style="margin:6px 0 0 18px;padding:0">${list}</ul>
+        ${fixes.length ? `<p class="muted small" style="margin:10px 0 0">“Fix and continue” applies the fixes above, then shows the price again before anything is spent.</p>` : ""}`,
+        [["as_is", "Render as is", ""], ...(fixes.length ? [["fix", "Fix and continue", "primary"]] : [])]);
+      if (choice !== "as_is") POST(`/api/openart/quotes/${quote.quote_id}/cancel`, {}).catch(() => {});
+      if (!choice) return;
+      if (choice === "fix") {
+        let fixed;
+        try { fixed = await POST(`${ctx.base}/frames/fix`, { fixes }); }
+        catch (error) { return toast(String(error.message || error), true); }
+        toast(`Fixed: ${fixed.applied.join("; ")}.`);
+        return submitFrames(body, fixed.applied.join("; "));
+      }
+    }
+    const ok = await ask(`${fixedNote ? `Fixed: ${fixedNote}. ` : ""}Approve up to ${Number(quote.total_credits).toLocaleString()} OpenArt credits for ${Number(quote.total_images).toLocaleString()} image candidate(s)? ${breakdown}. Balance: ${Number(quote.balance).toLocaleString()}. Monthly limit: ${Number(quote.limits.monthly).toLocaleString()}, episode limit: ${Number(quote.limits.episode).toLocaleString()}, protected reserve: ${Number(quote.limits.reserve).toLocaleString()}. The app will submit the selected prompts and reference images only after approval. No automatic paid retries will run.`, `Approve ${Number(quote.total_credits).toLocaleString()} credits`);
+    if (!ok) { POST(`/api/openart/quotes/${quote.quote_id}/cancel`, {}).catch(() => {}); return; }
+    return startJob(`${ctx.base}/frames`, {...body, quote_id: quote.quote_id, candidates: quote.count});
+  };
   $("#only-needs").onchange = (ev) => $("#frames-list", el).classList.toggle("only-needs", ev.target.checked);
-  $("#render-missing").onclick = () => startJob(`${ctx.base}/frames`, { source: $("#src-override").value, check_model: checker() });
-  $("#render-all").onclick = async () => { if (await ask("Render new candidates for every unlocked shot?", "Render")) startJob(`${ctx.base}/frames`, { force: true, source: $("#src-override").value, check_model: checker(), shot_ids: shots.filter((s) => !s.frame.locked).map((s) => s.id) }); };
+  $("#render-missing").onclick = () => submitFrames({ source: $("#src-override").value, check_model: checker() });
+  $("#render-all").onclick = async () => { if (await ask("Render new candidates for every unlocked shot?", "Render")) submitFrames({ force: true, source: $("#src-override").value, check_model: checker(), shot_ids: shots.filter((s) => !s.frame.locked).map((s) => s.id) }); };
   $("#vision").onclick = () => startJob(`${ctx.base}/vision`, { model: checker() });
   $("#bulk").onchange = async () => {
     const files = $("#bulk").files; if (!files.length) return;
@@ -880,7 +1132,7 @@ async function tabFrames(el, ctx) {
     if (ms?.hasAttribute("data-ms-generate")) {
       const shot = shots.find((s) => s.id === activeShotId); if (!shot) return;
       if (App.dirty) await saveComposer();
-      if (shot.frame?.selected == null && shot.start_mode !== "chain") startJob(`${ctx.base}/frames`, { shot_ids: [shot.id], force: true, source: "", check_model: checker() });
+      if (shot.frame?.selected == null && shot.start_mode !== "chain") submitFrames({ shot_ids: [shot.id], force: true, source: "", check_model: checker() });
       else startJob(`${ctx.base}/takes`, { shot_ids: [shot.id], takes: 1 });
       return;
     }
@@ -895,12 +1147,30 @@ async function tabFrames(el, ctx) {
     if (ds.qwenface != null && ds.shot) startJob(`${ctx.base}/shots/${ds.shot}/frame_correction`, { index: +ds.qwenface });
     if (ds.refine && ds.shot) startJob(`${ctx.base}/shots/${ds.shot}/refine`, { index: +ds.idx, engine: ds.refine, denoise: parseFloat($(`#dn-${ds.shot}`)?.value || "0.3") });
     if (ds.lock && ds.shot) { await POST(`${ctx.base}/shots/${ds.shot}/frame`, { lock: ds.lock === "1" }); reload(); }
-    if (ds.render && ds.shot) startJob(`${ctx.base}/frames`, { shot_ids: [ds.shot], force: true, source: $(`#src-${ds.shot}`).value, check_model: checker() });
+    if (ds.render && ds.shot) submitFrames({ shot_ids: [ds.shot], force: true, source: $(`#src-${ds.shot}`).value, check_model: checker() });
     if (ds.clearend && ds.shot) { await POST(`${ctx.base}/shots/${ds.shot}/frame`, { clear_end: true }); reload(); }
     if (ds.asend && ds.shot) { await POST(`${ctx.base}/shots/${ds.shot}/frame`, { set_end: ds.asend }); toast("Set as end frame."); reload(); }
   };
   el.onchange = async (ev) => {
     const t = ev.target;
+    if (t.id?.startsWith("src-")) {
+      if (t.id === "src-override") { configureOpenArtOptions(t.value); return; }
+      const shotId = t.id.slice(4), shot = shots.find((item) => item.id === shotId);
+      const button = el.querySelector(`[data-render][data-shot="${shotId}"]`);
+      if (shot && button) {
+        const source = t.value || shot._source || shot.frame_source;
+        configureOpenArtOptions(source);
+        button.textContent = `Render ${isOpenArtImageFrameSource(source) ? 1 : ctx.e._settings.candidates_per_shot} more`;
+      }
+      return;
+    }
+    if (t.matches?.("[data-openart-option]")) { selectedOpenArtOptions(); return; }
+    if (t.id === "ms-scene") {
+      const group = sceneGroups().find((item) => item.id === t.value);
+      if (group?.shots[0]) { activeShotId = group.shots[0].id; renderComposer(); }
+      return;
+    }
+    if (t.id === "ms-shot") { activeShotId = t.value; renderComposer(); return; }
     if (t.dataset.upframe) { const f = t.files[0]; if (f) { if (composerDirty) await saveComposer(); uploadFrame(ctx, t.dataset.upframe, f, false); } t.value = ""; }
     if (t.dataset.upend) { const f = t.files[0]; if (f) { if (composerDirty) await saveComposer(); uploadFrame(ctx, t.dataset.upend, f, true); } t.value = ""; }
     if (t.id === "ms-aspect" || t.id === "ms-resolution") {
@@ -922,6 +1192,10 @@ async function tabFrames(el, ctx) {
   App.refreshers.push(reload);
 }
 
+function isOpenArtImageFrameSource(source) {
+  return String(source || "").startsWith("openart_cli_image:") || String(source || "").startsWith("openart_mcp_image:");
+}
+
 function frameCard(ctx, sh) {
   const who = (sh.characters || []).map((c) => esc(charName(ctx, c.id) + (c.position ? ` (${c.position})` : ""))).join(", ");
   const cands = sh.frame.candidates || [];
@@ -934,7 +1208,7 @@ function frameCard(ctx, sh) {
       ${sh._stale ? `<span class="chip warn" title="bible changed since these frames were made">stale</span>` : ""}
       ${sh.frame.locked ? `<span class="chip good">locked</span>` : ""}${needs ? `<span class="chip warn">pick a frame</span>` : ""}<span class="grow"></span>
       ${chained ? "" : `<select id="src-${sh.id}"><option value="">${sourceLabel(sh._source)}</option><option value="flux_lora">Flux + LoRA</option><option value="zimage">Z-Image</option><option value="qwen_refs">Z-Image + Qwen identity</option><option value="qwen_2511">Qwen 2511 from photos</option>${imageOptions()}</select>
-      <button data-render="1" data-shot="${sh.id}">Render ${ctx.e._settings.candidates_per_shot} more</button>
+      <button data-render="1" data-shot="${sh.id}">Render ${isOpenArtImageFrameSource(sh._source || sh.frame_source) ? 1 : ctx.e._settings.candidates_per_shot} more</button>
       <label class="btn file-pick" style="margin:0;color:var(--ink)">Upload photo<input type="file" accept="image/*,.heic,.heif" data-upframe="${sh.id}" aria-label="Upload photo for ${esc(sh.id)}"></label>`}
       <button data-lock="${sh.frame.locked ? 0 : 1}" data-shot="${sh.id}">${sh.frame.locked ? "Unlock" : "Lock"}</button></div>
     <div class="muted small shot-desc" title="Click to show all">${esc(sh.action)}${(sh.dialogue || []).length ? " · " + sh.dialogue.map((d) => esc(charName(ctx, d.speaker) + ": " + d.line)).join(" / ") : ""}</div>
@@ -951,7 +1225,7 @@ function frameCard(ctx, sh) {
       <div class="frame"><img src="${media(c.file)}" data-zoom="${media(c.file)}" loading="lazy"></div>
       <div class="meta"><span class="code">${esc(sh.id)}/${String.fromCharCode(65 + k)}</span>${sh.frame.selected === k ? `<span class="pick">picked</span>` : ""}<span>${sourceLabel(c.source)}${c.plate ? ", on location plate" : ""}</span> ${checkChip(c)}</div>
       <div class="acts">${sh.frame.selected === k ? ""  : `<button data-pick="${k}" data-shot="${sh.id}">Pick this</button>`}
-        <button data-qwenface="${k}" data-shot="${sh.id}" title="Correct this frame using the uploaded character portrait">Correct face</button>
+        ${(sh.characters || []).length === 1 ? `<button data-qwenface="${k}" data-shot="${sh.id}" title="Correct this single character using the uploaded portrait">Correct face</button>` : ""}
         <details class="cand-more"><summary aria-label="More actions for ${esc(sh.id)}/${String.fromCharCode(65 + k)}">More</summary><div class="cand-pop">
           ${c.composition ? `<button data-zoom="${media(c.composition)}">View composition before identity</button>` : ""}
           <button data-refine="flux_lora" data-idx="${k}" data-shot="${sh.id}" title="img2img with the character LoRA">Refine with Flux + LoRA</button>
@@ -1028,222 +1302,7 @@ async function tabAnimatic(el, ctx) {
   show(0);
 }
 
-// ── 5. Previz: 3D blockout of each scene before takes are rendered ──
-// Cubes stand in for characters; plan position, camera and movement per shot,
-// then render a Blender previz animation to review movement before committing takes.
-async function tabPreviz(el, ctx) {
-  const { DirectorViewport } = await import("/static/playground3d.js");
-  const shots = ctx.e.shots;
-  const scenes = ctx.e.scenes || [];
-  const g = ctx.e.gates || {};
-
-  const byScene = {};
-  for (const sh of shots) (byScene[sh.scene_id] ||= []).push(sh);
-  const sceneIds = scenes.map(s => s.id).filter(id => byScene[id] && byScene[id].length);
-  if (!sceneIds.length) {
-    el.innerHTML = `<div class="notice">No shots planned yet. Write the spine and scene cards, then plan the shots.</div>`;
-    return;
-  }
-
-  const sceneName = id => (scenes.find(s => s.id === id) || {}).summary || id;
-  let curScene = sceneIds[0];
-  let curShotIdx = 0;
-  let viewport = null;
-  let autoSaveTimer = null;
-
-  const shotFor = () => byScene[curScene][curShotIdx];
-  const shotPreviz = (sh) => sh.previz || { camera: { azimuth: 0, height: 5.5, distance: 13, lens: 50 }, entities: [], movement: "", notes: "", blender_file: "" };
-
-  el.innerHTML = `
-    <div class="previz-wrap">
-      <div class="previz-header">
-        <div class="tb-group">
-          <label>Scene <select id="pv-scene">${sceneIds.map(id => `<option value="${esc(id)}">${esc(sceneName(id))} (${byScene[id].length} shots)</option>`).join("")}</select></label>
-          <label>Shot <select id="pv-shot"></select></label>
-          <span class="grow"></span>
-          ${gateBtn(ctx, "previz", "previz")}
-        </div>
-        <p class="muted small">Cubes stand in for characters. Drag to place them, set the camera, write the movement for this shot. State saves automatically. Render a Blender previz to review the movement, approve it, then generate takes.</p>
-      </div>
-      <div class="previz-body">
-        <div class="previz-viewport" id="pv-host"><div class="pg3-loading">Preparing the 3D scene…</div></div>
-        <aside class="previz-inspector">
-          <div class="pg3-panel"><div class="pg3-panel-head"><span>01</span><div><b>Movement</b><small>What happens in this shot</small></div></div>
-            <textarea id="pv-movement" rows="3" placeholder="e.g. Sam walks from the door to the table and sits down."></textarea>
-            <label class="pg-field" style="margin-top:8px">Notes <textarea id="pv-notes" rows="2" placeholder="Optional notes for the take generation…"></textarea></label>
-          </div>
-          <div class="pg3-panel"><div class="pg3-panel-head"><span>02</span><div><b>Camera</b><small>Adjust the view for this shot</small></div></div>
-            <label class="pg3-range">Orbit <output id="pv-angle-out">0°</output><input id="pv-angle" type="range" min="-180" max="180" value="0"></label>
-            <label class="pg3-range">Camera height <output id="pv-height-out">5.5 m</output><input id="pv-height" type="range" min="1.2" max="13" step="0.1" value="5.5"></label>
-            <label class="pg3-range">Distance <output id="pv-distance-out">13 m</output><input id="pv-distance" type="range" min="5" max="35" step="0.5" value="13"></label>
-            <label class="pg3-range">Lens <output id="pv-lens-out">50 mm</output><input id="pv-lens" type="range" min="18" max="100" step="1" value="50"></label>
-            <button id="pv-reset" class="pg3-quiet">Reset view</button>
-          </div>
-          <div class="pg3-panel"><div class="pg3-panel-head"><span>03</span><div><b>Blender Previz</b><small>Render a 3D animation preview of this shot</small></div></div>
-            <label class="pg-field">Length (s)<input id="pv-len" type="number" min="2" max="30" value="6" style="width:60px"></label>
-            <label class="pg-field">FPS <input id="pv-fps" type="number" min="12" max="60" value="24" style="width:60px"></label>
-            <div class="row" style="gap:6px;margin-top:8px">
-              <button class="primary" id="pv-render-blender">Render Blender Previz</button>
-              <button class="pg3-quiet" id="pv-blen-status" disabled>Blender MCP: checking…</button>
-            </div>
-            <div id="pv-blender-preview" style="margin-top:10px"></div>
-          </div>
-          <div class="pg3-panel"><div class="pg3-panel-head"><span>04</span><div><b>Shot in scene</b><small>${curShotIdx + 1} of ${byScene[curScene].length}</small></div></div>
-            <div class="row" style="gap:6px;margin-top:8px"><button id="pv-prev">← Previous shot</button><button id="pv-next">Next shot →</button></div>
-          </div>
-        </aside>
-      </div>
-    </div>`;
-
-  const sceneSel = $("#pv-scene", el);
-  const shotSel = $("#pv-shot", el);
-  const movementTa = $("#pv-movement", el);
-  const notesTa = $("#pv-notes", el);
-  const lenIn = $("#pv-len", el);
-  const fpsIn = $("#pv-fps", el);
-  const renderBtn = $("#pv-render-blender", el);
-  const statusBtn = $("#pv-blen-status", el);
-  const previewDiv = $("#pv-blender-preview", el);
-
-  const renderShotStrip = () => {
-    const shot = shotFor();
-    const previz = shotPreviz(shot);
-    shotSel.innerHTML = byScene[curScene].map((s, i) =>
-      `<option value="${i}" ${i === curShotIdx ? "selected" : ""}>${esc(s.id)} · ${esc(s.framing || "medium")}${s.characters?.length ? ` · ${s.characters.map(c => esc(ctx.chars[c.id]?.name || c.id)).join(", ")}` : ""}</option>`).join("");
-    movementTa.value = previz.movement || "";
-    notesTa.value = previz.notes || "";
-    lenIn.value = previz.blender_seconds ? previz.blender_seconds : 6;
-    renderPreview(previz);
-    return { shot, previz };
-  };
-
-  const renderPreview = (previz) => {
-    const file = previz.blender_file;
-    if (!file) {
-      previewDiv.innerHTML = `<div class="muted small" style="text-align:center;padding:20px">No Blender previz rendered yet for this shot.</div>`;
-      return;
-    }
-    previewDiv.innerHTML = `
-      <div style="border:1px solid var(--rule);border-radius:var(--r-sm);overflow:hidden;background:#090c10">
-        <video controls style="width:100%;height:auto;display:block;background:#000"><source src="${media(file)}" type="video/mp4">Your browser does not support the video tag.</source></video>
-        <div style="padding:6px 8px;font-size:11px;color:var(--faint);background:var(--film-2)">${esc(file.split('/').pop())} · ${Math.round((previz.blender_seconds||0)*10)/10}s @ ${Math.round((previz.blender_frames||0)/(previz.blender_seconds||1))}fps</div>
-      </div>`;
-  };
-
-  const initViewport = () => {
-    if (viewport) { viewport.destroy(); viewport = null; }
-    const host = $("#pv-host", el);
-    host.replaceChildren(document.createElement("div"));
-    const canvasDiv = host.firstChild;
-    const shot = shotFor();
-    const previz = shotPreviz(shot);
-    const loc = ctx.locs[shot.location_id] || {};
-    const startChars = (shot.characters || []).map(c => ({
-      id: c.id, name: ctx.chars[c.id]?.name || c.id, appearance: ctx.chars[c.id]?.appearance || "",
-      refs: ctx.chars[c.id]?.refs || [],
-      position: (previz.entities.find(e => e.id === c.id)?.position) || [0, 0, 1.5],
-      rotation: (previz.entities.find(e => e.id === c.id)?.rotation) || [0, 0, 0],
-      scale: (previz.entities.find(e => e.id === c.id)?.scale) || 1
-    }));
-    viewport = new DirectorViewport(canvasDiv, {
-      characters: startChars,
-      camera: previz.camera || { azimuth: 0, height: 5.5, distance: 13, lens: 50 },
-      onChange: (state) => {
-        const shot = shotFor();
-        const current = shot.previz || { camera: {}, entities: [], movement: "", notes: "" };
-        shot.previz = { ...current, camera: state.camera, entities: state.entities };
-        clearTimeout(autoSaveTimer);
-        autoSaveTimer = setTimeout(() => savePreviz(shot), 600);
-      }
-    });
-    viewport.setLocation(loc.name || "Location", "");
-    paintControls(previz.camera || { azimuth: 0, height: 5.5, distance: 13, lens: 50 });
-  };
-
-  const paintControls = (cam) => {
-    $("#pv-angle", el).value = Math.round(cam.azimuth); $("#pv-angle-out", el).textContent = `${Math.round(cam.azimuth)}°`;
-    $("#pv-height", el).value = cam.height; $("#pv-height-out", el).textContent = `${cam.height.toFixed(1)} m`;
-    $("#pv-distance", el).value = cam.distance; $("#pv-distance-out", el).textContent = `${cam.distance.toFixed(1)} m`;
-    $("#pv-lens", el).value = cam.lens; $("#pv-lens-out", el).textContent = `${Math.round(cam.lens)} mm`;
-  };
-
-  const savePreviz = async (shot) => {
-    const previz = shotPreviz(shot);
-    previz.movement = movementTa.value.trim();
-    previz.notes = notesTa.value.trim();
-    try { await POST(`${ctx.base}/previz`, { shot_id: shot.id, state: previz }); }
-    catch (err) { toast("Could not save blockout state: " + (err.message || err), true); }
-  };
-
-  const checkBlender = async () => {
-    try {
-      const r = await fetch(`${ctx.base}/previz_blender/${encodeURIComponent(shotFor().id)}`);
-      // 404 means not rendered yet - that's fine
-      if (r.ok) statusBtn.textContent = "Blender MCP: previz ready"; statusBtn.disabled = true;
-    } catch { /* not ready yet */ }
-    statusBtn.textContent = "Blender MCP: ready to render";
-    statusBtn.disabled = false;
-  };
-
-  const switchShot = (idx) => {
-    const s = shotFor();
-    if (s) {
-      const previz = shotPreviz(s);
-      previz.movement = movementTa.value.trim();
-      previz.notes = notesTa.value.trim();
-      POST(`${ctx.base}/previz`, { shot_id: s.id, state: previz }).catch(() => {});
-    }
-    curShotIdx = idx;
-    renderShotStrip();
-    initViewport();
-    checkBlender();
-    $("#pv-next", el).disabled = curShotIdx >= byScene[curScene].length - 1;
-    $("#pv-prev", el).disabled = curShotIdx <= 0;
-  };
-
-  sceneSel.onchange = () => {
-    const s = shotFor();
-    if (s) {
-      const previz = shotPreviz(s);
-      previz.movement = movementTa.value.trim();
-      previz.notes = notesTa.value.trim();
-      POST(`${ctx.base}/previz`, { shot_id: s.id, state: previz }).catch(() => {});
-    }
-    curScene = sceneSel.value; curShotIdx = 0; renderShotStrip(); initViewport(); checkBlender();
-    $("#pv-next", el).disabled = false; $("#pv-prev", el).disabled = true;
-  };
-  shotSel.onchange = () => { curShotIdx = +shotSel.value; renderShotStrip(); initViewport(); checkBlender(); $("#pv-next", el).disabled = curShotIdx >= byScene[curScene].length - 1; $("#pv-prev", el).disabled = curShotIdx <= 0; };
-  movementTa.oninput = () => { const s = shotFor(); if (s) { shotPreviz(s).movement = movementTa.value.trim(); clearTimeout(autoSaveTimer); autoSaveTimer = setTimeout(() => savePreviz(s), 600); } };
-  notesTa.oninput = () => { const s = shotFor(); if (s) { shotPreviz(s).notes = notesTa.value.trim(); clearTimeout(autoSaveTimer); autoSaveTimer = setTimeout(() => savePreviz(s), 600); } };
-  const cameraInputs = [["#pv-angle", "azimuth"], ["#pv-height", "height"], ["#pv-distance", "distance"], ["#pv-lens", "lens"]];
-  cameraInputs.forEach(([sel, key]) => $(sel, el).addEventListener("input", e => { if (viewport) { viewport.setCameraState(key, e.target.value); } }));
-  $("#pv-reset", el).onclick = () => { if (viewport) { viewport.cameraState = { azimuth: 0, height: 5.5, distance: 13, lens: 50 }; viewport.updateCamera(); } };
-  $("#pv-prev", el).onclick = () => { if (curShotIdx > 0) switchShot(curShotIdx - 1); };
-  $("#pv-next", el).onclick = () => { if (curShotIdx < byScene[curScene].length - 1) switchShot(curShotIdx + 1); };
-
-  renderBtn.onclick = async () => {
-    const shot = shotFor();
-    const seconds = parseFloat(lenIn.value) || 6;
-    const fps = parseInt(fpsIn.value) || 24;
-    renderBtn.disabled = true; renderBtn.textContent = "Rendering…";
-    try {
-      await POST(`${ctx.base}/previz_blender`, { shot_id: shot.id, seconds, fps });
-      toast("Blender previz job submitted. Check Activity.");
-    } catch (err) { toast("Blender previz failed: " + (err.message || err), true); }
-    finally { renderBtn.disabled = false; renderBtn.textContent = "Render Blender Previz"; }
-  };
-
-  el.addEventListener("click", (e) => { if (e.target.dataset.gate) setGate(ctx, e.target.dataset.gate, e.target.dataset.val === "1"); });
-
-  renderShotStrip();
-  initViewport();
-  checkBlender();
-  $("#pv-next", el).disabled = byScene[curScene].length <= 1;
-  $("#pv-prev", el).disabled = true;
-  App.refreshers.push(() => { /* viewport persists across soft reloads */ });
-}
-
-// ── 6. Takes ────────────────────────────────────────────────────────────
+// ── 5. Takes ────────────────────────────────────────────────────────────
 // The takes editor starts folded. Opening or closing it is remembered on this device.
 const EDITOR_OPEN_KEY = "reelwright.takesEditorOpen";
 let editorOpen = (() => { try { return localStorage.getItem(EDITOR_OPEN_KEY) === "1"; } catch { return false; } })();
@@ -1252,6 +1311,7 @@ async function tabTakes(el, ctx) {
   const spf = ctx.e.stats?.spf || {};
   const models = await GET("/api/models");
   el.innerHTML = `
+    ${(() => { const n = ctx.e.shots.filter((s) => s.takes?.openart_pending?.history_id).length; return n ? `<div class="notice row"><span class="grow">⚠ ${pl(n, "paid OpenArt video")} from an interrupted render ${n === 1 ? "was" : "were"} never downloaded. Collecting ${n === 1 ? "it" : "them"} spends no credits.</span><button class="primary" id="oa-resume">Collect</button></div>` : ""; })()}
     ${ctx.e.reference_rebuild?.source ? `<div class="card"><div class="row"><b class="grow">Reference film</b><button class="primary" id="reference-render">Resume reference render</button><button id="reference-activity">Show queue</button></div><p class="muted small">Recreate the reference performance with this project's characters. Completed shots are kept; dialogue and timing follow the original. ${ctx.e.reference_rebuild.shots_done || 0}/${ctx.e.shots.length} shots saved · ${esc(ctx.e.reference_rebuild.status || "ready")}</p></div>` : !ctx.e.gates.frames ? `<div class="notice">First frames aren't approved yet. Shots without a selected frame are skipped.</div>` : ""}
     <div id="take-history"></div>
     <div id="claude-overall">${claudeOverall(ctx.e)}</div>
@@ -1260,6 +1320,7 @@ async function tabTakes(el, ctx) {
     <div class="card row">
       <label class="row" style="margin:0">takes per shot <input id="ntakes" type="number" min="1" max="8" value="${ctx.e._settings.takes_per_shot}" style="width:60px"></label>
       <label>Video model <select id="take-model"><option value="">Per-shot / project default</option>${models.map(m => `<option value="${esc(m.id)}" data-engine="${m.engine}" ${m.available === false ? `disabled title="${esc(m.note)}"` : ""}>${esc(m.name)}${m.available === false ? " (unavailable)" : ""}</option>`).join("")}</select></label>
+      <div class="take-cost-estimate" id="take-cost-estimate" hidden aria-live="polite"></div>
       <button class="primary" id="render-missing">Render shots without takes</button>
       <label class="row small check-all" style="margin:0"><input type="checkbox" id="chk-all" data-chk-all aria-label="Select all shots for batch render"> All shots</label>
       <button id="render-checked" title="Render only the shots ticked on their cards">Render checked shots</button>
@@ -1274,6 +1335,8 @@ async function tabTakes(el, ctx) {
     <h2>Take library</h2><p class="muted small">Generate candidates here, then add them to the timeline or replace its selected clip. Library picks and source files stay available.</p>
     <div class="list-bar"><button data-fold-all="1">${foldAllLabel("takes")}</button></div>
     <div id="take-library">${shots.map((sh) => takeCard(ctx, sh)).join("")}</div></details>`;
+  const projectEngine = ctx.d.bible.style?.default_engine || "ltx";
+  if (shots.some((sh) => ["openart", "openart_mcp"].includes(sh.engine || projectEngine))) { $("#ntakes").value = "1"; $("#ntakes").max = "2"; }
   // "All shots" ticks every shot card; the button shows how many are ticked. Ticks survive in-place updates of the cards.
   const boxes = () => $$("input[data-chk]", el);
   const refreshChecks = () => {
@@ -1283,7 +1346,7 @@ async function tabTakes(el, ctx) {
     const del = $("#delete-checked", el); del.disabled = !count; del.textContent = count ? `Delete checked (${count})` : "Delete checked";
   };
   $("#chk-all", el).onchange = (ev) => { boxes().forEach((b) => { b.checked = ev.target.checked; }); refreshChecks(); };
-  el.addEventListener("change", (ev) => { if (ev.target.matches("input[data-chk]")) refreshChecks(); });
+  el.addEventListener("change", (ev) => { if (ev.target.matches("input[data-chk]")) { refreshChecks(); estimateTakeCosts(); } });
   // Delete takes of the ticked shots, or of all shots. Locked shots are skipped. Only the lists change: the files stay on disk.
   const deleteTakes = async (ids) => {
     const items = {}; let takes = 0, locked = 0;
@@ -1311,6 +1374,65 @@ async function tabTakes(el, ctx) {
     const option = $("#take-model").selectedOptions[0];
     return { engine: option.dataset.engine || "", model: option.value };
   };
+  let estimateRequest = 0;
+  const estimateTakeCosts = async () => {
+    const box = $("#take-cost-estimate", el), choice = modelChoice();
+    const selected = boxes().filter((input) => input.checked).map((input) => input.dataset.chk);
+    const force = selected.length > 0;
+    const targeted = shots.filter((sh) => (!force || selected.includes(sh.id))
+      && !(sh.takes?.locked && !force)
+      && (force || !(sh.takes?.items || []).length && !(sh.takes?.remote_pending || []).length));
+    if (!box) return;
+    if (!["openart", "openart_mcp"].includes(choice.engine) || !choice.model || !targeted.length) {
+      box.hidden = true; box.replaceChildren(); return;
+    }
+    const request = ++estimateRequest;
+    box.hidden = false;
+    box.innerHTML = `<b>Credit estimate</b><span>Checking ${esc(choice.model)} pricing…</span>`;
+    try {
+      const estimate = await POST(`${ctx.base}/takes/estimate`, {
+        ...choice, shot_ids: force ? selected : [], force, takes: n(),
+      });
+      if (request !== estimateRequest) return;
+      const details = estimate.lines.map((line) => `<span><b>${esc(line.shot_id)}</b> · ${line.seconds}s · ${Number(line.credits_per_generation).toLocaleString()} credits/video${estimate.takes > 1 ? ` × ${estimate.takes} = ${(Number(line.credits_per_generation) * estimate.takes).toLocaleString()}` : ""}</span>`).join("");
+      const balance = estimate.lines.find((line) => line.balance != null)?.balance;
+      box.innerHTML = `<b>Estimate · ${esc(choice.engine === "openart_mcp" ? "OpenArt MCP" : "OpenArt CLI")}</b>${details}<strong>${Number(estimate.total_credits).toLocaleString()} credits total for ${pl(estimate.lines.length * estimate.takes, "video")}</strong>${balance == null ? "" : `<small>Balance: ${Number(balance).toLocaleString()} credits</small>`}<small>Price lookup only; the final approval shows a fresh quote before generation.</small>`;
+    } catch (error) {
+      if (request !== estimateRequest) return;
+      box.innerHTML = `<b>Credit estimate unavailable</b><span>${esc(error.message || "Could not retrieve model pricing.")}</span>`;
+    }
+  };
+  const submitTakeBatch = async (body) => {
+    const selected = new Set(body.shot_ids || []), explicit = selected.size > 0;
+    const targeted = shots.filter((sh) => (!explicit || selected.has(sh.id))
+      && !(sh.takes?.locked && !body.force)
+      && (body.force || explicit || !(sh.takes?.items || []).length && !(sh.takes?.remote_pending || []).length));
+    const engineOverride = body.engine || "";
+    const openShots = targeted.filter((sh) => ["openart", "openart_mcp"].includes(engineOverride || sh.engine || projectEngine));
+    if (!openShots.length) return startJob(`${ctx.base}/takes`, body);
+    const count = Number(body.takes || n());
+    if (count > 2) return toast("OpenArt batches are limited to two approved generations per shot. Set takes per shot to 1 or 2.", true);
+    let quote;
+    try { quote = await POST(`${ctx.base}/takes/quote`, body); }
+    catch (error) { return toast(error.message || "Could not estimate OpenArt credits.", true); }
+    const breakdown = quote.lines.map((line) => `${line.shot_id}: ${line.model} via ${line.engine === "openart_mcp" ? "MCP" : "CLI"}, ${line.seconds}s · ${Number(line.credits_per_generation).toLocaleString()} × ${quote.takes}`).join("; ");
+    const message = `Approve an estimated ${Number(quote.total_credits).toLocaleString()} OpenArt credits for ${quote.lines.length} shot(s) (${breakdown}). Current balance: ${Number(quote.balance).toLocaleString()}. Monthly approved estimates: ${Number(quote.monthly_used).toLocaleString()} / ${Number(quote.limits.monthly).toLocaleString()}. This episode: ${Number(quote.episode_used).toLocaleString()} / ${Number(quote.limits.episode).toLocaleString()}. Protected reserve: ${Number(quote.limits.reserve).toLocaleString()}. This is a fresh model-specific image-to-video quote. OpenArt will receive the approved first frames and prompts only after approval. No automatic paid retries will run.`;
+    const approved = await ask(message, `Approve ${Number(quote.total_credits).toLocaleString()} credits`);
+    if (!approved) {
+      POST(`/api/openart/quotes/${quote.quote_id}/cancel`, {}).catch(() => {});
+      return;
+    }
+    return startJob(`${ctx.base}/takes`, {...body, quote_id: quote.quote_id});
+  };
+  $("#take-model").onchange = () => {
+    const isOpenArt = ["openart", "openart_mcp"].includes(modelChoice().engine);
+    if (isOpenArt) $("#ntakes").value = "1";
+    $("#ntakes").max = isOpenArt ? "2" : "8";
+    estimateTakeCosts();
+  };
+  $("#ntakes").oninput = estimateTakeCosts;
+  $("#ntakes").onchange = estimateTakeCosts;
+  estimateTakeCosts();
   ctx.repaint = (ids) => {
     const ticked = new Set($$("input[data-chk]:checked", el).map((b) => b.dataset.chk));
     repaintCards($("#take-library", el), ctx, ids, takeCard);
@@ -1318,20 +1440,26 @@ async function tabTakes(el, ctx) {
     refreshChecks();  // the "All shots" state and the count follow the restored ticks
   };
   const editor = await mountTakeTimeline($("#take-timeline"), ctx, shotId =>
-    startJob(`${ctx.base}/takes`, {shot_ids: [shotId], takes: n(), force: true, ...modelChoice()}));
+    submitTakeBatch({shot_ids: [shotId], takes: n(), force: true, ...modelChoice()}));
   // Render history lives outside the editor so it is visible while the editor is folded.
   const history = $("#take-timeline .edit-results", el); if (history) $("#take-history", el).appendChild(history);
   const panel = $(".take-editor-panel", el);
   // The editor measures its own size, so redraw it once it is shown.
   panel.ontoggle = () => { editorOpen = panel.open; try { localStorage.setItem(EDITOR_OPEN_KEY, editorOpen ? "1" : "0"); } catch { /* private mode */ } if (panel.open) requestAnimationFrame(() => editor.draw()); };
   const openEditor = () => { if (!panel.open) panel.open = true; };
+  const oaResume = $("#oa-resume", el);
+  if (oaResume) oaResume.onclick = async () => {
+    oaResume.disabled = true;
+    try { await POST(`${ctx.base}/takes/openart_resume`, {}); toast("Collecting the interrupted OpenArt videos (Activity)."); }
+    catch (error) { toast(String(error.message || error), true); oaResume.disabled = false; }
+  };
   const referenceRender = $("#reference-render", el);
   if (referenceRender) referenceRender.onclick = async () => { await startJob(`${ctx.base}/reference_render`, {}); openJobs(true); };
   const referenceActivity = $("#reference-activity", el);
   if (referenceActivity) referenceActivity.onclick = () => openJobs(true);
   $("#render-missing").onclick = () => ctx.e.reference_rebuild?.source
     ? startJob(`${ctx.base}/reference_render`, {}).then(() => openJobs(true))
-    : startJob(`${ctx.base}/takes`, { takes: n(), ...modelChoice() });
+    : submitTakeBatch({ takes: n(), ...modelChoice() });
   const sing = $("#sing-song", el);
   if (sing) sing.onclick = async () => {
     const ticked = $$("input[data-chk]:checked", el).map((x) => x.dataset.chk);
@@ -1353,7 +1481,7 @@ async function tabTakes(el, ctx) {
   $("#render-checked").onclick = () => {
     const ids = $$("input[data-chk]:checked").map((x) => x.dataset.chk);
     if (!ids.length) return toast("Tick some shots first", true);
-    startJob(`${ctx.base}/takes`, { shot_ids: ids, takes: n(), force: true, ...modelChoice() });
+    submitTakeBatch({ shot_ids: ids, takes: n(), force: true, ...modelChoice() });
   };
   el.onclick = async (ev) => {
     if (foldClick(ev, el, ctx, "takes", $("#take-library", el), takeCard)) return;
@@ -1370,7 +1498,7 @@ async function tabTakes(el, ctx) {
     if (ds.claudeRetry) { await POST(`/api/claude-bridge/takes/${encodeURIComponent(ds.claudeRetry)}/retry`, {}); reload(); }
     if (ds.claudeCancel) { if (await ask("Remove this take from the Claude chat queue?", "Cancel take", true)) { await api("DELETE", `/api/claude-bridge/takes/${encodeURIComponent(ds.claudeCancel)}`); reload(); } }
     if (ds.lock && ds.shot) { await POST(`${ctx.base}/shots/${ds.shot}/take`, { lock: ds.lock === "1" }); reload(); }
-    if (ds.more && ds.shot) startJob(`${ctx.base}/takes`, { shot_ids: [ds.shot], takes: n(), force: true, ...modelChoice() });
+    if (ds.more && ds.shot) submitTakeBatch({ shot_ids: [ds.shot], takes: n(), force: true, ...modelChoice() });
     if (ds.face != null && ds.shot) startJob(`${ctx.base}/shots/${ds.shot}/face_correction`, { index: +ds.face, model: $(`#face-${ds.shot}`).value });
     if (ds.next && ds.shot) { await POST(`${ctx.base}/shots/${ds.shot}/next_from_last`); toast("Next shot's first frame set from this take."); reload(); }
     if (ds.trim && ds.shot) { await POST(`${ctx.base}/shots/${ds.shot}/take`, { trim_in: parseFloat($(`#ti-${ds.shot}`).value) || 0, trim_out: parseFloat($(`#to-${ds.shot}`).value) || 0 }); App.dirty = false; toast("Trim saved."); }

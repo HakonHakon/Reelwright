@@ -16,6 +16,10 @@ Uses the repo .venv plus your ComfyUI and Ollama.
 4. **Locations** - description, time-of-day variants, ambience; render or upload establishing plates.
 5. **Episode -> Story** - paste a script or prose. "Draft bible from story" creates draft characters
    and locations you then review. "Plan scenes and shots" runs the planner (only bible ids allowed).
+   A length or shot count stated in the brief ("30-second, 16-shot montage", or a numbered, timecoded
+   shot plan) is a hard budget: no bridge scenes are added, each scene gets its share of shots and seconds,
+   and the episode header warns when the plan still runs long. The planner never chains shots by itself;
+   a chain you set is kept only inside one scene and location.
 6. **Shot list** - edit any field, split / merge / reorder / delete / add, re-plan one scene,
    per-shot source (Flux + LoRA / Z-Image / Upload), engine (LTX / Wan), start mode
    (new / chain = last frame of previous take / reuse previous frame). Approve.
@@ -32,6 +36,35 @@ Uses the repo .venv plus your ComfyUI and Ollama.
    The collapsible take library retains generation, correction and review controls.
 10. **Cut** - render the saved Takes timeline and download MP4/EDL. Projects without a saved
     timeline retain the legacy music-bed, subtitle and final-cut workflow.
+
+## Elements, Director and OpenArt element videos
+
+**Elements** (episode header) lists every character and location the shots use, whether the image
+models have an approved reference for it (a photo for a character, an approved plate for each
+location/time), and a lock. A locked element's photos, appearance, outfits and plates cannot change
+until it is unlocked (the API answers 409). Reference images are uploaded to OpenArt once and reused.
+
+**Character references with angles**: each reference image records its angle (front, three-quarter,
+profile, full body). Upload several at once on the character page, or render the sheet from up to
+three of the person's photos (local Qwen Edit, free) and use its best views. Shots pick the angle that
+suits their framing. A character with one photo, or without a three-quarter/profile view, is not
+ready, and the frames quote warns before credits are spent on a shot that cannot keep the likeness.
+New Assistant projects queue the sheet for every character with a photo.
+
+**🎬 Director** (episode header) is a chat about the episode. It proposes concrete changes (edit
+one/several/all shots, delete shots, re-plan a scene with a note, edit or lock elements); each is
+validated again and applied only when you press Apply. It never renders or spends credits.
+
+**OpenArt takes** have a per-shot *video starts from* setting: the approved first frame
+(image2video), or the character photos and location plate (element2video, on models that offer it),
+or *auto* (the frame when one is approved, else the references). Quotes are priced per mode. Each
+finished take's middle frame is compared with the character references and drift is flagged on
+the take. A submitted generation is remembered on its shot until its video is saved: after an
+interruption, Takes offers **Collect**, which downloads it without paying again.
+
+**Operations**: `/api/health` reports storage, disk, ComfyUI, OpenArt and unfinished OpenArt
+work. Job history is kept in `studio_data/jobs/history.json` (jobs that were running when the
+server stopped show as *interrupted*), and every job's full log is in `studio_data/logs/jobs/`.
 
 ## Editing in Takes
 
@@ -284,6 +317,42 @@ Hailuo clips are 6 or 10 seconds (1080P: 6 seconds); use take trims to fit short
 This integration uses first frames only; end frames, local LoRAs and voice samples are
 not passed to MiniMax. Cancelling stops local polling; an already submitted cloud job
 may continue and incur charges.
+
+### OpenArt video generation
+
+RealWright can render through OpenArt's official CLI or its remote MCP server.
+OpenArt does not publish a direct public generation API. Install the CLI from
+[OpenArt's MCP & CLI page](https://openart.ai/mcp/), then use **Models → Connect
+OpenArt** to sign in. The connected path's image-to-video models appear in **Takes**
+after refreshing. Local engines remain the default and are always selectable instead.
+
+**Models** offers both OpenArt CLI and OpenArt MCP as separate Takes renderers. The
+MCP connection uses OAuth and stores refreshable credentials in the owner-only secrets
+file. Choose an MCP model in Takes to render through the remote MCP server. Its
+model-specific credit quote reads pricing settings without sending the frame or prompt;
+RealWright sends both only after you approve the quote. Neither connection starts a
+generation by itself.
+
+Only one OpenArt connection may be active in Reelwright at a time. Connecting MCP
+signs out the CLI; connecting the CLI revokes the MCP session. Every OpenArt batch
+still requires fresh explicit approval, and paid attempts are not retried automatically.
+
+OpenArt requires a selected first frame. Before a batch can start, RealWright asks
+OpenArt for a model/mode credit estimate and shows the shots, model, balance, and
+estimated total. A separate **Approve credits** click is required for each batch;
+the request is rejected if its quote changed, expired, or exceeds the monthly,
+episode, or protected-balance limits. Defaults are 12,000 credits per month, 2,400
+per episode, and 1,800 held in reserve. Approved estimates are tracked locally.
+OpenArt receives the first frames and prompts after approval. Paid generations are
+not retried automatically; failed or cancelled cloud work may still have reserved
+credits, so check the OpenArt balance if a job stops unexpectedly.
+
+Text-to-image and image-to-image models from the active CLI or MCP connection also
+appear in **Frames** as per-shot frame sources. Reference photos and location plates
+are sent only after a separate image-credit quote is approved. Results are saved as
+ordinary first-frame candidates in the episode. Each CLI or MCP image request returns
+one image, regardless of the local candidates-per-shot setting. The location-plate
+button updates to **Render 1** for those models; local models keep their existing batch size.
 
 ### Higgsfield MCP video generation
 

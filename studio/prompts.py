@@ -14,24 +14,39 @@ POSITION_WORDS = {"left": "on the left of the frame", "right": "on the right of 
                   "foreground": "in the foreground"}
 
 
-def _char_text(c: dict, outfit: str | None, with_trigger: bool) -> str:
+def _char_text(c: dict, outfit: str | None, with_trigger: bool, include_appearance: bool = True) -> str:
     outfit_key = outfit or c.get("default_outfit") or "default"
     outfit_desc = (c.get("outfits") or {}).get(outfit_key) or (c.get("outfits") or {}).get("default", "")
+    # A default outfit sometimes contains every costume from a long montage. A still prompt needs
+    # one outfit only; use the first listed variant until the shot planner assigns a specific one.
+    variants = re.search(r"\bWardrobe variants?:\s*(.+)", outfit_desc, re.I)
+    if variants:
+        prefix = outfit_desc[:variants.start()].strip(" .;,\n")
+        chosen = variants.group(1).split(";")[0].strip(" .;,\n")
+        outfit_desc = ", ".join(x for x in (prefix, chosen) if x)
+    outfit_desc = re.sub(r"\s+throughout\b", "", outfit_desc, flags=re.I)
+    appearance = c.get("appearance", "").strip() if include_appearance else ""
+    # Planner meta-text about what references do is useful to a person editing the bible, not to a renderer.
+    appearance = re.split(r"\b(?:His|Her|Their) facial geometry\b", appearance, maxsplit=1, flags=re.I)[0].strip(" .;,\n")
     parts = []
     if with_trigger and c.get("trigger"):
         parts.append(c["trigger"])
     parts.append(c.get("name", c["id"]))
-    desc = ", ".join(p for p in [c.get("appearance", "").strip(), outfit_desc.strip()] if p)
+    desc = ", ".join(p for p in [appearance, outfit_desc.strip()] if p)
     return f"{' '.join(parts)} ({desc})" if desc else " ".join(parts)
 
 
 def _location_text(loc: dict | None, tod: str | None) -> str:
     if not loc:
         return ""
+    description = loc.get("description", "").strip()
+    if len(description) > 280:
+        boundary = description.rfind(". ", 0, 280)
+        description = description[:boundary + 1] if boundary >= 120 else description[:280].rsplit(" ", 1)[0]
     variant = ""
     if tod:
         variant = (loc.get("variants") or {}).get(tod, "") or tod
-    bits = [loc.get("description", "").strip(), variant.strip(), loc.get("palette", "").strip()]
+    bits = [description, variant.strip(), loc.get("palette", "").strip()]
     return ", ".join(b for b in bits if b)
 
 
@@ -48,6 +63,126 @@ _SOURCE_TOKEN = re.compile(r"\[(CHAR(?:ACTER)?_?\d+|PROP_?\d+|LOC_?\d+)\]", re.I
 _ENTITY_MENTION = re.compile(r"@([\w-]+)", re.UNICODE)
 
 
+# ── Fitting a prompt to a provider's length limit (OpenArt: 2,500 characters) ──
+
+_COMPACT = [
+    (re.compile(r"New scene\. Each mapped photo is the identity source for that named person: preserve their face, "
+                r"age, hair and skin tone\. If appearance text conflicts, follow the photo\. Follow the prompt for "
+                r"pose, clothing, setting and action\."),
+     "Photos set each person's identity (face, age, hair, skin); the text sets pose, clothing, setting and action."),
+    (re.compile(r"Candid story moment, not a portrait pose\. No character looks into the camera lens\. Aim each "
+                r"character's eyes and head toward the scene partner, prop, path, or activity described in the moment; "
+                r"use a natural body turn that supports that action\."),
+     "Candid moment, not posed; nobody looks at the camera; eyes and body follow the action."),
+    (re.compile(r"Clear paired composition: keep every named character separately visible and unoccluded within the "
+                r"requested framing\. Show each character's own stated pose, gesture, and prop use; keep both faces "
+                r"readable and their bodies oriented toward the interaction\. Do not turn a character's back to camera "
+                r"or hide their action unless the shot explicitly asks for it\."),
+     "Every named character visible once, with their own pose, gesture and readable face."),
+    (re.compile(r"Show each person once, in the described pose; do not copy reference pose, layout or background\."),
+     "Each person once, in a new pose; do not copy the reference photos' pose or background."),
+]
+
+
+def _tidy(text: str) -> str:
+    text = re.sub(r"\s+", " ", text or "")
+    text = re.sub(r"\s*\.\s*,", ",", text)
+    text = re.sub(r",\s*,", ",", text)
+    text = re.sub(r"\(\s*,?\s*\)", "", text)
+    text = re.sub(r"\(\s*,\s*", "(", text)
+    text = re.sub(r"\.\s*\.", ".", text)
+    text = re.sub(r";\s*\.", ".", text)
+    return text.strip()
+
+
+def fit_prompt(text: str, limit: int, removable: list | None = None) -> str:
+    """Shorten a prompt to `limit` characters, cutting what matters least first: duplicated boilerplate, then each
+    of `removable` in order (texts the reference images already carry), then trailing sentences from the end of
+    the shot description. The reference mapping at the start and the moment itself are kept as long as possible."""
+    text = _tidy(text)
+    if len(text) <= limit:
+        return text
+    for pattern, short in _COMPACT:
+        text = pattern.sub(short, text)
+    text = _tidy(text)
+    for piece in removable or []:              # a text to cut, or (text, shorter replacement)
+        if len(text) <= limit:
+            return text
+        find, short = piece if isinstance(piece, tuple) else (piece, "")
+        find = _tidy(find).rstrip(".")
+        if len(find) >= 12 and find in text:
+            text = _tidy(text.replace(find, short))
+    if len(text) <= limit:
+        return text
+    # Last resort: drop whole sentences from the end (style and extra notes sit there), never the first ones.
+    sentences = re.split(r"(?<=[.!?])\s+", text)
+    while len(" ".join(sentences)) > limit and len(sentences) > 3:
+        sentences.pop()
+    text = " ".join(sentences)
+    return text if len(text) <= limit else text[:limit - 1].rsplit(" ", 1)[0] + "…"
+
+
+def _first_sentence(text: str, limit: int = 160) -> str:
+    first = re.split(r"(?<=[.!?])\s+", text.strip(), maxsplit=1)[0].rstrip(".")
+    return first if len(first) <= limit else first[:limit].rsplit(" ", 1)[0]
+
+
+def prompt_removables(shot: dict, bible: dict, has_refs: bool, has_plate: bool) -> list:
+    """What a cloud frame prompt can lose, least important first, as the exact text image_prompt wrote:
+    the room description when the plate image shows the room, the grade, the look, and each character's
+    appearance when their photo carries identity."""
+    style = bible.get("style") or {}
+    loc = (bible.get("locations") or {}).get(shot.get("location_id") or "")
+    out = []
+    if loc and has_plate:
+        full = _location_text(loc, shot.get("time_of_day"))
+        if full:
+            out.append((full, _first_sentence(loc.get("description", "")) or full[:120]))
+    empty = not characters_in(shot, bible)
+    names = _names(bible)
+    for text, size in ((style.get("grade", ""), 130), (style.get("look", ""), 240)):
+        if text:
+            out.append(blocking.still_style(_place_only(text, names) if empty else text, size))
+    if has_refs:                                         # the photos carry identity; the text only risks conflict
+        for c, _ch in characters_in(shot, bible):
+            appearance = re.split(r"\b(?:His|Her|Their) facial geometry\b", c.get("appearance", "").strip(),
+                                  maxsplit=1, flags=re.I)[0].strip(" .;,\n")
+            if appearance:
+                out.append(appearance)
+    if shot.get("image_prompt_extra"):
+        out.append(shot["image_prompt_extra"])
+    return [x for x in out if x]
+
+
+def still_performance_instruction(shot: dict) -> str:
+    """Keep generated story frames from defaulting to posed, camera-facing portraits."""
+    if not shot.get("characters"):
+        return ""
+    action = str(shot.get("action") or "")
+    action = re.sub(r"(?:\s*\.?\s*)(?:Cast|Characters):\s*[^.\n]+", "", action, flags=re.I)
+    action = re.sub(r"(?:\s*\.?\s*)Location:\s*@?[\w-]+", "", action, flags=re.I).strip()
+    camera_address = re.search(
+        r"\b(?:look(?:s|ing)?\s+(?:directly\s+)?(?:at|into)\s+(?:the\s+)?(?:camera|lens)|"
+        r"address(?:es|ing)?\s+(?:the\s+)?camera|speak(?:s|ing)?\s+(?:directly\s+)?to\s+(?:the\s+)?camera|"
+        r"direct-to-camera|to\s+camera|selfie|pose\s+for\s+(?:a\s+)?photo)\b",
+        action, re.I)
+    base = ("Natural, unposed performance; follow the moment's stated eyeline and expression."
+            if camera_address else
+            "Candid story moment, not a portrait pose. No character looks into the camera lens. "
+            "Aim each character's eyes and head toward the scene partner, prop, path, or activity "
+            "described in the moment; use a natural body turn that supports that action.")
+    cast = shot.get("characters") or []
+    framing = (shot.get("framing") or "").lower()
+    action = str(shot.get("action") or "")
+    offscreen = re.search(r"\b(?:off[ -]?screen|voice[- ]over|over[- ]the[- ]shoulder|from behind)\b", action, re.I)
+    if len(cast) > 1 and framing != "over-the-shoulder" and not offscreen:
+        base += (" Clear paired composition: keep every named character separately visible and unoccluded within "
+                 "the requested framing. Show each character's own stated pose, gesture, and prop use; keep both "
+                 "faces readable and their bodies oriented toward the interaction. Do not turn a character's back "
+                 "to camera or hide their action unless the shot explicitly asks for it.")
+    return base
+
+
 def _mention_aliases(shot: dict, bible: dict) -> dict[str, str]:
     """Map @entity ids and single-word names to their canonical project names."""
     aliases = {}
@@ -60,6 +195,65 @@ def _mention_aliases(shot: dict, bible: dict) -> dict[str, str]:
                 if alias and re.fullmatch(r"[\w-]+", alias, re.UNICODE):
                     aliases[alias.casefold()] = name
     return aliases
+
+
+def openart_mentions(prompt: str, shot: dict, bible: dict) -> str:
+    """Render linked project entities as inline OpenArt-style @mentions in cloud prompts."""
+    entities = [character for character, _ in characters_in(shot, bible)]
+    location = (bible.get("locations") or {}).get(shot.get("location_id") or "")
+    if location:
+        entities.append(location)
+    aliases = []
+    for entity in entities:
+        name = str(entity.get("name") or entity.get("id") or "")
+        entity_id = str(entity.get("id") or "")
+        handle = name if re.fullmatch(r"[\w-]+", name, re.UNICODE) else entity_id
+        if not handle:
+            continue
+        for alias in {name, entity_id}:
+            if alias and re.fullmatch(r"[\w -]+", alias, re.UNICODE):
+                aliases.append((alias, "@" + handle))
+    for alias, tag in sorted(set(aliases), key=lambda item: len(item[0]), reverse=True):
+        prompt = re.sub(rf"(?<![\w@]){re.escape(alias)}(?![\w])", lambda _m: tag, prompt, flags=re.I)
+
+    # Older and AI-authored shots may carry the previous trailing metadata format.
+    # Remove it before ensuring each mention is attached to the action sentence.
+    prompt = re.sub(r"(?:\s*\.?\s*)(?:Cast|Characters):\s*[^.\n]+", "", prompt, flags=re.I)
+    prompt = re.sub(r"(?:\s*\.?\s*)Location:\s*@?[\w-]+", "", prompt, flags=re.I)
+
+    def inline_prefix(value: str) -> None:
+        nonlocal prompt
+        if not value:
+            return
+        for label in ("Moment: ", "Action: ", "Opening instant: "):
+            if label in prompt:
+                prompt = prompt.replace(label, label + value, 1)
+                return
+        prompt = value.rstrip() + " " + prompt
+
+    action = str(shot.get("action") or "")
+    missing_cast = []
+    for character, _ in characters_in(shot, bible):
+        name = str(character.get("name") or character.get("id") or "")
+        handle = name if re.fullmatch(r"[\w-]+", name, re.UNICODE) else str(character.get("id") or "")
+        tag = "@" + handle if handle else ""
+        if tag and tag.casefold() not in action.casefold():
+            missing_cast.append(tag)
+    if missing_cast:
+        names = " and ".join(missing_cast)
+        if re.match(r"^(?:they|both|the couple|the pair)\b", action, re.I):
+            rest = re.sub(r"^(?:they|both|the couple|the pair)\b", "", action, count=1, flags=re.I).lstrip()
+            inline_prefix(f"{names} {rest}")
+        else:
+            inline_prefix(f"{names}: ")
+
+    if location:
+        name = str(location.get("name") or location.get("id") or "")
+        handle = name if re.fullmatch(r"[\w-]+", name, re.UNICODE) else str(location.get("id") or "")
+        tag = "@" + handle if handle else ""
+        if tag and tag.casefold() not in action.casefold():
+            inline_prefix(f"At {tag}, ")
+    return prompt
 
 
 def _resolve_source_tokens(text: str, shot: dict, bible: dict) -> str:
@@ -136,13 +330,25 @@ def _ensure_image_lora_triggers(prompt: str, shot: dict, bible: dict) -> str:
     return f"{', '.join(missing)}, {prompt}" if missing else prompt
 
 
-def image_prompt(shot: dict, bible: dict, composition: bool = False) -> str:
+def image_prompt(shot: dict, bible: dict, composition: bool = False,
+                 reference_ids: set[str] | None = None) -> str:
     """First-frame prompt: a still moment, composition first."""
+    reference_ids = set() if composition else set(reference_ids or ())
+    empty = not characters_in(shot, bible)
     if shot.get("first_frame") is not None:
-        prompt = blocking.image_prompt(shot, bible, composition=composition)
+        prompt = blocking.image_prompt(shot, bible, composition=composition, reference_ids=reference_ids)
+        performance = still_performance_instruction(shot)
+        if performance:
+            prompt = f"{prompt} {performance}"
+        if empty:
+            prompt = f"{prompt.rstrip()} {EMPTY_SHOT_RULE}"
         return _ensure_image_lora_triggers(_resolve_source_tokens(prompt, shot, bible), shot, bible)
     if shot.get("image_prompt_override"):
-        return _ensure_image_lora_triggers(_resolve_source_tokens(shot["image_prompt_override"], shot, bible), shot, bible)
+        prompt = shot["image_prompt_override"]
+        performance = still_performance_instruction(shot)
+        if performance:
+            prompt = f"{prompt.rstrip()} {performance}"
+        return _ensure_image_lora_triggers(_resolve_source_tokens(prompt, shot, bible), shot, bible)
     style = bible["style"]
     loc = bible["locations"].get(shot.get("location_id") or "")
     framing = (shot.get("framing") or "").lower()
@@ -158,7 +364,8 @@ def image_prompt(shot: dict, bible: dict, composition: bool = False) -> str:
             if outfit:      # after the crop, so trousers and shoes match the other shots without re-adding a body
                 chars.append(f"Clothes, only where the frame shows them: {outfit}")
             continue
-        chars.append(f"{_char_text(c, ch.get('outfit'), True)}{' ' + pos if pos else ''}")
+        include_identity = c.get("id") not in reference_ids or bool(c.get("identity_from_reference"))
+        chars.append(f"{_char_text(c, ch.get('outfit'), True, include_identity)}{' ' + pos if pos else ''}")
     # Close shots: framing + subject first, and only the light/palette of the location.
     # A full room description makes Flux pull the camera back to a wide shot.
     if loc and close:
@@ -172,6 +379,7 @@ def image_prompt(shot: dict, bible: dict, composition: bool = False) -> str:
         _insert_lead(shot.get("action", "")) if parts_only else
         (f"{framing.capitalize()} shot" if framing else ""),
         f"Moment: {shot.get('action', '')}" if close and shot.get("action") else "",
+        still_performance_instruction(shot),
         crop,
         "; ".join(chars),
         f"Setting: {setting}" if setting else "",
@@ -179,12 +387,17 @@ def image_prompt(shot: dict, bible: dict, composition: bool = False) -> str:
         # An insert drops the shot's extra notes and the look: their wardrobe, cast and "kid performances"
         # wording makes Z-Image draw the whole child again (measured on Hirad S02_SH01). The grade stays.
         "" if parts_only else shot.get("image_prompt_extra", ""),
-        "" if parts_only else style.get("look", ""),
-        style.get("grade", ""),
+        # Nobody in the shot: the project look often describes the leads ("flowing white fabric, direct eye
+        # contact") and would put a person into a landscape or an object insert, so only its place-safe clauses go in.
+        "" if parts_only else (blocking.still_style(_place_only(style.get("look", ""), _names(bible)), 240) if empty
+                               else blocking.still_style(style.get("look", ""), 240)),
+        blocking.still_style(_place_only(style.get("grade", ""), _names(bible)) if empty else style.get("grade", ""), 130),
         crop,               # repeated last: the shot's extra notes (wardrobe, cast) pull the whole figure back in
+        EMPTY_SHOT_RULE if empty and not parts_only else "",
     ]
     prompt = ". ".join(l.strip().rstrip(".") for l in lines if l and l.strip()) + "."
-    return _ensure_image_lora_triggers(_resolve_source_tokens(prompt, shot, bible), shot, bible)
+    prompt = _ensure_image_lora_triggers(_resolve_source_tokens(prompt, shot, bible), shot, bible)
+    return prompt
 
 
 def motion_prompt(shot: dict, bible: dict, engine: str = "ltx") -> str:
@@ -198,19 +411,13 @@ def motion_prompt(shot: dict, bible: dict, engine: str = "ltx") -> str:
         # a character's video LoRA (applied to Wan renders) answers to its trigger word, e.g. "s4m"
         chars = [f"{_video_trigger(c)}, {t}" if _video_trigger(c) else t
                  for (c, _), t in zip(characters_in(shot, bible), chars)]
-        previz = shot.get("previz") or {}
-        previz_movement = (previz.get("movement") or "").strip()
         lines = [style.get("look", ""), "; ".join(chars), shot.get("action", ""),
-                 f"Movement: {previz_movement}" if previz_movement else "",
                  f"Camera: {shot.get('camera', '')}" if shot.get("camera") else "",
                  shot.get("motion_prompt_extra", "")]
         return _resolve_source_tokens(". ".join(l.strip().rstrip(".") for l in lines if l and l.strip()) + ".", shot, bible)
 
     camera = (shot.get("camera") or "").strip() or "static camera"
     framing = (shot.get("framing") or "").lower()
-    # Previz movement: the approved 3D blockout describes what happens in the shot.
-    previz = shot.get("previz") or {}
-    previz_movement = (previz.get("movement") or "").strip()
     # The first frame already carries the room; repeating the full description makes LTX
     # re-compose the shot (a close-up drifts into a wide). Keep only light for close/derived shots.
     from_frame = shot.get("start_mode") in ("chain", "reuse", "punch_in") or framing in CLOSE_FRAMINGS
@@ -228,7 +435,6 @@ def motion_prompt(shot: dict, bible: dict, engine: str = "ltx") -> str:
         ("The same person stays on screen the whole shot; age, face, hair and clothing do not change"
          if chars else ""),
         f"Action: {shot.get('action', '')}" if shot.get("action") else "",
-        f"Movement: {previz_movement}" if previz_movement else "",
         f"Light: {setting}" if from_frame and setting else (f"Setting: {setting}" if setting else ""),
         style.get("look", ""),
     ]
@@ -306,10 +512,13 @@ def character_sheet_prompts(c: dict, bible: dict) -> list[tuple[str, str]]:
     ]
 
 
-def qwen_sheet_prompts(c: dict) -> list[tuple[str, str, tuple[int, int]]]:
-    """(view, Qwen Edit prompt, (width, height)) for a sheet redrawn from the character's photo (image 1)."""
-    keep = (f"Image 1 is {c.get('name') or 'the person'}. Show this exact same person: identical face, facial "
-            "features, hair, skin tone, age and body build. A new photograph, not a copy of image 1: plain light grey "
+def qwen_sheet_prompts(c: dict, photos: int = 1) -> list[tuple[str, str, tuple[int, int]]]:
+    """(view, Qwen Edit prompt, (width, height)) for a sheet redrawn from the character's photos (images 1..n)."""
+    name = c.get("name") or "the person"
+    images = "Image 1 is" if photos <= 1 else f"Images 1-{photos} are all photos of"
+    keep = (f"{images} {name}. Show this exact same person: identical face, facial "
+            "features, hair, skin tone, age and body build. A new photograph, not a copy of "
+            f"{'image 1' if photos <= 1 else 'any input image'}: plain light grey "
             "studio background, soft even light, neutral relaxed expression, photorealistic, sharp focus.")
     head, full = (1024, 1024), (832, 1216)
     return [
@@ -323,10 +532,110 @@ def qwen_sheet_prompts(c: dict) -> list[tuple[str, str, tuple[int, int]]]:
     ]
 
 
+# ── Location plates: an empty set, photographed once, reused as the background reference of every shot ──
+
+TIMES = ("golden hour", "blue hour", "interior daylight", "interior night", "dawn", "sunrise", "morning", "midday",
+         "noon", "afternoon", "day", "sunset", "dusk", "evening", "twilight", "night", "midnight")
+_PEOPLE = re.compile(r"\b(people|person|persons|man|men|woman|women|boy|girl|child|children|kids?|couple|pair|crowd|"
+                     r"guests?|patrons?|diners?|staff|waiters?|figures?|silhouettes?|faces?|facial|portraits?|skin|"
+                     r"he|she|they|them|their|his|her|lovers?|lead|leads|actors?|cast|character|characters|someone|"
+                     r"anyone|identity|ethnicity|age|ages|hair|glasses|eyes)\b", re.I)
+_EDITING = re.compile(r"\b(shots?|montage|cut|cuts|edit|editing|sequence|scenes?|timeline|seconds?|timestamps?|"
+                      r"transition|transitions|boundaries|"
+                      r"continuity|story|moment|before|after|then|walks?|step|steps outside|kiss|dinner|party|date|"
+                      r"performances?|staging|eye contact|dialogue|narration|narrator|voice-?over|interpretation|"
+                      r"legend|myth|transformation|progress(?:es|ion)?|climax)\b",
+                      re.I)
+_META = re.compile(r"\b(unspecified|not specified|not established|is established|no named|undefined|unknown|"
+                   r"changing locations|across locations|supports a|establish(?:es|ed)? no|are established|"
+                   r"does not specify|is not specified|precise)\b", re.I)
+_PLATE_CONFLICT = re.compile(r"\b(shallow depth|depth of field|bokeh|blurred|blur|movement|motion|portraits?|tracking|"
+                             r"handheld|push[- ]in|\d+mm|lens|close-?ups?)\b", re.I)
+# Plain lower-case wording on purpose: a capitalised label such as "LOCATION REFERENCE PLATE" gets painted onto
+# signs (it did, on a restaurant entrance).
+PLATE_RULES = (
+    "An establishing photograph of an empty film location, taken by a production designer to record the place "
+    "itself: eye level, wide, deep focus, so its layout and every fixed feature are readable. "
+    "The place is completely empty of people: no person, figure, face, body, silhouette, shadow of a person, "
+    "reflection of a person, crowd or mannequin anywhere. One single continuous photograph filling the whole frame "
+    "edge to edge: no black bars, letterbox or borders, not a collage, grid, storyboard, contact sheet, split screen "
+    "or film strip, no inset pictures. No text anywhere: no captions, numbers, timestamps, words or letters on signs, "
+    "logos or watermarks."
+)
+_OUTDOOR = re.compile(r"\b(exterior|outdoors?|outside|street|square|plaza|route|road|path|trail|countryside|field|"
+                      r"meadow|forest|woods|beach|shore|park|garden|courtyard|fjord|lake|river|stream|mountain|"
+                      r"hill|village|market|rooftop|bridge|harbou?r|desert|valley|cliff)s?\b", re.I)
+_INDOOR = re.compile(r"\b(interior|indoors?|inside|room|hall|lounge|restaurant|apartment|corridor|kitchen|bar|"
+                     r"lobby|office|bedroom|bathroom|studio|shop|store|cafe|diner|church|warehouse|cellar)s?\b", re.I)
+
+
+def place_kind(loc: dict, variant: str = "") -> str:
+    """'outdoor', 'indoor' or '' from the location's name first (it is the planner's label), then its text.
+    An entrance, doorway or gate can be shot from either side, so it gets no hint."""
+    if re.search(r"\b(entrance|entry|doorway|gate|threshold)\b", loc.get("name", "") + " " + loc.get("id", "").replace("_", " "), re.I):
+        return ""
+    for text in (loc.get("name", "") + " " + loc.get("id", "").replace("_", " "), loc.get("description", "") + " " + variant):
+        out, ind = len(_OUTDOOR.findall(text)), len(_INDOOR.findall(text))
+        if out != ind:
+            return "outdoor" if out > ind else "indoor"
+    return ""
+
+
+def canonical_time(text: str) -> str:
+    """'dusk, between the apartment's daylight and dinner at night' -> 'dusk' (the first time-of-day word in it)."""
+    t = (text or "").lower()
+    hits = [(t.find(w), w) for w in TIMES if re.search(rf"\b{re.escape(w)}\b", t)]
+    return min(hits)[1] if hits else (t.split(",")[0].strip()[:40] if t else "")
+
+
+def _place_only(text: str, names: list[str]) -> str:
+    """Keep only the clauses of a description that describe the place: none naming a character, a person, an
+    editing term or a story event (those make an image model draw people or a storyboard)."""
+    name_re = re.compile(r"\b(" + "|".join(re.escape(n) for n in names if n) + r")\b", re.I) if any(names) else None
+    sentences = []
+    for sentence in re.split(r"(?<=[.;])\s+", text or ""):
+        sentence = sentence.strip().rstrip(".;")
+        # A sentence about editing, transitions between places or what the plan leaves open is not about how
+        # this place looks: drop it whole (its clauses would leak, e.g. another location's daylight).
+        if not sentence or _EDITING.search(sentence) or _META.search(sentence):
+            continue
+        clauses = [c.strip() for c in re.split(r",\s+|;\s+", sentence)
+                   if c.strip() and not _PEOPLE.search(c) and not _PLATE_CONFLICT.search(c)
+                   and not (name_re and name_re.search(c))]
+        if clauses:
+            sentences.append(", ".join(clauses))
+    return ". ".join(sentences)
+
+
+EMPTY_SHOT_RULE = ("Nobody is in this shot: no person, figure, face, body or silhouette anywhere in the frame; "
+                   "one single photograph, not a collage.")
+
+
+def _names(bible: dict) -> list[str]:
+    chars = (bible.get("characters") or {}).values()
+    return [str(c.get("name") or "") for c in chars] + [str(c.get("name") or "").split()[0] for c in chars if c.get("name")]
+
+
 def location_plate_prompt(loc: dict, variant: str, bible: dict) -> str:
     style = bible["style"]
-    return (f"{style.get('look', '')}. Wide establishing shot, no people. "
-            f"{_location_text(loc, variant)}. {style.get('grade', '')}")
+    names = _names(bible)
+    place = _place_only(loc.get("description", ""), names)
+    time_key = canonical_time(variant)
+    light = _place_only((loc.get("variants") or {}).get(variant, ""), names)
+    look = _place_only(style.get("look", ""), names)
+    grade = _place_only(style.get("grade", ""), names)
+    kind = place_kind(loc, variant)
+    parts = [PLATE_RULES,
+             {"outdoor": "This place is outdoors: photograph it outside under the open sky, not through a door, window "
+                         "or corridor.",
+              "indoor": "This place is an interior: photograph the room from inside."}.get(kind, ""),
+             f"The place: {place}." if place else "",
+             f"Time of day: {time_key}" + (f"; {light}" if light else "") + "." if time_key or light else "",
+             f"Palette: {loc['palette']}." if loc.get("palette") else "",
+             f"Photographic treatment: {look}." if look else "",
+             f"Colour: {grade}." if grade else "",
+             "Remember: an empty place, nobody in it, one single full-frame photograph, no text."]
+    return " ".join(p for p in parts if p)
 
 
 def infinitetalk_sing_prompt(shot: dict, bible: dict) -> str:
@@ -360,12 +669,3 @@ def infinitetalk_prompt(shot: dict, bible: dict) -> str:
     return _resolve_source_tokens(prompt, shot, bible)
 
 
-def infinitetalk_speaker(shot: dict) -> str:
-    """Return the face whose voice should drive InfiniteTalk, when it is unambiguous."""
-    cast = {ch.get("id") for ch in shot.get("characters") or [] if ch.get("id")}
-    face = shot.get("face")
-    if isinstance(face, str) and face in cast:
-        return face
-    speakers = {d.get("speaker") for d in shot.get("dialogue") or []
-                if (d.get("line") or "").strip() and d.get("speaker") in cast}
-    return next(iter(speakers)) if len(speakers) == 1 else ""

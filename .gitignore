@@ -61,3 +61,6 @@ studio/static/reelwright-local-ca.crt
 build/
 dist/
 *.egg-info/
+
+# Impeccable design critique snapshots (local)
+.impeccable/

@@ -196,7 +196,26 @@ def save_style(sid: str, style: dict) -> dict:
         cur = get_style(sid)
         style = {**cur, **style, "version": int(cur.get("version", 1)) + 1}
         _write(os.path.join(bible_dir(sid), "style.json"), style)
-        return style
+    if style.get("aspect") and style.get("aspect") != cur.get("aspect"):
+        for ep in list_episodes(sid):
+            update_episode(sid, ep["id"], lambda e: apply_aspect(e, style["aspect"]))
+    return style
+
+
+def apply_aspect(e: dict, aspect: str) -> dict:
+    """Give the episode frame and video sizes in the project's shape. An episode whose sizes someone set by hand
+    (not from an aspect) keeps them; 16:9 needs no override. Without this a 9:16 project exported vertical takes
+    onto the default 1024x576 landscape canvas, a small strip between black bars."""
+    if (e.get("video") or e.get("image")) and not e.get("sizes_from_aspect"):
+        return e
+    sizes = _settings.sizes_for_aspect(aspect, _settings.load())
+    if not sizes or aspect == "16:9":
+        for key in ("video", "image", "sizes_from_aspect"):
+            if e.get("sizes_from_aspect"):
+                e.pop(key, None)
+        return e
+    e["video"], e["image"], e["sizes_from_aspect"] = sizes["video"], sizes["image"], aspect
+    return e
 
 
 def get_props(sid: str) -> list:
@@ -455,10 +474,11 @@ def create_episode(sid: str, title: str) -> dict:
         e = {
             "id": eid, "title": title or eid, "created": now(), "story": "",
             "scenes": [], "shots": [],
-            "gates": {"shots": False, "previz": False, "frames": False, "animatic": False, "takes": False},
+            "gates": {"shots": False, "frames": False, "animatic": False, "takes": False},
             "stats": {"spf": {}}, "music": {"file": "", "volume": 0.25, "duck": True},
             "outputs": {},
         }
+        apply_aspect(e, get_style(sid).get("aspect") or "")
         _write(os.path.join(ep_dir(sid, eid), "episode.json"), e)
         return e
 

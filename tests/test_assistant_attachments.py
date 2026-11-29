@@ -48,8 +48,10 @@ def test_chat_describes_every_attachment_and_returns_only_valid_roles(monkeypatc
     assert response.status_code == 200, response.text
     assert "song.mp3 (audio" in captured["user"] and "mira.jpg (image" in captured["user"]
     assert "attachment_roles" in captured["schema"]["properties"]
+    # Every attachment gets exactly one role; a file the model skipped or mislabelled falls back to "other".
     assert response.json()["attachment_roles"] == [{"name": "song.mp3", "role": "music"},
-                                                   {"name": "mira.jpg", "role": "character:Mira"}]
+                                                   {"name": "mira.jpg", "role": "character:Mira"},
+                                                   {"name": "roof.jpg", "role": "other"}]
 
 
 def test_chat_rejects_bad_attachment_metadata(monkeypatch, tmp_path):
@@ -65,7 +67,8 @@ def test_clean_roles_keeps_known_names_and_roles():
     roles = assistant.clean_roles([{"name": "a.jpg", "role": "location"}, {"name": "a.jpg", "role": "music"},
                                    {"name": "b.wav", "role": "character:"}, {"name": "c.mp4", "role": "source_video"}],
                                   ["a.jpg", "b.wav", "c.mp4"])
-    assert roles == [{"name": "a.jpg", "role": "location"}, {"name": "c.mp4", "role": "source_video"}]
+    assert roles == [{"name": "a.jpg", "role": "location"}, {"name": "c.mp4", "role": "source_video"},
+                     {"name": "b.wav", "role": "other"}]
 
 
 def test_create_accepts_free_attachments_and_routes_them_by_role(monkeypatch, tmp_path):
@@ -140,7 +143,7 @@ def test_build_attaches_each_photo_to_the_named_character(monkeypatch, tmp_path)
     monkeypatch.setattr(planner, "plan_episode", lambda *a, **k: (
         [{"id": "S01", "summary": "x"}],
         [planner.new_shot(id="S01_SH01", scene_id="S01", characters=[{"id": mira["id"], "position": "center", "outfit": "default"}],
-                          duration_s=4, duration_locked=True)]))
+                          duration_s=4, duration_locked=True)], {"ok": True, "message": ""}))
     jobs.job_assistant_build(jobs.Job("assistant", "Build", None, {}), sid, eid, video_engine="infinitetalk")
     assert len(store.get_character(sid, mira["id"])["refs"]) == 1
     assert len(store.get_character(sid, sam["id"])["refs"]) == 1

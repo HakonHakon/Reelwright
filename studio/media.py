@@ -49,10 +49,20 @@ def probe(ffprobe: str, path: str) -> dict:
 
 # ── Images ──────────────────────────────────────────────────────────────
 
-def fit_image(src: str, dst: str, width: int, height: int, crop: dict | None = None) -> str:
-    """Crop to the target aspect (centre, or a crop box in 0-1 fractions) and resize."""
+def fit_image(src: str, dst: str, width: int, height: int, crop: dict | None = None,
+              fit: str = "cover") -> str:
+    """Fit a photo into a frame, optionally preserving its full image or cropping to fill."""
     im = ImageOps.exif_transpose(Image.open(src)).convert("RGB")
     W, H = im.size
+    if fit == "contain":
+        im.thumbnail((width, height), Image.Resampling.LANCZOS)
+        canvas = Image.new("RGB", (width, height), (18, 18, 18))
+        canvas.paste(im, ((width - im.width) // 2, (height - im.height) // 2))
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        canvas.save(dst)
+        return dst
+    if fit != "cover":
+        raise ValueError("Fit must be 'cover' or 'contain'")
     target = width / height
     if crop:
         if not isinstance(crop, dict) or not all(k in crop for k in ("x", "y", "w", "h")):
@@ -80,6 +90,41 @@ def fit_image(src: str, dst: str, width: int, height: int, crop: dict | None = N
 
 
 POSITION_X = {"left": 0.32, "center": 0.5, "right": 0.68, "background": 0.5, "foreground": 0.5}
+
+
+# How tall the face is in a punch-in, as a share of the frame height (eyes sit in the upper third).
+FACE_SHARE = {"extreme close-up": 0.60, "close-up": 0.36, "medium close-up": 0.24, "medium": 0.15}
+MAX_PUNCH_SCALE = 4.5      # beyond this the redraw cannot restore detail: render the shot fresh instead
+
+
+def face_punch_box(size: tuple[int, int], face: tuple[int, int, int, int], framing: str, width: int, height: int):
+    """(crop box, enlargement) that frames `face` (x, y, w, h in the master) for `framing` at the output aspect,
+    or None when the framing is not a face framing."""
+    share = FACE_SHARE.get((framing or "").lower())
+    if not share:
+        return None
+    W, H = size
+    fx, fy, fw, fh = face
+    ch = fh / share
+    cw = ch * width / height
+    if cw > W:                                   # the master is too narrow for this aspect: use its full width
+        cw = W; ch = cw * height / width
+    if ch > H:
+        ch = H; cw = ch * width / height
+    cx = fx + fw / 2
+    eyes = fy + fh * 0.42
+    x0 = min(max(0.0, cx - cw / 2), W - cw)
+    y0 = min(max(0.0, eyes - ch * (0.5 if share >= 0.5 else 0.36)), H - ch)
+    box = (int(x0), int(y0), int(x0 + cw), int(y0 + ch))
+    return box, height / max(1.0, ch)
+
+
+def crop_to(src: str, dst: str, box, width: int, height: int) -> str:
+    im = ImageOps.exif_transpose(Image.open(src)).convert("RGB")
+    im = im.crop(box).resize((width, height), Image.LANCZOS)
+    os.makedirs(os.path.dirname(dst), exist_ok=True)
+    im.save(dst)
+    return dst
 
 
 def punch_crop(src: str, dst: str, width: int, height: int, fraction: float, position: str = "center",
@@ -110,9 +155,48 @@ def last_frame(ffmpeg: str, video: str, dst: str) -> str:
     return dst
 
 
-def middle_frame(ffmpeg: str, video: str, dst: str, seconds: float) -> str:
-    _run([ffmpeg, "-y", "-ss", f"{max(0.0, seconds / 2):.2f}", "-i", video, "-frames:v", "1", dst])
+def frame_at(ffmpeg: str, video: str, dst: str, seconds: float) -> str:
+    """One still at `seconds` into the video (used to check a take's faces against the character references)."""
+    os.makedirs(os.path.dirname(dst), exist_ok=True)
+    _run([ffmpeg, "-y", "-ss", f"{max(0.0, seconds):.2f}", "-i", video, "-frames:v", "1", "-update", "1", dst])
+    if not os.path.exists(dst):
+        raise MediaError(f"could not extract a frame of {video} at {seconds:.2f}s")
     return dst
+
+
+def trim_letterbox(path: str, dark: int = 18, min_bar: float = 0.015) -> bool:
+    """Remove black bars a model painted around a picture ("cinematic" letterbox): crop the near-black edge rows and
+    columns, then crop to the original aspect ratio and scale back to the original size. True if it changed."""
+    import numpy as np
+    from PIL import Image
+    with Image.open(path) as im:
+        rgb = im.convert("RGB")
+    a = np.asarray(rgb.convert("L"), dtype=np.float32)
+    h, w = a.shape
+    rows = a.max(axis=1) <= dark           # a bar row is uniformly near black (max, so a dim scene is not a bar)
+    cols = a.max(axis=0) <= dark
+
+    def run(mask):
+        n = 0
+        for v in mask:
+            if not v:
+                break
+            n += 1
+        return n
+    top, bottom, left, right = run(rows), run(rows[::-1]), run(cols), run(cols[::-1])
+    if max(top, bottom) < h * min_bar and max(left, right) < w * min_bar:
+        return False
+    if top + bottom > h * 0.4 or left + right > w * 0.4:
+        return False                           # mostly black: a night scene, not bars
+    box = [left, top, w - right, h - bottom]
+    bw, bh = box[2] - box[0], box[3] - box[1]
+    target = w / h
+    if bw / bh > target:                        # too wide now: trim the sides to the original aspect
+        nw = round(bh * target); box[0] += (bw - nw) // 2; box[2] = box[0] + nw
+    else:
+        nh = round(bw / target); box[1] += (bh - nh) // 2; box[3] = box[1] + nh
+    rgb.crop(tuple(box)).resize((w, h), Image.LANCZOS).save(path)
+    return True
 
 
 # ── QC ──────────────────────────────────────────────────────────────────

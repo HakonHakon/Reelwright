@@ -28,7 +28,7 @@ class TakeTimelineEditor {
     this.api = ctx.base + '/timeline';
     root.innerHTML = `<section class="take-editor" aria-label="Video timeline editor" tabindex="0">
       <div class="edit-heading"><div><h2>Takes editor</h2><span class="edit-status muted small" data-edit-status data-state="saved" role="status" aria-live="polite">Timeline ready · source takes retained</span></div>
-        <div class="row"><button data-edit="focus" title="Full-screen editor (Esc to exit)">Expand editor</button><button data-edit="inspector" title="Show or hide the clip and music settings">Inspector</button><button data-edit="undo" aria-label="Undo timeline edit" title="Undo (Ctrl+Z)">Undo</button><button data-edit="redo" aria-label="Redo timeline edit" title="Redo (Ctrl+Shift+Z)">Redo</button>
+        <div class="row"><button data-edit="focus" title="Full-screen editor (Esc to exit)">Expand editor</button><button data-edit="inspector" aria-pressed="false" title="Show or hide the clip and music settings">Inspector</button><button data-edit="undo" aria-label="Undo timeline edit" title="Undo (Ctrl+Z)">Undo</button><button data-edit="redo" aria-label="Redo timeline edit" title="Redo (Ctrl+Shift+Z)">Redo</button>
         <button data-edit="save" title="Edits also autosave">Save now</button><button data-edit="export" class="primary">Render timeline</button></div></div>
       <div class="edit-stage"><div class="edit-monitor"><video data-edit-video playsinline preload="metadata"></video><div class="edit-title-preview" aria-hidden="true"></div><div class="edit-overlay-preview" aria-hidden="true"></div><div class="edit-reframe-masks" hidden aria-hidden="true"><i></i><i></i><i></i><i></i></div><span data-edit-empty>Add a take from the library below</span>
         <div class="edit-transport"><button data-edit="play" aria-label="Play timeline" title="Play / pause (Space)">▶</button><button data-edit="start" aria-label="Go to timeline start" title="Go to start (Home)">↤</button>
@@ -36,7 +36,7 @@ class TakeTimelineEditor {
         <output class="edit-tc" data-edit-tc aria-label="Timecode">00:00:00:00</output><output data-edit-time>00:00.000</output><span class="grow"></span></div>
         <input data-edit-scrub type="range" min="0" step="1" value="0" aria-label="Timeline playhead"></div>
         <aside class="edit-inspector" data-edit-inspector></aside></div>
-      <div class="edit-tools"><span class="edit-sel" data-edit-sel>No clip selected</span>
+      <div class="edit-tools"><span class="edit-sel" data-edit-sel>No clip selected</span><button data-edit="multi" class="touch-only" aria-pressed="false" title="Tap clips to add them to the selection">Select several</button>
         <div class="tb-group"><button data-edit="split" title="Split at playhead (S)">Split <span class="kbd">S</span></button><button data-edit="trim-start" title="Trim start to playhead (Q)">⇤ Trim start <span class="kbd">Q</span></button><button data-edit="trim-end" title="Trim end to playhead (W)">Trim end ⇥ <span class="kbd">W</span></button><button data-edit="duplicate" title="Duplicate (Ctrl+D)">Duplicate</button></div>
         <div class="tb-group"><button data-edit="earlier" aria-label="Move earlier" title="Move earlier (Alt+←)">← Earlier</button><button data-edit="later" aria-label="Move later" title="Move later (Alt+→)">Later →</button><button data-edit="delete" class="danger" title="Delete and close the gap (Delete)">Delete</button></div>
         <span class="grow"></span>
@@ -58,10 +58,11 @@ class TakeTimelineEditor {
         <label class="btn file-pick" title="Voice-over or sound effects on their own lane (up to 8)">Add audio lane<input data-edit-lane type="file" accept="audio/*,.mp3,.wav,.m4a,.flac,.ogg,.aac" aria-label="Add audio lane"></label>
         <button data-edit="mute-all">Mute all takes</button><button data-edit="shot-lengths">Use shot lengths</button><button data-edit="sync">Choose lip-sync clips</button>
         <span class="grow"></span><button data-edit="reload" title="Throw away unsaved edits and reload the saved timeline">Discard unsaved edits</button><button data-edit="picked" title="Rebuild the timeline from the takes picked in the library">Reset to picked takes</button></div>
-      <p class="muted small edit-help">Drag a clip’s grip (⠿) to reorder, or its edges to trim. <span class="kbd">Shift</span>/<span class="kbd">Ctrl</span>-click selects several clips. Split and delete ripple the video track. Edits autosave. <span class="kbd">Space</span> play · <span class="kbd">Delete</span> remove clip · <span class="kbd">Ctrl</span> <span class="kbd">Z</span> undo</p>
+      <p class="muted small edit-help">Drag a clip’s grip (⠿) to reorder, or its edges to trim. <span class="pointer-only"><span class="kbd">Shift</span>/<span class="kbd">Ctrl</span>-click selects several clips.</span><span class="touch-only">Turn on Select several, then tap clips to group them.</span> Split and delete ripple the video track. Edits autosave.<span class="pointer-only"> <span class="kbd">Space</span> play · <span class="kbd">Delete</span> remove clip · <span class="kbd">Ctrl</span> <span class="kbd">Z</span> undo</span></p>
       <div class="edit-results"></div>
       <audio data-edit-music preload="metadata"></audio></section>`;
     this.video = $('[data-edit-video]', root); this.audio = $('[data-edit-music]', root);
+    requestAnimationFrame(() => { const ins = $('.edit-inspector', root); if (ins) $('[data-edit="inspector"]', root)?.setAttribute('aria-pressed', String(getComputedStyle(ins).display !== 'none')); });
     this.video.onloadedmetadata = () => this.syncMedia(true);
     this.audio.onloadedmetadata = () => this.syncMedia(true);
     root.onclick = event => { event.stopPropagation(); if (!event.target.closest('input, select, textarea, button, summary, a, label')) $('.take-editor', root).focus({preventScroll: true}); this.click(event).catch(error => this.error(error)).finally(() => this.refocus()); };
@@ -110,7 +111,7 @@ class TakeTimelineEditor {
     if (event.shiftKey && this.anchor && clips.some(c => c.id === this.anchor)) {
       const a = clips.findIndex(c => c.id === this.anchor), b = clips.findIndex(c => c.id === id);
       this.selection = new Set(clips.slice(Math.min(a, b), Math.max(a, b) + 1).map(c => c.id)); this._primary = id;
-    } else if (event.ctrlKey || event.metaKey) {
+    } else if (event.ctrlKey || event.metaKey || this.multi) {
       if (this.selection.has(id) && this.selection.size > 1) { this.selection.delete(id); if (this._primary === id) this._primary = [...this.selection].pop(); }
       else { this.selection.add(id); this._primary = id; }
       this.anchor = id;
@@ -1056,7 +1057,8 @@ class TakeTimelineEditor {
     const action = event.target.closest('[data-edit]')?.dataset.edit;
     const c = this.clip;
     if (action === 'focus') { const panel = $('.take-editor', this.root); const focus = !panel.classList.contains('focused'); panel.classList.toggle('focused', focus); document.body.classList.toggle('timeline-focus', focus); $('[data-edit="focus"]', this.root).textContent = focus ? 'Exit expanded view' : 'Expand editor'; return; }
-    if (action === 'inspector') { const visible = getComputedStyle($('.edit-inspector', this.root)).display !== 'none'; const panel = $('.take-editor', this.root); panel.classList.toggle('inspector-hidden', visible); panel.classList.toggle('inspector-open', !visible); return; }
+    if (action === 'inspector') { const visible = getComputedStyle($('.edit-inspector', this.root)).display !== 'none'; const panel = $('.take-editor', this.root); panel.classList.toggle('inspector-hidden', visible); panel.classList.toggle('inspector-open', !visible); event.target.closest('[data-edit]').setAttribute('aria-pressed', String(!visible)); return; }
+    if (action === 'multi') { this.multi = !this.multi; event.target.closest('[data-edit]').setAttribute('aria-pressed', String(this.multi)); if (!this.multi && this.selection.size > 1) { this.selected = this._primary; this.draw(); } return; }
     if (action === 'play') return this.togglePlay();
     if (action === 'start') return this.seek(0);
     if (action === 'save') return this.flush();
@@ -1122,7 +1124,7 @@ class TakeTimelineEditor {
     if (ovEl) { this.pause(); this.overlaySel = ovEl.dataset.overlayMove; this.markerSel = null; this.titleSel = null; this.draw(); return; }
     const button = event.target.closest('[data-clip]');
     if (button && this.overlaySel) this.overlaySel = null;
-    const again = button && !event.shiftKey && !event.ctrlKey && !event.metaKey && this.tap('clip:' + button.dataset.clip) === 2;
+    const again = button && !event.shiftKey && !event.ctrlKey && !event.metaKey && !this.multi && this.tap('clip:' + button.dataset.clip) === 2;
     if (button) { this.pick(button.dataset.clip, event); this.draw(); }
     if (event.target.closest('.edit-canvas') && !event.target.closest('[data-edge], [data-grip]')) {
       const x = event.clientX - $('.edit-canvas', this.root).getBoundingClientRect().left;

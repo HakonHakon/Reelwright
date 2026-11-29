@@ -26,6 +26,8 @@ SCHEMA = {
         "project_name": {"type": "string"},
         "episode_title": {"type": "string"},
         "ready_to_build": {"type": "boolean"},
+        "characters": {"type": "array", "items": {"type": "string"},
+                       "description": "names of the story's characters, so the user can confirm which photo is whom"},
         "attachment_roles": {
             "type": "array",
             "items": {"type": "object",
@@ -34,7 +36,7 @@ SCHEMA = {
         },
     },
     "required": ["in_scope", "reply", "story_draft", "project_name", "episode_title", "ready_to_build",
-                 "attachment_roles"],
+                 "characters", "attachment_roles"],
 }
 
 ATTACHMENT_KINDS = ("image", "audio", "video")
@@ -70,8 +72,10 @@ def system_prompt() -> str:
         "- Ask at most one concise follow-up question when an essential detail is missing.\n"
         "- The user attaches files freely in the chat (photos, songs, voice notes, videos). Files stay local: you "
         "see only each file's name, type and size, never its content, so never claim to have seen or heard it. "
-        "Decide what each file is for from the conversation and file names, and ask when unsure. Return one entry "
-        "per attached file in attachment_roles with role: music (soundtrack/song), source_video (a reference "
+        "Decide what each file is for from the conversation and file names, and ask when unsure. Return exactly one entry "
+        "for EVERY attached file in attachment_roles, preserving its exact file name; never omit an attachment. "
+        "For multiple character photos, map each to its matching named character from the conversation, and list every character's name in characters; the user confirms each photo's person before the build. If names "
+        "cannot be inferred, use character:<name> only when clear, otherwise other. Use role: music (soundtrack/song), source_video (a reference "
         "video whose audio/timing is reused), character:<Character Name> (a photo of that person), location, "
         "style (look reference) or other.\n"
         "- Reply in the user's language. Keep reply short and practical; put the full story in story_draft.\n"
@@ -86,7 +90,7 @@ def _text(value, limit: int) -> str:
 
 def refusal() -> dict:
     return {"in_scope": False, "reply": REFUSAL, "story_draft": "", "project_name": "", "episode_title": "",
-            "ready_to_build": False, "attachment_roles": []}
+            "ready_to_build": False, "characters": [], "attachment_roles": []}
 
 
 def attachments_context(items) -> tuple[str, list[str]]:
@@ -113,8 +117,17 @@ def attachments_context(items) -> tuple[str, list[str]]:
             if lines else ""), names
 
 
+def clean_characters(value) -> list[str]:
+    out = []
+    for item in value if isinstance(value, list) else []:
+        name = _text(item, 80)
+        if name and not _CODE.search(name) and name.casefold() not in {x.casefold() for x in out}:
+            out.append(name)
+    return out[:20]
+
+
 def clean_roles(roles, names) -> list[dict]:
-    """One valid role per attached file name, in the model's order; unknown files and roles are dropped."""
+    """Return one valid role per attachment, defaulting missing model classifications to ``other``."""
     known, out, seen = set(names), [], set()
     for item in roles if isinstance(roles, list) else []:
         if not isinstance(item, dict):
@@ -123,6 +136,7 @@ def clean_roles(roles, names) -> list[dict]:
         if name in known and name not in seen and _ROLE.match(role):
             seen.add(name)
             out.append({"name": name, "role": role})
+    out.extend({"name": name, "role": "other"} for name in names if name not in seen)
     return out
 
 
@@ -141,4 +155,5 @@ def enforce(result, names=()) -> dict:
             "project_name": _text(result.get("project_name"), MAX_TITLE_CHARS),
             "episode_title": _text(result.get("episode_title"), MAX_TITLE_CHARS),
             "ready_to_build": bool(result.get("ready_to_build")) and bool(draft),
+            "characters": clean_characters(result.get("characters")),
             "attachment_roles": clean_roles(result.get("attachment_roles"), names)}

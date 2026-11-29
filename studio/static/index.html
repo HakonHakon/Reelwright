@@ -13,7 +13,7 @@
 <link rel="apple-touch-icon" href="/static/icons/apple-touch-icon.png">
 <meta name="color-scheme" content="dark light">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23181a19'/%3E%3Crect x='14' y='4' width='4' height='24' fill='%23d8341f'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="/static/studio.css">
+<link rel="stylesheet" href="/static/studio.css?v=mobile-20261129-1">
 <script>try { var t = localStorage.getItem("rw-theme") || (matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark"); document.documentElement.dataset.theme = t; } catch (e) {}</script>
 </head>
 <body>
@@ -51,6 +51,7 @@
     <nav id="nav"></nav>
     <div class="nav-spacer"></div>
     <div class="svc" id="status"></div>
+    <button type="button" class="install-side" id="install-app"><svg class="i"><use href="#i-plus"/></svg><span class="lbl">Install app on this device</span></button>
     <div class="side-foot">
       <button class="icon-btn" id="theme-btn" aria-label="Toggle theme" title="Toggle theme"><svg class="i"><use href="#i-moon"/></svg></button>
       <button class="icon-btn" id="collapse-btn" aria-label="Collapse sidebar" title="Collapse sidebar ( [ )"><svg class="i"><use href="#i-panel"/></svg></button>
@@ -70,7 +71,7 @@
 
 <button id="menu-backdrop" aria-label="Close navigation" hidden></button>
 <nav class="mobile-nav" aria-label="App navigation">
-  <a href="#/">Projects</a><a href="#/assistant">Assistant</a><button id="mobile-search">Search</button><button id="mobile-jobs">Activity</button><button id="install-app">Install app</button><button id="mobile-refresh">Reload</button>
+  <a href="#/" data-mnav="projects"><svg class="i"><use href="#i-folder"/></svg><span>Projects</span></a><a href="#/assistant" data-mnav="assistant"><svg class="i"><use href="#i-clapper"/></svg><span>Assistant</span></a><button type="button" id="mobile-search"><svg class="i"><use href="#i-search"/></svg><span>Search</span></button><button type="button" id="mobile-jobs"><svg class="i"><use href="#i-activity"/></svg><span>Activity</span></button>
 </nav>
 <div class="network-status" id="network-status" role="status" hidden>Connection lost. Reconnect to your home network to save or render.</div>
 <div class="toasts" id="toasts"></div>
@@ -92,9 +93,9 @@
   <div class="lb-bar"><span id="lb-count"></span><span class="kbd">← →</span><span class="kbd">Esc</span></div>
 </div>
 <div id="modal" class="modal hidden" role="dialog" aria-modal="true" aria-label="Reelwright dialog"><div class="modal-body" id="modal-body"></div></div>
-<script src="/static/studio.js?v=reference-autofill-20261126-1"></script>
-<script src="/static/timeline.js"></script>
-<script src="/static/episode.js?v=entity-mentions-20261128-1"></script>
-<script src="/static/app-install.js"></script>
+<script src="/static/studio.js?v=mobile-20261129-1"></script>
+<script src="/static/timeline.js?v=mobile-20261129-1"></script>
+<script src="/static/episode.js?v=mobile-20261129-1"></script>
+<script src="/static/app-install.js?v=mobile-20261129-1"></script>
 </body>
 </html>

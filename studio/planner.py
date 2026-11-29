@@ -527,7 +527,8 @@ def plan_shots(s: dict, b: dict, scene: dict, prev: dict | None = None, nxt: dic
             f"Summary: {scene.get('summary', '')}\nCharacters: {scene.get('characters')}\n"
             f"Beats: {scene.get('beats')}\nDialogue: {scene.get('dialogue')}"
             + (f"\nThis is a transition scene." if scene.get("transition") else "")
-            + _neighbour_brief(prev, nxt) + _budget_brief(scene))
+            + _neighbour_brief(prev, nxt) + _budget_brief(scene)
+            + (f"\nDIRECTOR NOTE for this scene (follow it): {scene['director_note']}" if scene.get("director_note") else ""))
     system = "You are a film director writing a shot list. " + rules
     data = llm.chat(s, "planner", system, user, _shot_schema(b, scene), temperature=0.6)
     cap = int((scene.get("budget") or {}).get("shots") or 0)

@@ -50,23 +50,72 @@ async function paintElements(host, ctx) {
   });
 }
 
+// The Director: chat about this episode; it proposes changes, you apply them one by one (studio/director.py).
+const Director = { open: false, busy: false };
+async function paintDirector(host, ctx) {
+  if (!host) return;
+  if (!Director.open) { host.innerHTML = ""; return; }
+  let messages = [];
+  try { messages = (await GET(`${ctx.base}/director`)).messages; } catch (error) { toast(String(error.message || error), true); }
+  const card = (a) => `<div class="row small dir-action" style="border:1px solid var(--line,#ddd);border-radius:8px;padding:6px 8px;margin:4px 0">
+      <span class="grow"><b>${esc(a.summary || a.type)}</b>${a.reason ? `<br><span class="muted">${esc(a.reason)}</span>` : ""}
+      ${a.value && a.type !== "delete_shot" ? `<details><summary class="muted">value</summary><div style="white-space:pre-wrap">${esc(a.value)}</div></details>` : ""}</span>
+      ${a.status === "applied" ? `<span class="chip good">applied</span>` : a.status === "invalid" ? `<span class="chip">not applicable</span>`
+        : `<button class="primary small" data-apply="${esc(a.id)}">Apply</button>`}</div>`;
+  const msg = (m) => `<div class="assistant-message ${m.role === "user" ? "user" : "bot"}"><b>${m.role === "user" ? "You" : "Director"}</b>
+      <div>${esc(m.content).replace(/\n/g, "<br>")}</div>${(m.actions || []).map(card).join("")}</div>`;
+  const pending = messages.flatMap((m) => (m.actions || []).filter((a) => a.status === "proposed"));
+  host.innerHTML = `<section class="card">
+    <div class="row"><h3 class="grow" style="margin:0">🎬 Director</h3>
+      ${pending.length > 1 ? `<button class="small" id="dir-apply-all">Apply all ${pending.length}</button>` : ""}
+      ${messages.length ? `<button class="small link" id="dir-clear">Clear chat</button>` : ""}</div>
+    <p class="muted small" style="margin:.2em 0 .6em">Ask for changes in your own words: “make shot 3 a close-up”, “Maryam wears the red dress from scene 2 on”, “we are 6 seconds too long”.
+      The Director proposes; nothing changes until you apply it. It never spends credits.</p>
+    <div class="assistant-thread" id="dir-thread" style="max-height:340px">${messages.map(msg).join("") || `<span class="muted small">No messages yet.</span>`}</div>
+    <div class="row" style="margin-top:6px"><textarea id="dir-input" rows="2" class="grow" maxlength="8000" placeholder="Tell the Director what to change…"></textarea>
+      <button class="primary" id="dir-send" ${Director.busy ? "disabled" : ""}>${Director.busy ? "Thinking…" : "Send"}</button></div></section>`;
+  const thread = $("#dir-thread", host); thread.scrollTop = thread.scrollHeight;
+  const applyOne = async (id) => {
+    try { const r = await POST(`${ctx.base}/director/apply`, { id }); if (r.job) toast("Re-planning in the background (Activity)."); return true; }
+    catch (error) { toast(String(error.message || error), true); return false; }
+  };
+  const after = () => { if (typeof route === "function") route(); };
+  host.querySelectorAll("[data-apply]").forEach((b) => b.onclick = async () => { b.disabled = true; if (await applyOne(b.dataset.apply)) after(); else b.disabled = false; });
+  const all = $("#dir-apply-all", host);
+  if (all) all.onclick = async () => { all.disabled = true; for (const a of pending) await applyOne(a.id); after(); };
+  const clear = $("#dir-clear", host);
+  if (clear) clear.onclick = async () => { await POST(`${ctx.base}/director/clear`, {}); paintDirector(host, ctx); };
+  const send = async () => {
+    const input = $("#dir-input", host), text = input.value.trim();
+    if (!text || Director.busy) return;
+    Director.busy = true; paintDirector(host, ctx);
+    try { await POST(`${ctx.base}/director/chat`, { message: text }); }
+    catch (error) { toast(String(error.message || error), true); }
+    Director.busy = false; paintDirector(host, ctx);
+  };
+  $("#dir-send", host).onclick = send;
+  $("#dir-input", host).onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } };
+}
+
 async function viewEpisode(view, sid, eid, tab) {
   const [d, e] = await Promise.all([getSeries(sid), GET(`/api/s/${sid}/e/${eid}`)]);
   const ctx = { sid, eid, d, e, base: `/api/s/${sid}/e/${eid}`, chars: d.bible.characters, locs: d.bible.locations };
   crumbs([[d.series.name, `#/s/${sid}`], [e.title, null]]);
-  view.innerHTML = `<div id="ep-head"></div><div id="tab"></div>`;
+  view.innerHTML = `<div id="ep-head"></div><div id="director-panel"></div><div id="tab"></div>`;
   const paintHead = () => {
     const e = ctx.e, g = e.gates || {};
     const done = { story: e.shots.length > 0 || (e.scenes || []).length > 0, shots: !!g.shots, frames: !!g.frames, animatic: !!g.animatic, takes: !!g.takes, cut: !!(e.outputs && e.outputs.final) };
     const nDone = Object.values(done).filter(Boolean).length;
     $("#ep-head").innerHTML = `
     <div class="page-head"><div class="grow"><h1>${esc(e.title)}</h1>
-      <div class="row sub"><span class="chip">${e.shots.length} shots</span><span class="chip">runtime ${fmtSec(e._runtime)}</span><span class="chip">est. render ${fmtSec(e._estimate_s)} at ${e._settings.takes_per_shot} takes/shot</span><span class="chip ${nDone === 6 ? "good" : "accent"}">${nDone}/6 stages done</span></div></div></div>
+      <div class="row sub"><span class="chip">${e.shots.length} shots</span><span class="chip">runtime ${fmtSec(e._runtime)}</span><span class="chip">est. render ${fmtSec(e._estimate_s)} at ${e._settings.takes_per_shot} takes/shot</span><span class="chip ${nDone === 6 ? "good" : "accent"}">${nDone}/6 stages done</span></div></div>
+      <button id="director-toggle" class="${Director.open ? "primary" : ""}" aria-expanded="${Director.open}">🎬 Director</button></div>
     ${planNotices(e)}
     <div id="ep-elements"></div>
     <nav class="tabs" aria-label="Episode stages">${TABS.map(([k, label, gate, short], i) => `<a href="#/s/${sid}/e/${eid}/${k}" class="${k === tab ? "on" : ""} ${done[k] ? "done" : ""}" ${k === tab ? 'aria-current="page"' : ""}><span class="n">${done[k] ? ic("check") : i + 1}</span><span class="tl">${label.replace(/^\d+\.\s*/, "")}</span><span class="ts">${short}</span>${gate && g[gate] ? `<span class="gate chip good">approved</span>` : ""}</a>`).join("")}</nav>
     <div class="progress"><div style="width:${Math.round((nDone / 6) * 100)}%"></div></div>`;
     paintElements($("#ep-elements"), ctx);
+    $("#director-toggle").onclick = () => { Director.open = !Director.open; paintHead(); paintDirector($("#director-panel"), ctx); };
     pageMenu($("#ep-head"), [["Clone episode…", () => cloneEpisode(sid, eid, e.title)], ["Delete episode…", async () => {
       if (await ask(`Delete episode ${ctx.e.title}? Files are kept in a .deleted folder.`, "Delete", true)) {
         await api("DELETE", ctx.base); location.hash = `#/s/${sid}`;
@@ -74,6 +123,7 @@ async function viewEpisode(view, sid, eid, tab) {
     }, true]]);
   };
   paintHead();
+  paintDirector($("#director-panel"), ctx);
   document.body.classList.add("has-stepper");  // phones: the stage stepper takes the bottom bar
   const el = $("#tab");
   const fn = { story: tabStory, shots: tabShots, frames: tabFrames, animatic: tabAnimatic, takes: tabTakes, cut: tabCut }[tab] || tabStory;

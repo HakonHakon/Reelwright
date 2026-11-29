@@ -950,6 +950,21 @@ def job_playground(job, sid, body, openart_approval=None):
 
 # ── Episode planning ────────────────────────────────────────────────────
 
+def assign_engines(shots, sid, e, job=None):
+    """Per-shot engine from the project's default (lip-sync only where a face must follow a voice or the song)."""
+    style = store.get_style(sid)
+    default = style.get("default_engine") or ""
+    if not default:
+        return
+    has_song = bool((e.get("music") or {}).get("file"))
+    for shot in shots:
+        if shot.get("engine"):
+            continue
+        engine, model, reason = providers.choose_engine(shot, default, "", lip_sync_to_song=has_song)
+        if engine != default:
+            shot["engine"], shot["engine_reason"] = engine, reason
+
+
 def job_plan(job, sid, eid, model=""):
     s, _ = _ctx()
     s = llm.with_choice(s, "planner", model)
@@ -958,6 +973,7 @@ def job_plan(job, sid, eid, model=""):
         raise ValueError("Paste a story first.")
     llm.prepare(s, "planner", job.say)
     scenes, shots, check = planner.plan_episode(s, sid, e["story"], log=job.say)
+    assign_engines(shots, sid, e)
 
     def apply(ep):
         ep["scenes"], ep["shots"] = scenes, shots
@@ -1304,6 +1320,7 @@ def job_replan_scene(job, sid, eid, scene_id, model=""):
     llm.prepare(s, "planner", job.say)
     job.say(f"Re-planning shots for {scene_id}...")
     new = planner.replan_scene(s, sid, scene, e["scenes"])
+    assign_engines(new, sid, e)
 
     def apply(ep):
         keep = [sh for sh in ep["shots"] if sh.get("scene_id") != scene_id]

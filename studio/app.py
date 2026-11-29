@@ -1,6 +1,7 @@
 """Studio web app: JSON API + a single-page UI (static/index.html)."""
 
 import json
+from contextlib import nullcontext
 import html
 import ipaddress
 import math
@@ -18,7 +19,7 @@ from fastapi.staticfiles import StaticFiles
 from PIL import Image
 
 from . import comfy as comfy_mod
-from . import assistant, beats, elements, blocking, chatgpt_plan, claude_bridge, cloud, dialogue, higgsfield, jobs, llm, media, planner, prompts, store, providers, timeline, voices, openart, openart_mcp, openart_images
+from . import assistant, beats, director, elements, blocking, chatgpt_plan, claude_bridge, cloud, dialogue, higgsfield, jobs, llm, media, planner, prompts, store, providers, timeline, voices, openart, openart_mcp, openart_images
 from . import settings as settings_mod
 from . import shotparser_import
 
@@ -1240,6 +1241,60 @@ def _guard(check):
         check()
     except elements.Locked as exc:
         raise HTTPException(409, str(exc)) from None
+
+
+@app.get("/api/s/{sid}/e/{eid}/director")
+def director_get(sid: str, eid: str):
+    e = _ep(sid, eid)
+    return {"messages": (e.get("director") or {}).get("messages") or []}
+
+
+@app.post("/api/s/{sid}/e/{eid}/director/chat")
+def director_chat(sid: str, eid: str, request: Request, body: dict = Body(...)):
+    """One Director turn: a reply plus proposed changes; nothing is changed until a proposal is applied."""
+    _ep(sid, eid)
+    s = _s()
+    model_ref = str(body.get("model_ref") or "").strip()
+    try:
+        conn = cloud.resolve_text(s, model_ref)[0] if model_ref else llm.provider(s, "planner")
+    except cloud.CloudError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    plan_use = nullcontext()
+    if conn == "chatgpt_plan":
+        _require_loopback(request)
+        if not chatgpt_plan.status().get("sharing"):
+            raise HTTPException(400, "Connect ChatGPT and approve plan usage before selecting this model.")
+        plan_use = chatgpt_plan.assistant_plan_use()
+    try:
+        with plan_use:
+            return director.chat(s, sid, eid, str(body.get("message") or ""), model_ref)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    except (llm.LLMError, cloud.CloudError) as exc:
+        raise HTTPException(502, str(exc)) from exc
+
+
+@app.post("/api/s/{sid}/e/{eid}/director/apply")
+def director_apply(sid: str, eid: str, body: dict = Body(...)):
+    """Apply one stored Director proposal by its id (the client cannot change what it does)."""
+    _ep(sid, eid)
+
+    def replan(scene_id):
+        _ensure_idle(sid, eid)
+        return _submit("replan", f"Re-plan {scene_id} (Director)", jobs.job_replan_scene, sid=sid, eid=eid, scene_id=scene_id)
+    try:
+        result = director.apply(sid, eid, str(body.get("id") or ""), submit_replan=replan)
+    except KeyError:
+        raise HTTPException(404, "That proposal no longer exists.") from None
+    except director.Invalid as exc:
+        raise HTTPException(409, f"Not applied: {exc}") from None
+    return {**result, "episode": _decorate(sid, _ep(sid, eid))}
+
+
+@app.post("/api/s/{sid}/e/{eid}/director/clear")
+def director_clear(sid: str, eid: str):
+    store.update_episode(sid, eid, lambda ep: ep.pop("director", None))
+    return {"messages": []}
 
 
 @app.get("/api/s/{sid}/e/{eid}/elements")

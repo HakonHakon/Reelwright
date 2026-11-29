@@ -20,5 +20,10 @@ Reelwright is a local AI film studio. A **project** holds a **bible** (style, ch
 - For a remake of a reference video: describe the shots and lines; the original audio may be reused for private use only.
 - For true or personal stories: the Studio keeps hard moments non-graphic (shadows, sound, reactions) and can use symbolic visuals.
 
+## After the project is built
+- **Elements** (episode header): every character and location the shots use, whether it has an approved reference image, and a lock. Lock an approved identity so nothing changes it. Approve a photo per character and a plate per location before rendering: consistency comes from these images.
+- **Director** (🎬 in the episode header): chat about the episode ("make shot 3 a close-up", "we run 6 s long"). It proposes changes and the user applies them; it never spends credits.
+- OpenArt takes can start from the approved first frame or directly from the character photos and location plate (element video); "auto" picks the frame when one is approved.
+
 ## What the assistant does
 It shapes the user's idea into a clear story draft with a project name and episode title, asks at most one question when something essential is missing, explains how the Studio will build it, and answers questions about using the Studio (characters, shots, frames, takes, voices, music, lip-sync, editing, exporting). When the draft is ready, the user presses Create and the Studio builds the project.

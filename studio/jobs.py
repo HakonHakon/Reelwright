@@ -2047,13 +2047,87 @@ def take_identity_check(s, path, sh, b, seconds) -> dict | None:
         media.frame_at(s["ffmpeg"], path, still, max(0.0, float(seconds or 0) / 2))
     except media.MediaError:
         return None
-    return _identity_check(still, sh, b)
+    check = _identity_check(still, sh, b)
+    check["cuts"] = media.scene_cuts(s["ffmpeg"], path)
+    return check
+
+
+LIKENESS_ENGINES = {"wan", "ltx", "minimax_local", "ltx_lipsync", "infinitetalk"}   # local: a re-roll costs only time
+LIKENESS_SAMPLES = (0.05, 0.5, 0.95)
+DRIFT_DROP = 0.25      # a face this much less like its references than at the start has turned into someone else
+
+
+def take_likeness(s, path, sh, b, seconds) -> dict:
+    """{character id: [start, middle, end]}: best face similarity to all of that character's references at 5%, 50%
+    and 95% of a take; None where no face was visible at all."""
+    from . import detect
+    refs = {c["id"]: [store.abs_media(r) for r in elements.character_refs(c)] for c, _ in prompts.characters_in(sh, b)}
+    refs = {cid: rs for cid, rs in refs.items() if rs}
+    if not refs:
+        return {}
+    out = {cid: [] for cid in refs}
+    base = os.path.splitext(path)[0]
+    for i, frac in enumerate(LIKENESS_SAMPLES):
+        still = f"{base}_lk{i}.png"
+        try:
+            media.frame_at(s["ffmpeg"], path, still, float(seconds or 0) * frac)
+            measured = detect.analyze(still, refs)
+        except Exception:
+            return {}
+        finally:
+            if os.path.exists(still):
+                os.remove(still)
+        # No face at all: everyone turned away or left, nothing to judge. A face that shrank or blurred until the
+        # detector lost it is drift (re-rolls are free, so this errs on the strict side).
+        for cid in refs:
+            out[cid].append(round(max((f["sims"].get(cid, 0) for f in measured["faces"]), default=0), 3)
+                            if measured["faces"] else None)
+    return out
+
+
+def likeness_drift(likeness: dict, b: dict) -> list[str]:
+    """Flags for characters whose face the video lost: right at the start, then unlike the references later."""
+    from . import detect
+    flags = []
+    for cid, values in (likeness or {}).items():
+        start, later = values[0], [v for v in values[1:] if v is not None]
+        if start is None or start < detect.RESEMBLES or not later:
+            continue
+        worst = min(later)
+        if worst < detect.RESEMBLES or worst < start - DRIFT_DROP:
+            c = store.find_character(b["characters"], cid) or {}
+            flags.append(f"identity drift: {c.get('name') or cid} {start:.2f} at the start, {worst:.2f} later")
+    return flags
+
+
+def likeness_score(item: dict) -> float:
+    """Worst measured likeness of any character over the take (higher is better; unmeasured takes rank last)."""
+    values = [v for vs in (item.get("likeness") or {}).values() for v in vs if v is not None]
+    return min(values) if values else -1.0
+
+
+class _Attempts:
+    """range(n) that can grow: retry() adds one more pass (a free local re-roll of a drifted take)."""
+    def __init__(self, n):
+        self.n, self.rerolls = n, 0
+
+    def __iter__(self):
+        i = 0
+        while i < self.n:
+            yield i
+            i += 1
+
+    def retry(self):
+        self.n += 1
+        self.rerolls += 1
 
 
 def identity_flags(check: dict | None) -> list[str]:
     if not check:
         return []
     flags = [issue.replace("detector: ", "identity: ") for issue in check.get("critical") or []]
+    if check.get("cuts"):
+        flags.append(f"the model cut to a new shot at {', '.join(f'{x:.1f}s' for x in check['cuts'][:3])}")
     for cid, score in (check.get("identity_similarity") or {}).items():
         if check.get("identity_match") is False and score is not None:
             flags.append(f"identity drift: {cid} looks like its reference only {score:.2f}")
@@ -2228,7 +2302,8 @@ def job_takes(job, sid, eid, shot_ids=None, takes=None, force=False, engine_over
                 done += 1
                 job.progress = [done, len(todo) * n_takes]
             continue
-        for t in range(n_takes):
+        attempts = _Attempts(n_takes)
+        for t in attempts:
             job.check()
             seed = _seed()
             prefix = f"studio/{eid}/{sh['id']}"
@@ -2358,10 +2433,28 @@ def job_takes(job, sid, eid, shot_ids=None, takes=None, force=False, engine_over
                     "sig": store.bible_signature(b, sh), "created": store.now()}
             if raw_take:
                 item["raw"] = store.rel(raw_take); item["model"] += " + LatentSync"
+            if engine in LIKENESS_ENGINES:
+                item["likeness"] = take_likeness(s, path, sh, b, info["duration"])
+                drift = likeness_drift(item["likeness"], b)
+                cuts = media.scene_cuts(s["ffmpeg"], path)
+                if cuts:
+                    drift.append(f"the model cut to a new shot at {', '.join(f'{x:.1f}s' for x in cuts[:3])}")
+                item["flags"] = item["flags"] + drift
+                if drift:
+                    job.say("  ⚠ " + "; ".join(drift))
+                    if attempts.rerolls < int(s.get("likeness_rerolls", 2)):
+                        attempts.retry()
+                        job.progress = [done, len(todo) * n_takes + attempts.rerolls]
+                        job.say("  re-rolling with a new seed (local, free)")
 
             def apply(ep, sid_=sh["id"], item_=item, eng=engine, spf_=spf):
                 shot = store.find_shot(ep, sid_)
                 shot["takes"]["items"].append(item_)
+                items_ = shot["takes"]["items"]
+                if not shot["takes"].get("locked") and any(x.get("likeness") for x in items_):
+                    # the take that keeps the faces best plays, until the user picks one
+                    if shot["takes"].get("selected") is None:
+                        shot["takes"]["selected"] = max(range(len(items_)), key=lambda i: likeness_score(items_[i]))
                 old = ep["stats"]["spf"].get(eng)
                 ep["stats"]["spf"][eng] = round(spf_ if not old else old * 0.7 + spf_ * 0.3, 3)
             store.update_episode(sid, eid, apply)
@@ -2636,13 +2729,29 @@ def _first_frame_for(job, s, sid, eid, e, sh):
             return None
         dst = _ep_path(sid, eid, "frames", sh["id"], f"chain_{int(time.time())}.png")
         media.last_frame(s["ffmpeg"], store.abs_media(take["file"]), dst)
+        b = _episode_bible(sid, e)
+        check = _identity_check(dst, sh, b) if _character_refs(sh, b) else None
+        lost = bool(check) and check.get("identity_match") is False
+        # Chaining a frame whose faces drifted passes the drift on to every later shot. Measured on 31 chained
+        # frames: mean likeness 0.23, against 0.70 for frames drawn from the photos.
+        own = next((i for i, cand in reversed(list(enumerate(sh["frame"].get("candidates") or [])))
+                    if cand.get("source") != "chain" and os.path.exists(store.abs_media(cand.get("file") or ""))), None)
 
         def apply(ep):
             shot = store.find_shot(ep, sh["id"])
             shot["frame"]["candidates"].append({"file": store.rel(dst), "source": "chain", "seed": None,
-                                                "from": take["file"], "check": None})
-            shot["frame"]["selected"] = len(shot["frame"]["candidates"]) - 1
+                                                "from": take["file"], "check": check})
+            if not (lost and own is not None):
+                shot["frame"]["selected"] = len(shot["frame"]["candidates"]) - 1
         store.update_episode(sid, eid, apply)
+        if lost:
+            detail = "; ".join(i.replace("detector: ", "") for i in check.get("issues") or [] if "resemble" in i)
+            if own is not None:
+                job.say(f"{sh['id']}: the previous take ends on faces unlike the cast ({detail}); "
+                        "starting from this shot's own frame instead of chaining.")
+                return store.abs_media(sh["frame"]["candidates"][own]["file"])
+            job.say(f"{sh['id']}: ⚠ chained from a frame whose faces drifted ({detail}); render a frame for this "
+                    "shot or re-roll the previous take.")
         return dst
     sel = _selected_frame(sh)
     if not sel and sh.get("frame_from"):

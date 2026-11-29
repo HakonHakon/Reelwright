@@ -31,6 +31,8 @@ DEFAULTS = {
     "ffprobe": "",
     "candidates_per_shot": 4,
     "takes_per_shot": 2,
+    # local takes whose faces drift from the character references are re-rendered with a new seed (free, GPU time)
+    "likeness_rerolls": 2,
     "image": {"width": 1344, "height": 768},
     "video": {"width": 1024, "height": 576, "fps": 24},
     "flux": {

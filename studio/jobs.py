@@ -324,7 +324,10 @@ def _validate_distinct_character_refs(entries: list[tuple[dict, str]]) -> None:
     """Reject an identical photo assigned to different cast members before it can confuse identity mapping."""
     owners = {}
     for character, rel in entries:
-        digest = _reference_digest(rel)
+        try:
+            digest = _reference_digest(rel)
+        except OSError:      # a missing photo is reported where it is used; it cannot be a shared one
+            continue
         previous = owners.get(digest)
         if previous and previous[0] != character.get("id"):
             raise ValueError(

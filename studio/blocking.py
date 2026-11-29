@@ -114,9 +114,12 @@ def still_style(text, limit=360):
         r"changing locations?|"
         r"hair|facial|camera (?:move|movement|track|pan|push|pull))\b", re.I)
     kept = []
-    for clause in re.split(r"[.;]+", str(text or "")):
-        clause = " ".join(clause.split()).strip(" ,")
-        if not clause or conflicting.search(clause):
+    # Sentences end at "." or ";" but not inside a number ("2.39:1"); within one, only the comma-separated
+    # phrases that conflict go, so "photorealistic, 2.39:1 widescreen, subtle grain" keeps its treatment words.
+    for sentence in re.split(r"[.;]+(?!\d)", str(text or "")):
+        phrases = (" ".join(p.split()).strip() for p in sentence.split(","))
+        clause = ", ".join(p for p in phrases if p and not conflicting.search(p))
+        if not clause:
             continue
         if len("; ".join([*kept, clause])) > limit:
             break

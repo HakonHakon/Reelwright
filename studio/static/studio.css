@@ -1440,8 +1440,8 @@ input:focus, select:focus, textarea:focus { border-color: var(--ink-2); }
   .mobile-nav a, .mobile-nav button { min-height: 52px; }
   /* Timeline editor: wider trim edges and a full-height grip a thumb can hold. */
   .edit-edge { width: 22px; }
-  .edit-grip { line-height: 40px; left: 22px; }
-  .edit-clip.narrow .edit-grip, .edit-clip.tiny .edit-grip { left: 0; }
+  .edit-grip, .edit-clip.narrow .edit-grip { line-height: 36px; left: 22px; }  /* clear of the 22px trim edge */
+  .edit-clip.tiny .edit-grip { left: 0; }
   .trk-btn { width: 36px; height: 36px; font-size: 12px; }
   .edit-monitor input[type=range] { min-height: 44px; }
 }

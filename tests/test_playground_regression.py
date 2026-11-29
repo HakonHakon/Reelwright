@@ -14,7 +14,7 @@ def test_qwen_playground_keeps_reference_render(monkeypatch):
     monkeypatch.setattr(jobs.store, "bible", lambda sid: bible)
     monkeypatch.setattr(jobs.store, "abs_media", lambda rel: rel)
     monkeypatch.setattr(jobs.os.path, "isfile", lambda path: True)
-    monkeypatch.setattr(jobs.prompts, "image_prompt", lambda sh, b: "Maryam in a room.")
+    monkeypatch.setattr(jobs.prompts, "image_prompt", lambda sh, b, **_: "Maryam in a room.")
     monkeypatch.setattr(jobs.prompts, "characters_in", lambda sh, b: [(b['characters'][c['id']], c) for c in sh['characters']])
     monkeypatch.setattr(jobs, "_qwen2511_refs", lambda sh, b, n: [(ch, "maryam.png")])
     monkeypatch.setattr(jobs.workflows, "qwen2511_image", lambda s, prompt, *args: prompts.append(prompt) or {"reference_render": True})

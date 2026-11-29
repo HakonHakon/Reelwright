@@ -11,6 +11,7 @@ from studio import claude_bridge, mcp_server, media, settings, store
 @pytest.fixture
 def shot(monkeypatch, tmp_path):
     monkeypatch.setattr(settings, "DATA_ROOT", str(tmp_path))
+    monkeypatch.setattr(settings, "SETTINGS_PATH", str(tmp_path / "settings.json"))
     monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **k: [(None, None, None, "", ("93.184.216.34", 443))])
     s = store.create_series("Bridge test")
     e = store.create_episode(s["id"], "Pilot")

@@ -947,7 +947,7 @@ async function tabFrames(el, ctx) {
     activeShotId = shot.id;
     const selected = shot.frame?.selected != null ? shot.frame.candidates?.[shot.frame.selected] : null;
     const characters = Object.entries(ctx.chars || {});
-    const locations = Object.entries(ctx.locs || {});
+    const locations = Object.entries(ctx.locs || {}).sort(([a], [b]) => (b === shot.location_id) - (a === shot.location_id));
     const activeCharacters = new Set((shot.characters || []).map((ch) => ch.id));
     const activeLoc = shot.location_id || "";
     const thumbs = (shot.frame?.candidates || []).map((candidate, k) => `<button class="ms-candidate ${shot.frame.selected === k ? "selected" : ""}" data-pick="${k}" data-shot="${esc(shot.id)}" title="${shot.frame.selected === k ? "Selected first frame" : "Use as first frame"}"><img src="${media(candidate.file)}" alt="First frame candidate ${k + 1}" loading="lazy"><span>${shot.frame.selected === k ? "Selected" : `Frame ${k + 1}`}</span></button>`).join("");
@@ -964,44 +964,61 @@ async function tabFrames(el, ctx) {
       "720p": { "16:9": "1280 × 720", "9:16": "720 × 1280", "1:1": "1280 × 1280", "4:5": "1024 × 1280", "4:3": "1280 × 960", "3:4": "960 × 1280" } };
     const standardValue = outputDims.standard[aspect], hdValue = outputDims["720p"][aspect];
     const activeSceneGroup = sceneGroups().find((group) => group.shots.includes(shot)) || sceneGroups()[0];
+    const groups = sceneGroups();
+    const status = (s) => {
+      const pick = s.frame?.selected != null ? s.frame.candidates?.[s.frame.selected] : null;
+      if (pick) return `<img src="${media(pick.file)}" alt="" loading="lazy">`;
+      return s.start_mode === "chain" ? `<span title="Continues the previous take">↪</span>` : "";
+    };
+    const needsFrame = (s) => s.start_mode !== "chain" && s.frame?.selected == null;
+    const sceneName = (group) => group.id === "__unassigned__" ? "Unassigned" : `Scene ${group.id}`;
+    const frameState = selected ? ["good", "First frame picked"] : shot.start_mode === "chain" ? ["", "Continues the previous take"] : ["warn", "Needs a first frame"];
     root.innerHTML = `
-      <div class="ms-topline"><div><p class="eyebrow">MULTI-SHOT VIDEO</p><h2>Build the sequence</h2><p class="muted small">Describe each shot, cast project elements, then choose its opening and ending frames.</p></div>
-        <a class="ms-link-button" href="#/s/${ctx.sid}/e/${ctx.eid}/shots">Detailed shot controls</a></div>
-      <div class="ms-mobile-picker" aria-label="Choose scene and shot">
-        <label>Scene<select id="ms-scene">${sceneGroups().map((group) => `<option value="${esc(group.id)}" ${group.id === activeSceneGroup?.id ? "selected" : ""}>${esc(group.scene?.summary ? `${group.id} · ${group.scene.summary}` : group.id === "__unassigned__" ? "Unassigned" : group.id)}</option>`).join("")}</select></label>
-        <label>Shot<select id="ms-shot">${(activeSceneGroup?.shots || []).map((item) => `<option value="${esc(item.id)}" ${item.id === shot.id ? "selected" : ""}>${esc(shotLabel(item, shots.indexOf(item)))} · ${esc(item.id)}</option>`).join("")}</select></label>
-      </div>
-      <div class="ms-shot-scenes" aria-label="Shots by scene">
-        ${sceneGroups().map((group) => `<section class="ms-scene-group"><div class="ms-scene-label"><b>${esc(group.id === "__unassigned__" ? "Unassigned" : `Scene ${group.id}`)}</b>${group.scene?.summary ? `<span>${esc(group.scene.summary)}</span>` : ""}</div>
-          <div class="ms-shot-tabs" role="tablist" aria-label="${esc(group.scene?.summary || group.id)}">${group.shots.map((s) => {
-            const i = shots.indexOf(s);
-            return `<button type="button" role="tab" aria-selected="${s.id === activeShotId}" class="${s.id === activeShotId ? "on" : ""}" data-ms-shot="${esc(s.id)}">${esc(shotLabel(s, i))}</button>`;
-          }).join("")}</div></section>`).join("")}
-        <button type="button" class="ms-add-shot" data-ms-add>＋ Add shot</button>
-      </div>
-      <section class="ms-prompt card">
-        <label for="ms-action">Prompt · ${esc(shotLabel(shot, index))}</label>
-        <textarea id="ms-action" data-ms-action data-entity-mentions placeholder="Define this shot. Type @ to mention a character or location." rows="4">${esc(shot.action || "")}</textarea>
-        <div class="ms-prompt-meta"><span class="muted small">${esc(shot.framing || "medium")} · ${esc(shot.camera || "camera not set")} · ${fmtDur(shot.duration_s)}</span><button type="button" data-ms-save>Save prompt &amp; elements</button></div>
-      </section>
-      <section class="ms-elements card"><div class="ms-section-head"><div><h3>Elements</h3><p class="muted small">Tap a character to add or remove it. Choose a location for this shot.</p></div><a href="#/s/${ctx.sid}/style">Manage</a></div>
-        <div class="ms-element-strip">${locCards}${charCards || `<span class="muted small">Add characters in the project bible.</span>`}</div>
-      </section>
-      <section class="ms-frames card"><div class="ms-section-head"><div><h3>Frames</h3><p class="muted small">The first frame anchors the shot. Add an optional end frame to guide its final image.</p></div><span class="chip ${selected ? "good" : "warn"}">${selected ? "First frame selected" : shot.start_mode === "chain" ? "Continues previous take" : "First frame needed"}</span></div>
-        <div class="ms-frame-slots">
-          <label class="ms-frame-slot ${selected ? "has-image" : ""}">${selected ? `<img src="${media(selected.file)}" alt="Selected first frame">` : `<span class="ms-frame-empty"><b>＋</b><span>First frame</span><small>Upload or generate options</small></span>`}
-            <span class="ms-frame-label">First frame</span><input type="file" accept="image/*,.heic,.heif" data-upframe="${esc(shot.id)}" aria-label="Upload first frame for ${esc(shot.id)}"></label>
-          <label class="ms-frame-slot ${shot.end_frame ? "has-image" : ""}">${shot.end_frame ? `<img src="${media(shot.end_frame)}" alt="Selected end frame">` : `<span class="ms-frame-empty"><b>＋</b><span>Last frame</span><small>Optional ending image</small></span>`}
-            <span class="ms-frame-label">Last frame</span><input type="file" accept="image/*,.heic,.heif" data-upend="${esc(shot.id)}" aria-label="Upload end frame for ${esc(shot.id)}"></label>
-        </div>
-        ${thumbs ? `<div class="ms-candidates" aria-label="First frame candidates">${thumbs}</div>` : ""}
-        ${shot.start_mode === "chain" ? `<p class="muted small">This shot uses the previous take’s last frame as its opening image.</p>` : ""}
-      </section>
-      <section class="ms-output card"><div><h3>Output</h3><p class="muted small">These settings apply to this episode.</p></div>
-        <label>Aspect ratio<select id="ms-aspect"><option value="16:9" ${aspect === "16:9" ? "selected" : ""}>Widescreen (16:9)</option><option value="9:16" ${aspect === "9:16" ? "selected" : ""}>Portrait (9:16)</option><option value="1:1" ${aspect === "1:1" ? "selected" : ""}>Square (1:1)</option><option value="4:5" ${aspect === "4:5" ? "selected" : ""}>Portrait (4:5)</option><option value="4:3" ${aspect === "4:3" ? "selected" : ""}>Classic landscape (4:3)</option><option value="3:4" ${aspect === "3:4" ? "selected" : ""}>Portrait (3:4)</option></select></label>
-        <label>Resolution<select id="ms-resolution"><option value="standard" ${resolution === "standard" ? "selected" : ""}>Standard (${esc(standardValue)})</option><option value="720p" ${resolution === "720p" ? "selected" : ""}>HD · ${esc(hdValue)}</option></select></label>
-        <button class="primary ms-generate" type="button" data-ms-generate>${selected || shot.start_mode === "chain" ? "Generate video take" : "Generate first frame"}</button>
-      </section>`;
+      <div class="ms-layout">
+        <nav class="ms-rail" aria-label="Shots">
+          ${groups.map((group) => `<div class="ms-rail-scene"><b>${esc(sceneName(group))}</b>${group.scene?.summary ? `<span>${esc(group.scene.summary)}</span>` : ""}</div>
+            ${group.shots.map((s) => { const i = shots.indexOf(s), on = s.id === activeShotId;
+              return `<button type="button" class="ms-rail-shot ${on ? "on" : ""} ${needsFrame(s) ? "needs" : ""}" data-ms-shot="${esc(s.id)}" ${on ? 'aria-current="true"' : ""}><span class="ms-rail-thumb">${status(s)}</span><span class="ms-rail-name">${esc(shotLabel(s, i))}</span><span class="ms-rail-dur">${fmtDur(s.duration_s)}</span></button>`; }).join("")}`).join("")}
+          <button type="button" class="ms-rail-add" data-ms-add>${ic("plus")} Add shot</button>
+        </nav>
+        <section class="ms-editor card" aria-label="${esc(shotLabel(shot, index))}">
+          <div class="ms-picker"><button type="button" class="icon-btn" data-ms-step="-1" aria-label="Previous shot" ${index === 0 ? "disabled" : ""}>${ic("left")}</button><label><span class="sr-only">Shot</span><select id="ms-shot">${groups.map((group) => `<optgroup label="${esc(sceneName(group) + (group.scene?.summary ? ` · ${group.scene.summary}` : ""))}">${group.shots.map((s) => `<option value="${esc(s.id)}" ${s.id === shot.id ? "selected" : ""}>${esc(shotLabel(s, shots.indexOf(s)))}${needsFrame(s) ? " · needs frame" : ""}</option>`).join("")}</optgroup>`).join("")}</select></label><button type="button" class="icon-btn" data-ms-step="1" aria-label="Next shot" ${index === shots.length - 1 ? "disabled" : ""}>${ic("chev")}</button></div>
+          <header class="ms-shot-head">
+            <button type="button" class="icon-btn ms-head-step" data-ms-step="-1" aria-label="Previous shot" ${index === 0 ? "disabled" : ""}>${ic("left")}</button>
+            <div class="ms-shot-title"><h2>${esc(shotLabel(shot, index))} <span class="ms-shot-id">${esc(shot.id)}</span></h2>
+              <p>${esc(activeSceneGroup ? sceneName(activeSceneGroup) : "")} · ${esc(shot.framing || "medium")} · ${esc(shot.camera || "camera not set")} · ${fmtDur(shot.duration_s)}</p></div>
+            <button type="button" class="icon-btn ms-head-step" data-ms-step="1" aria-label="Next shot" ${index === shots.length - 1 ? "disabled" : ""}>${ic("chev")}</button>
+            <a class="ms-detail-link" href="#/s/${ctx.sid}/e/${ctx.eid}/shots">Shot details</a>
+          </header>
+          <div class="ms-block">
+            <label class="ms-block-label" for="ms-action">What happens</label>
+            <textarea id="ms-action" data-ms-action data-entity-mentions placeholder="Describe the shot. Type @ to mention a character or location." rows="4">${esc(shot.action || "")}</textarea>
+          </div>
+          <div class="ms-block">
+            <div class="ms-block-head"><span class="ms-block-label">Cast &amp; location</span><a href="#/s/${ctx.sid}/style">Manage</a></div>
+            <div class="ms-element-row"><span class="ms-row-label">Cast</span><div class="ms-element-strip">${charCards || `<span class="muted small">Add characters in the project bible.</span>`}</div></div>
+            <div class="ms-element-row"><span class="ms-row-label">Location</span><div class="ms-element-strip">${locCards || `<span class="muted small">Add locations in the project bible.</span>`}</div></div>
+          </div>
+          <div class="ms-block">
+            <div class="ms-block-head"><span class="ms-block-label">Frames</span><span class="chip ${frameState[0]}">${frameState[1]}</span></div>
+            <div class="ms-frame-slots ${["9:16", "4:5", "3:4"].includes(aspect) ? "portrait" : ""}" style="--ar:${aspect.replace(":", "/")}">
+              <label class="ms-frame-slot ${selected ? "has-image" : ""}">${selected ? `<img src="${media(selected.file)}" alt="Selected first frame">` : `<span class="ms-frame-empty">${ic("image")}<span>First frame</span><small>Upload, or generate below</small></span>`}
+                <span class="ms-frame-label">First</span><input type="file" accept="image/*,.heic,.heif" data-upframe="${esc(shot.id)}" aria-label="Upload first frame for ${esc(shot.id)}"></label>
+              <label class="ms-frame-slot ${shot.end_frame ? "has-image" : ""}">${shot.end_frame ? `<img src="${media(shot.end_frame)}" alt="Selected end frame">` : `<span class="ms-frame-empty">${ic("image")}<span>Last frame</span><small>Optional</small></span>`}
+                <span class="ms-frame-label">Last</span><input type="file" accept="image/*,.heic,.heif" data-upend="${esc(shot.id)}" aria-label="Upload end frame for ${esc(shot.id)}"></label>
+            </div>
+            ${thumbs ? `<div class="ms-candidates" aria-label="First frame options">${thumbs}</div>` : ""}
+          </div>
+          <footer class="ms-actions">
+            <div class="ms-output" title="These apply to the whole episode">
+              <label>Aspect<select id="ms-aspect"><option value="16:9" ${aspect === "16:9" ? "selected" : ""}>16:9 widescreen</option><option value="9:16" ${aspect === "9:16" ? "selected" : ""}>9:16 portrait</option><option value="1:1" ${aspect === "1:1" ? "selected" : ""}>1:1 square</option><option value="4:5" ${aspect === "4:5" ? "selected" : ""}>4:5 portrait</option><option value="4:3" ${aspect === "4:3" ? "selected" : ""}>4:3 classic</option><option value="3:4" ${aspect === "3:4" ? "selected" : ""}>3:4 portrait</option></select></label>
+              <label>Size<select id="ms-resolution"><option value="standard" ${resolution === "standard" ? "selected" : ""}>${esc(standardValue)}</option><option value="720p" ${resolution === "720p" ? "selected" : ""}>${esc(hdValue)} HD</option></select></label>
+            </div>
+            <button type="button" data-ms-save>Save</button>
+            <button class="primary ms-generate" type="button" data-ms-generate>${selected || shot.start_mode === "chain" ? "Generate video take" : "Generate first frame"}</button>
+          </footer>
+        </section>
+      </div>`;
   };
   el.innerHTML = `
     <div id="ms-composer"></div>
@@ -1103,6 +1120,8 @@ async function tabFrames(el, ctx) {
   el.onclick = async (ev) => {
     const ms = ev.target.closest("[data-ms-shot], [data-ms-add], [data-ms-char], [data-ms-location], [data-ms-save], [data-ms-generate]");
     if (ms?.dataset.msShot) { activeShotId = ms.dataset.msShot; renderComposer(); return; }
+    const step = ev.target.closest("[data-ms-step]");
+    if (step) { const i = shots.findIndex((s) => s.id === activeShotId) + +step.dataset.msStep; if (shots[i]) { activeShotId = shots[i].id; renderComposer(); $(".ms-editor", el)?.scrollIntoView({ block: "nearest" }); } return; }
     if (ms?.dataset.msChar) {
       const shot = shots.find((s) => s.id === activeShotId), id = ms.dataset.msChar;
       if (!shot) return;
@@ -1165,11 +1184,6 @@ async function tabFrames(el, ctx) {
       return;
     }
     if (t.matches?.("[data-openart-option]")) { selectedOpenArtOptions(); return; }
-    if (t.id === "ms-scene") {
-      const group = sceneGroups().find((item) => item.id === t.value);
-      if (group?.shots[0]) { activeShotId = group.shots[0].id; renderComposer(); }
-      return;
-    }
     if (t.id === "ms-shot") { activeShotId = t.value; renderComposer(); return; }
     if (t.dataset.upframe) { const f = t.files[0]; if (f) { if (composerDirty) await saveComposer(); uploadFrame(ctx, t.dataset.upframe, f, false); } t.value = ""; }
     if (t.dataset.upend) { const f = t.files[0]; if (f) { if (composerDirty) await saveComposer(); uploadFrame(ctx, t.dataset.upend, f, true); } t.value = ""; }

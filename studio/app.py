@@ -1020,6 +1020,7 @@ async def char_upload(sid: str, cid: str, kind: str = Form("ref"), file: UploadF
     _guard(lambda: elements.guard_identity("character", c, what="adding a reference photo"))
     p = await _save_upload(file, os.path.join(store.char_dir(sid, cid), "refs"))
     c["refs"] = (c.get("refs") or []) + [store.rel(p)]
+    c["draft"] = False            # a reference photo is the identity; the planner's text is no longer the source
     return store.save_character(sid, c, bump=False)
 
 
@@ -1034,6 +1035,8 @@ def char_refs(sid: str, cid: str, body: dict = Body(...)):
     if body.get("remove"):
         refs = [r for r in refs if r != body["remove"]]
     c["refs"] = refs
+    if body.get("add"):
+        c["draft"] = False
     return store.save_character(sid, c, bump=False)
 
 
@@ -1206,26 +1209,51 @@ async def loc_upload(sid: str, lid: str, variant: str = Form("day"), file: Uploa
     return store.save_location(sid, loc, bump=False)
 
 
+def _location_picture(loc: dict, variant: str = "", file: str = "") -> str:
+    """The picture to describe a location from: the one asked for, else the approved plate for this time of day,
+    any approved plate, the newest upload, the newest candidate."""
+    known = {c.get("file") for c in loc.get("candidates") or []} | set((loc.get("plates") or {}).values())
+    if file:
+        if file not in known:
+            raise HTTPException(400, "That picture does not belong to this location.")
+        return file
+    plates = loc.get("plates") or {}
+    candidates = loc.get("candidates") or []
+    uploads = [c["file"] for c in candidates if c.get("source") == "upload"]
+    for choice in (plates.get(variant), next(iter(plates.values()), None), uploads[-1] if uploads else None,
+                   candidates[-1]["file"] if candidates else None):
+        if choice and os.path.exists(store.abs_media(choice)):
+            return choice
+    raise HTTPException(400, "Render, upload or approve a picture of this location first.")
+
+
 @app.post("/api/s/{sid}/locations/{lid}/describe-reference")
-def loc_describe_reference(sid: str, lid: str):
-    """Suggest editable location fields from the most recently uploaded establishing picture."""
+def loc_describe_reference(sid: str, lid: str, body: dict | None = Body(default=None)):
+    """Suggest the location's description, palette and the lighting of one time of day from its approved plate
+    (or another of its pictures). Only suggestions: the page fills the fields and the user saves."""
     loc = store.get_location(sid, lid) or _404("location")
-    candidates = [item for item in (loc.get("candidates") or []) if item.get("source") == "upload"]
-    if not candidates:
-        raise HTTPException(400, "Upload a location reference picture first.")
+    body = body or {}
+    variant = str(body.get("variant") or next(iter(loc.get("variants") or {"day": ""}))).strip()
+    picture = _location_picture(loc, variant, str(body.get("file") or ""))
     schema = {"type": "object", "properties": {
         "name": {"type": "string"}, "description": {"type": "string"},
-        "palette": {"type": "string"}, "day_variant": {"type": "string"}},
-        "required": ["name", "description", "palette", "day_variant"]}
-    prompt = ("Inspect this location reference image and describe only visible facts. "
-              "Name: short relevant label, 1-3 words. Description: useful set description covering layout, materials, "
-              "architecture and visible key objects. Palette: concise dominant colors. Day variant: describe visible "
-              "lighting as a production-ready day lighting variant. Do not infer unseen areas or sounds. Return the requested JSON.")
+        "palette": {"type": "string"}, "lighting": {"type": "string"}, "day_variant": {"type": "string"}},
+        "required": ["name", "description", "palette", "lighting"]}
+    prompt = ("This picture is the approved reference plate of a film location: the place every shot set here is "
+              "drawn from. Describe only what is visible and permanent, so an image model can redraw the same place. "
+              "Name: a short label, 1-3 words. Description: 50-90 words of fixed geography: layout and size, "
+              "architecture, walls, floor, ceiling or sky, doors and windows, key furniture and objects and where they "
+              "are, materials and condition. Never mention people, characters, actions, story, camera or time of day "
+              "in the description, and do not invent areas outside the picture. Palette: 3-6 dominant colours. "
+              f"Lighting: one sentence on the light in this picture (source, direction, warmth) as the '{variant}' "
+              "lighting of this place. Return the requested JSON.")
     try:
-        return llm.chat(_s(), "vision", "You describe visual references accurately.", prompt, schema,
-                        images=[store.abs_media(candidates[-1]["file"])], temperature=0.2)
+        fields = llm.chat(_s(), "vision", "You describe film locations from reference pictures, precisely and briefly.",
+                          prompt, schema, images=[store.abs_media(picture)], temperature=0.2)
     except Exception as exc:
         raise HTTPException(502, f"Reference analysis failed: {exc}") from exc
+    lighting = str(fields.get("lighting") or fields.get("day_variant") or "").strip()
+    return {**fields, "lighting": lighting, "day_variant": lighting, "variant": variant, "picture": picture}
 
 
 @app.post("/api/s/{sid}/locations/{lid}/approve")
@@ -1233,6 +1261,7 @@ def loc_approve(sid: str, lid: str, body: dict = Body(...)):
     loc = store.get_location(sid, lid) or _404("location")
     _guard(lambda: elements.guard_identity("location", loc, what="approving a new plate"))
     loc.setdefault("plates", {})[body.get("variant") or "day"] = body["file"]
+    loc["draft"] = False          # approving the picture is the review: the place now comes from this image
     return store.save_location(sid, loc, bump=False)
 
 

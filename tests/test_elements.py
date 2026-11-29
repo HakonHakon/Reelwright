@@ -68,3 +68,25 @@ def test_openart_reference_uploads_each_image_once(tmp_path, monkeypatch):
     assert len(calls) == 1 and first["url"] == again["url"] and again["label"] == "Image 2"
     openart_mcp.reference(None, None, str(image), purpose="create-image")      # another purpose is another asset
     assert len(calls) == 2
+
+
+def test_approving_a_plate_clears_draft_and_describe_uses_it(tmp_path, monkeypatch):
+    sid, eid = setup(tmp_path, monkeypatch)
+    loc = store.get_location(sid, "apartment")
+    loc["draft"] = True
+    plate = _png(tmp_path / "series" / sid / "bible" / "locations" / "apartment" / "candidates" / "day_001.png")
+    loc["candidates"] = [{"file": store.rel(str(plate)), "variant": "day", "source": "zimage"}]
+    store.save_location(sid, loc, bump=False)
+    client = TestClient(app, client=("127.0.0.1", 43210))
+    approved = client.post(f"/api/s/{sid}/locations/apartment/approve", json={"file": store.rel(str(plate)), "variant": "day"})
+    assert approved.json()["draft"] is False
+    seen = {}
+
+    def fake_chat(s, role, system, prompt, schema, images=None, **kw):
+        seen.update(role=role, images=images, prompt=prompt)
+        return {"name": "Flat", "description": "Bare plaster room.", "palette": "grey", "lighting": "cold window light"}
+    monkeypatch.setattr("studio.app.llm.chat", fake_chat)
+    fields = client.post(f"/api/s/{sid}/locations/apartment/describe-reference", json={"variant": "day"}).json()
+    assert seen["role"] == "vision" and seen["images"][0].endswith("day_001.png") and "Never mention people" in seen["prompt"]
+    assert fields["lighting"] == "cold window light" and fields["variant"] == "day" and fields["picture"].endswith("day_001.png")
+    assert client.post(f"/api/s/{sid}/locations/apartment/describe-reference", json={"file": "elsewhere.png"}).status_code == 400

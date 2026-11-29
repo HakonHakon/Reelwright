@@ -953,7 +953,9 @@ async function viewLocation(view, sid, lid) {
     <div class="card form-grid">
       <div><label>Name</label><input id="f-name" value="${esc(l.name)}"></div>
       <div><label>Colour palette</label><input id="f-pal" value="${esc(l.palette)}"></div>
-      <div class="full"><label>Description (layout, materials, key objects)</label><textarea id="f-desc">${esc(l.description)}</textarea></div>
+      <div class="full"><label class="row"><span class="grow">Description (layout, materials, key objects)</span>
+        <button class="small" id="p-fill" title="The local vision model looks at the approved plate for the time of day chosen under Establishing plates and writes the description, palette and that time's lighting. Review, then save.">✨ Describe from approved plate</button></label>
+        <textarea id="f-desc">${esc(l.description)}</textarea></div>
       <div class="full"><label>Time-of-day variants - one per line, "name: lighting description"</label><textarea id="f-var">${esc(kvToText(l.variants))}</textarea></div>
       <div class="full"><label>Ambient sound</label><input id="f-amb" value="${esc(l.ambience)}"></div>
       <div class="full row save-bar"><button class="primary" id="save">Save location</button><span class="grow"></span><button class="danger" id="del">Delete location…</button></div>
@@ -961,7 +963,7 @@ async function viewLocation(view, sid, lid) {
     <h2>Establishing plates</h2>
     <div class="row"><select id="p-var">${variants.map((v) => `<option>${esc(v)}</option>`).join("")}</select>
       <button class="primary" id="gen-z">Render 4 with Z-Image</button><button id="gen-f">Render 4 with Flux</button>${imageOptions() ? `<select id="gen-cloud" aria-label="Cloud image model">${imageOptions()}</select><button id="gen-cloud-go">Render with this model</button>` : ""}
-      <input type="file" id="p-file" accept="image/*"><button id="p-up">Upload</button><button id="p-fill">Fill fields from picture</button><span class="muted small">Uses the latest uploaded picture with the local vision model.</span></div>
+      <input type="file" id="p-file" accept="image/*"><button id="p-up">Upload</button></div>
     <h3>Approved</h3>
     <div class="cards">${Object.entries(l.plates || {}).map(([v, f]) => `<div class="card"><img class="thumb" src="${media(f)}" data-zoom="${media(f)}"><div class="small muted">${esc(v)}</div></div>`).join("") || `<p class="muted">none</p>`}</div>
     <h3>Candidates</h3>
@@ -991,15 +993,17 @@ async function viewLocation(view, sid, lid) {
     const fd = new FormData(); fd.append("variant", $("#p-var").value); fd.append("file", f);
     await FORM(`/api/s/${sid}/locations/${lid}/upload`, fd); route();
   };
-  $("#p-fill").onclick = async () => {
+  $("#p-fill").onclick = async (event) => {
+    const button = event.currentTarget;
+    button.disabled = true; button.textContent = "Describing…";
     try {
-      const fields = await POST(`/api/s/${sid}/locations/${lid}/describe-reference`, {});
-      $("#f-name").value = fields.name || $("#f-name").value;
+      const fields = await POST(`/api/s/${sid}/locations/${lid}/describe-reference`, { variant: $("#p-var").value });
       $("#f-desc").value = fields.description || $("#f-desc").value;
       $("#f-pal").value = fields.palette || $("#f-pal").value;
-      if (fields.day_variant) { const vars = textToKv($("#f-var").value); vars.day = fields.day_variant; $("#f-var").value = kvToText(vars); }
-      toast("Fields filled from the picture. Review and save when ready.");
+      if (fields.lighting) { const vars = textToKv($("#f-var").value); vars[fields.variant] = fields.lighting; $("#f-var").value = kvToText(vars); }
+      toast(`Description, palette and ${fields.variant} lighting written from ${fields.picture.split("/").pop()}. Review, then Save location.`);
     } catch (err) { toast(err.message, true); }
+    button.disabled = false; button.textContent = "✨ Describe from approved plate";
   };
   view.onclick = async (e) => {
     const t = e.target;

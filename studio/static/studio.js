@@ -489,6 +489,8 @@ async function route() {
   const view = $("#view");
   if (first) { view.innerHTML = SKELETON; view.style.animation = "none"; void view.offsetHeight; view.style.animation = ""; }
   renderNav();
+  const navOn = !parts.length || parts[0] === "s" ? "projects" : parts[0];
+  document.querySelectorAll(".mobile-nav [data-mnav]").forEach((a) => { if (a.dataset.mnav === navOn) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); });
   // Re-rendering the page you are already on must not throw away where you were in it.
   const keep = first ? null : { y: window.scrollY, open: $$("details", view).map((d) => d.open) };
   const dispatch = async () => {

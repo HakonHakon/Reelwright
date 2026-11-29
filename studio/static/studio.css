@@ -785,10 +785,7 @@ input[aria-invalid="true"] { border-color: var(--bad); outline: 2px solid color-
 
 /* Reload button, and the bottom bar inside an installed app */
 #refresh-btn.spinning svg { animation: spin 1s linear infinite; }
-#mobile-refresh { display: none; }
 .standalone #install-app { display: none; }
-.standalone #mobile-refresh { display: flex; }
-@media (max-width: 700px) { .standalone .mobile-nav #mobile-refresh { display: flex; } }
 
 .edit-clip .edit-xfade { position: absolute; top: 0; bottom: 0; left: 0; z-index: 2; pointer-events: none; background: linear-gradient(115deg, #f1b56ecc 0%, #f1b56e33 60%, transparent 100%); border-right: 2px solid #f1b56e; }
 
@@ -1377,3 +1374,95 @@ label.btn.file-pick, label.btn { font-size: 13.5px; margin: 0; }
   .ms-output .ms-generate { grid-column:1/-1; }
 }
 .claude-overall { margin: 10px 0; }
+
+/* ── Mobile & touch pass ──────────────────────────────────────────────────
+   Loaded last on purpose: earlier "design pass" rules reset buttons to 34px,
+   which silently undid the phone sizes above. Everything below wins by order. */
+
+/* Red is the grease pencil again: where you are, what you picked, what is running.
+   Primary actions are ink, so a red mark on screen always means "here". */
+button.primary, .btn.primary { background: var(--ink); border-color: var(--ink); color: var(--paper); }
+button.primary:hover, .btn.primary:hover,
+:root[data-theme="dark"] button.primary:hover { background: color-mix(in srgb, var(--ink) 84%, var(--paper)); border-color: color-mix(in srgb, var(--ink) 84%, var(--paper)); }
+:focus-visible { outline-color: var(--ink); }
+:root { --ring: color-mix(in srgb, var(--ink) 22%, transparent); }
+:root[data-theme="dark"] { --ring: color-mix(in srgb, var(--ink) 28%, transparent); }
+input:focus, select:focus, textarea:focus { border-color: var(--ink-2); }
+
+/* Install lives in the menu drawer, not the bottom bar. */
+.install-side { display: none; }
+@media (max-width: 980px) {
+  .install-side { display: flex; align-items: center; gap: 10px; margin: 6px 4px; padding: 8px 10px; min-height: 44px; background: transparent; border: 1px dashed var(--rule-2); border-radius: var(--r-sm); color: var(--ink-2); font-size: 13.5px; text-align: left; }
+  .standalone .install-side { display: none; }
+}
+
+/* Touch screens of any size: 44px targets, 16px fields (no iOS focus zoom). */
+@media (max-width: 700px), (pointer: coarse) {
+  button:not(.edit-clip):not(.edit-overlay-clip):not(.edit-music-clip):not(.edit-lane-clip):not(.trk-btn), .btn, .icon-btn, .file-pick { min-height: 44px; }
+  .icon-btn { min-width: 44px; }
+  button.link { min-height: 44px; min-width: 44px; padding: 0 10px; }
+  .sr-toggle { width: 44px !important; height: 44px !important; }
+  .project-order button { width: 44px; height: 44px; }
+  input[type=checkbox] { width: 22px; height: 22px; }
+  input:not([type=checkbox]):not([type=range]):not([type=color]), select, textarea, .more-pop select { font-size: 16px; }
+  input[type=range] { min-height: 44px; }
+  .pal-item { min-height: 44px; }
+  summary { padding-block: 10px; }
+  .row > a, .ms-link-button { display: inline-flex; align-items: center; min-height: 44px; }
+  .mobile-nav a, .mobile-nav button { min-height: 52px; }
+  /* Timeline editor: wider trim edges and a full-height grip a thumb can hold. */
+  .edit-edge { width: 22px; }
+  .edit-grip { line-height: 40px; left: 22px; }
+  .edit-clip.narrow .edit-grip, .edit-clip.tiny .edit-grip { left: 0; }
+  .trk-btn { width: 36px; height: 36px; font-size: 12px; }
+  .edit-monitor input[type=range] { min-height: 44px; }
+}
+.touch-only { display: none; }
+@media (pointer: coarse) {
+  .touch-only { display: revert; }
+  button.touch-only { display: inline-flex; align-items: center; white-space: nowrap; flex: none; }
+  .pointer-only { display: none; }
+}
+
+/* No hover on touch: stop highlights sticking after a tap. */
+@media (hover: none) {
+  .icon-btn:hover, .bulk-toggle:hover, .nav-item:not(.on):hover { background: transparent; }
+  .tabs a:not(.on):hover { background: transparent; color: var(--ink-2); }
+  .project-card:hover, .sheet:hover, .print:hover img, .print:hover .ph { transform: none; box-shadow: none; }
+  .eprow:hover { background: transparent; }
+  .icon-btn:active, .tabs a:not(.on):active, .eprow:active { background: var(--paper-2); }
+}
+
+@media (max-width: 700px) {
+  /* One bar height, shared by everything that sticks to the bottom. */
+  :root { --mnav-h: calc(65px + env(safe-area-inset-bottom, 0px)); }
+  body.has-stepper { --mnav-h: calc(66px + env(safe-area-inset-bottom, 0px)); }
+  main { padding-bottom: calc(var(--mnav-h) + 32px); }
+  .mobile-nav { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 2px; padding-inline: max(4px, env(safe-area-inset-left, 0px)) max(4px, env(safe-area-inset-right, 0px)); }
+  .mobile-nav a, .mobile-nav button { flex-direction: column; gap: 3px; padding: 4px 2px; border: 0; box-shadow: none; background: transparent; color: var(--ink-2); font: 600 12px/1.1 var(--f-body); }
+  .mobile-nav .i { width: 20px; height: 20px; }
+  .mobile-nav [aria-current="page"] { color: var(--ink); }
+  .mobile-nav [aria-current="page"] .i { color: var(--pencil); }
+  .save-bar, .page-save, .save-bar.page-save { bottom: var(--mnav-h); }
+  .network-status, body.has-stepper .network-status { bottom: calc(var(--mnav-h) + 8px); }
+
+  /* Search is one tap away everywhere, including inside episodes (where the bottom bar is the stepper). */
+  .topbar .search-btn { display: inline-grid; place-items: center; min-width: 44px; width: 44px; height: 44px; padding: 0; border-color: transparent; background: transparent; }
+  .topbar .search-btn .grow, .topbar .search-btn .kbd { display: none; }
+
+  .toolbar .tb-group + .tb-group { padding-left: 0; border-left: 0; }
+  /* Stepper labels: readable, never smaller than 12px. */
+  body.has-stepper .tabs a { font-size: 12px; min-height: 54px; }
+
+  /* Timeline editor: readable track labels, the inspector grows with its content. */
+  .edit-labels { font-size: 10px; }
+  .take-editor.inspector-open .edit-inspector { max-height: none; overflow: visible; }
+
+  /* Create tab: one sticky picker is enough; output settings sit in the page flow. */
+  .ms-output { position: static; box-shadow: none; }
+  .ms-output > div:first-child p { display: none; }
+  .ms-mobile-picker select { font-size: 16px; padding: 8px; }
+}
+
+/* The current stage carries the pencil mark. */
+.tabs a.on .n { background: var(--pencil); color: #fff; }

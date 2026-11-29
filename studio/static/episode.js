@@ -330,7 +330,12 @@ function entityMentionPicker(root, entities, onChoose) {
       }
       const mirror = editor.querySelector(".mention-highlight"), style = getComputedStyle(field);
       ["fontFamily", "fontSize", "fontWeight", "fontStyle", "lineHeight", "letterSpacing", "wordSpacing", "textAlign", "textIndent", "textTransform", "fontKerning", "fontFeatureSettings", "paddingTop", "paddingRight", "paddingBottom", "paddingLeft", "borderTopWidth", "borderRightWidth", "borderBottomWidth", "borderLeftWidth", "borderRadius", "boxSizing", "tabSize"].forEach((key) => { mirror.style[key] = style[key]; });
+      // Copying border widths alone leaves border-style "none", which collapses them to 0 and shifts the text.
+      mirror.style.borderStyle = "solid"; mirror.style.borderColor = "transparent";
       mirror.style.width = `${field.offsetWidth}px`; mirror.style.height = `${field.offsetHeight}px`;
+      // The textarea's scrollbar narrows its text box; the mirror has none, so pad it by the same amount or lines wrap differently.
+      const bars = field.offsetWidth - field.clientWidth - parseFloat(style.borderLeftWidth) - parseFloat(style.borderRightWidth);
+      mirror.style.paddingRight = `${parseFloat(style.paddingRight) + Math.max(0, bars)}px`;
       const text = field.value;
       let html = "", cursor = 0;
       for (const match of text.matchAll(/@[\w-]+/gu)) {

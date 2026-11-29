@@ -89,3 +89,15 @@ def test_long_openart_prompts_are_fitted_keeping_the_moment():
     assert "blonde hair blonde" not in fitted                       # the photo carries identity; text went first
     short = "Image 1 is @Maryam. She smiles."
     assert prompts.fit_prompt(short, 2500, prompts.prompt_removables(shot, bible, True, True)) == short
+
+
+def test_punch_in_frames_the_face_at_the_project_aspect():
+    from studio import jobs, media
+    box, scale = media.face_punch_box((1296, 2304), (987, 589, 150, 257), "close-up", 768, 1344)
+    x0, y0, x1, y1 = box
+    assert x0 <= 987 and x1 >= 987 + 150 and y0 <= 589 and y1 >= 589 + 257        # the whole face is in the crop
+    assert abs((x1 - x0) / (y1 - y0) - 768 / 1344) < 0.01 and 1.5 < scale < 2.5
+    assert media.face_punch_box((1296, 2304), (0, 0, 10, 10), "two-shot", 768, 1344) is None
+    s = {"image": {"width": 1344, "height": 768}}
+    assert jobs.frame_size(s, {}, {"style": {"aspect": "9:16"}}) == {"width": 768, "height": 1344}
+    assert jobs.frame_size(s, {"image": {"width": 1, "height": 1}}, {"style": {"aspect": "9:16"}}) == s["image"]

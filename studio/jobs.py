@@ -12,6 +12,8 @@ import threading
 import time
 import traceback
 import uuid
+
+from PIL import Image
 from collections import deque
 from contextlib import nullcontext
 
@@ -1628,6 +1630,53 @@ def _ep_path(sid, eid, *parts):
     return os.path.join(store.ep_dir(sid, eid), *parts)
 
 
+ASPECTS = {"16:9": (16, 9), "9:16": (9, 16), "1:1": (1, 1), "4:3": (4, 3), "3:4": (3, 4), "4:5": (4, 5),
+           "3:2": (3, 2), "2:3": (2, 3)}
+
+
+def frame_size(s, e, b) -> dict:
+    """The local first-frame size at the project's aspect ratio (same pixel area as the configured size).
+    An episode with its own image size keeps it. Before, only reference rebuilds turned vertical, so a 9:16 project
+    got landscape frames and punch-ins."""
+    image = dict(s["image"])
+    if e.get("image"):
+        return image
+    aspect = ((e.get("style_override") or {}).get("aspect")
+              or ((e.get("reference_rebuild") or {}).get("style_override") or {}).get("aspect")
+              or b["style"].get("aspect") or "")
+    if aspect not in ASPECTS:
+        return image
+    aw, ah = ASPECTS[aspect]
+    area = int(image["width"]) * int(image["height"])
+    image["width"] = max(384, round(math.sqrt(area * aw / ah) / 64) * 64)
+    image["height"] = max(384, round(math.sqrt(area * ah / aw) / 64) * 64)
+    return image
+
+
+def punch_target(master_file: str, sh, b):
+    """The face box (x, y, w, h) in the master frame of the person this close shot is about: the shot's speaking
+    face, else its first character; found by likeness to their references, else by screen side."""
+    from . import detect
+    cast = [c for c, _ in prompts.characters_in(sh, b)]
+    if not cast:
+        return None
+    face_id = sh.get("face") if isinstance(sh.get("face"), str) else cast[0]["id"]
+    refs = {c["id"]: [store.abs_media(r) for r in elements.character_refs(c)] for c in cast}
+    try:
+        found = detect.analyze(master_file, {k: v for k, v in refs.items() if v})["faces"]
+    except Exception:
+        return None
+    if not found:
+        return None
+    best = max(found, key=lambda f: f["sims"].get(face_id, -1))
+    if best["sims"].get(face_id, -1) < 0.2:          # nobody recognisable: fall back to the planned screen side
+        side = next((ch.get("position") for ch in sh.get("characters") or [] if ch.get("id") == face_id), "center")
+        width = Image.open(master_file).width
+        want = media.POSITION_X.get(side or "center", 0.5) * width
+        best = min(found, key=lambda f: abs(f["box"][0] + f["box"][2] / 2 - want))
+    return tuple(best["box"])
+
+
 def job_frames(job, sid, eid, shot_ids=None, force=False, source_override="", check_model="", openart_approval=None,
                image_options=None):
     s, c = _ctx()
@@ -1635,11 +1684,7 @@ def job_frames(job, sid, eid, shot_ids=None, force=False, source_override="", ch
     e = store.get_episode(sid, eid)
     s = settings_mod.for_episode(s, e)
     b = _episode_bible(sid, e)
-    if (e.get("reference_rebuild") or {}).get("style_override", {}).get("aspect") == "9:16":
-        area = int(s["image"]["width"]) * int(s["image"]["height"])
-        width = max(384, round(math.sqrt(area * 9 / 16) / 64) * 64)
-        height = max(640, round(math.sqrt(area * 16 / 9) / 64) * 64)
-        s = {**s, "image": {**s["image"], "width": width, "height": height}}
+    s = {**s, "image": frame_size(s, e, b)}
     shots = [sh for sh in e["shots"] if (not shot_ids or sh["id"] in shot_ids)]
     todo = []
     for sh in shots:
@@ -1688,6 +1733,21 @@ def job_frames(job, sid, eid, shot_ids=None, force=False, source_override="", ch
         last_src = src
         sig = store.bible_signature(b, sh)
         out_dir = _ep_path(sid, eid, "frames", sh["id"])
+        if src == "punch_in":
+            # A punch-in is a crop of the master: only usable when the face is big enough to crop without inventing
+            # detail. Otherwise render the shot fresh from the references, locally (never on a paid model).
+            master_ = _scene_master(store.get_episode(sid, eid), sh)
+            sel_ = _selected_frame(master_) if master_ else None
+            framing_ = (sh.get("framing") or "").lower()
+            if sel_ and framing_ in media.FACE_SHARE:
+                face_ = punch_target(store.abs_media(sel_["file"]), sh, b)
+                fit_ = media.face_punch_box(Image.open(store.abs_media(sel_["file"])).size, face_, framing_,
+                                            s["image"]["width"], s["image"]["height"]) if face_ else None
+                if fit_ and fit_[1] > media.MAX_PUNCH_SCALE and _character_refs(sh, b):
+                    job.say(f"{sh['id']}: the face in {master_['id']} is too small for a {framing_} "
+                            f"(×{fit_[1]:.1f} enlargement); rendering it fresh from the reference photos instead "
+                            "(Qwen 2511, local).")
+                    src = "qwen_2511"
         if src in ("reuse", "punch_in"):
             e = store.get_episode(sid, eid)
             master = _scene_master(e, sh)
@@ -1708,7 +1768,15 @@ def job_frames(job, sid, eid, shot_ids=None, force=False, source_override="", ch
                 frac = float(cont["crop"].get(framing, 0.5))
                 pos = (sh.get("characters") or [{}])[0].get("position") or "center"
                 crop = os.path.join(out_dir, f"punch_src_{int(time.time())}.png")
-                media.punch_crop(store.abs_media(sel["file"]), crop, s["image"]["width"], s["image"]["height"], frac, pos)
+                master_path = store.abs_media(sel["file"])
+                face = punch_target(master_path, sh, b) if framing in media.FACE_SHARE else None
+                fitted = media.face_punch_box(Image.open(master_path).size, face, framing,
+                                              s["image"]["width"], s["image"]["height"]) if face else None
+                if fitted:
+                    media.crop_to(master_path, crop, fitted[0], s["image"]["width"], s["image"]["height"])
+                    pos = f"on the face, ×{fitted[1]:.1f}"
+                else:                       # two-shots, over-the-shoulder, or no face found: the planned screen side
+                    media.punch_crop(master_path, crop, s["image"]["width"], s["image"]["height"], frac, pos)
                 name = c.upload(crop, f"studio_{eid}_{sh['id']}_punch.png")
                 eng = "flux_lora" if prompts.image_loras(sh, b, 1.0) or prompts.frame_source(sh, b) == "flux_lora" else "zimage"
                 loras = prompts.image_loras(sh, b, float(s["flux"]["second_lora_scale"])) if eng == "flux_lora" else []

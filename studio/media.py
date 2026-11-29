@@ -92,6 +92,41 @@ def fit_image(src: str, dst: str, width: int, height: int, crop: dict | None = N
 POSITION_X = {"left": 0.32, "center": 0.5, "right": 0.68, "background": 0.5, "foreground": 0.5}
 
 
+# How tall the face is in a punch-in, as a share of the frame height (eyes sit in the upper third).
+FACE_SHARE = {"extreme close-up": 0.60, "close-up": 0.36, "medium close-up": 0.24, "medium": 0.15}
+MAX_PUNCH_SCALE = 4.5      # beyond this the redraw cannot restore detail: render the shot fresh instead
+
+
+def face_punch_box(size: tuple[int, int], face: tuple[int, int, int, int], framing: str, width: int, height: int):
+    """(crop box, enlargement) that frames `face` (x, y, w, h in the master) for `framing` at the output aspect,
+    or None when the framing is not a face framing."""
+    share = FACE_SHARE.get((framing or "").lower())
+    if not share:
+        return None
+    W, H = size
+    fx, fy, fw, fh = face
+    ch = fh / share
+    cw = ch * width / height
+    if cw > W:                                   # the master is too narrow for this aspect: use its full width
+        cw = W; ch = cw * height / width
+    if ch > H:
+        ch = H; cw = ch * width / height
+    cx = fx + fw / 2
+    eyes = fy + fh * 0.42
+    x0 = min(max(0.0, cx - cw / 2), W - cw)
+    y0 = min(max(0.0, eyes - ch * (0.5 if share >= 0.5 else 0.36)), H - ch)
+    box = (int(x0), int(y0), int(x0 + cw), int(y0 + ch))
+    return box, height / max(1.0, ch)
+
+
+def crop_to(src: str, dst: str, box, width: int, height: int) -> str:
+    im = ImageOps.exif_transpose(Image.open(src)).convert("RGB")
+    im = im.crop(box).resize((width, height), Image.LANCZOS)
+    os.makedirs(os.path.dirname(dst), exist_ok=True)
+    im.save(dst)
+    return dst
+
+
 def punch_crop(src: str, dst: str, width: int, height: int, fraction: float, position: str = "center",
                y_center: float = 0.42) -> str:
     """Crop a closer framing out of a master frame (same aspect), centred on the character's screen side."""

@@ -38,7 +38,8 @@ def test_readiness_lists_missing_references(tmp_path, monkeypatch):
     sid, eid = setup(tmp_path, monkeypatch)
     data = elements.episode_elements(sid, eid)
     rows = {r["id"]: r for r in data["elements"]}
-    assert rows["maryam"]["ready"] and rows["maryam"]["shots"] == 2
+    assert rows["maryam"]["shots"] == 2 and rows["maryam"]["issues"] == [
+        "only 1 reference photo: add three-quarter and profile views so faces hold at other angles"]
     assert not rows["hakon"]["ready"] and "no approved photo" in rows["hakon"]["issues"][0]
     assert not rows["apartment"]["ready"] and "no approved plate" in rows["apartment"]["issues"][0]
     assert data["unknown"] == ["location rooftop"] and not data["ok"]

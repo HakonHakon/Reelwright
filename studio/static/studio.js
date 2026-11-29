@@ -164,6 +164,18 @@ function promptText(msg, value = "", okLabel = "OK") {
     $("#ask-input").select();
   });
 }
+// A dialog with several choices: buttons = [[key, label, "primary"|"danger"|""], ...]; resolves to a key, or null.
+function choose(messageHtml, buttons) {
+  return new Promise((resolve) => {
+    modal(`<div style="max-width:520px">${messageHtml}</div><div class="row" style="justify-content:flex-end;margin-top:18px;gap:8px">
+      <button id="ask-no">Cancel</button>${buttons.map(([key, label, kind]) => `<button class="${kind || ""}" data-choice="${esc(key)}">${esc(label)}</button>`).join("")}</div>`);
+    const finish = (v) => { askDone = null; closeModal(); resolve(v); };
+    askDone = () => resolve(null);
+    $("#ask-no").onclick = () => finish(null);
+    document.querySelectorAll("[data-choice]").forEach((b) => b.onclick = () => finish(b.dataset.choice));
+    (document.querySelector("[data-choice].primary") || $("#ask-no")).focus();
+  });
+}
 async function cloneEpisode(sid, eid, title) {
   const name = await promptText("Name the copy", `${title || "Episode"} copy`, "Clone");
   if (name == null) return;

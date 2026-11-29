@@ -1047,7 +1047,7 @@ async function tabFrames(el, ctx) {
     $(".status-line", el).innerHTML = s.html; b.disabled = !s.needs; b.className = s.needs ? "primary" : ""; b.title = s.needs ? "" : "Every shot already has a frame";
   };
   const checker = () => $("#check-model")?.value || "";
-  const submitFrames = async (body) => {
+  const submitFrames = async (body, fixedNote = "") => {
     const selected = new Set(body.shot_ids || []), explicit = selected.size > 0;
     const targets = shots.filter(shot => (!explicit || selected.has(shot.id))
       && !(shot.frame?.locked && !body.force)
@@ -1063,11 +1063,25 @@ async function tabFrames(el, ctx) {
     catch (error) { return toast(error.message || "Could not check the OpenArt image cost.", true); }
     if (!quote.required) return startJob(`${ctx.base}/frames`, body);
     const breakdown = quote.lines.map(line => `${line.shot_id}: ${line.model} (${line.mode}${Object.values(line.image_options || {}).length ? ", " + Object.values(line.image_options).join(" / ") : ""}), ${Number(line.credits_per_generation).toLocaleString()} × ${quote.count}`).join("; ");
-    const risky = (quote.warnings || []).map(w => `⚠ ${w.shot_id}: ${w.risks.join("; ")}.`).join("\n");
-    if (risky && !(await ask(`These frames will probably not look like your characters:\n${risky}\n\nFix the references or framing first, or spend the credits anyway?`, "Continue to the price", true))) {
-      POST(`/api/openart/quotes/${quote.quote_id}/cancel`, {}).catch(() => {}); return;
+    const warnings = fixedNote ? [] : (quote.warnings || []);
+    if (warnings.length) {
+      const fixes = warnings.flatMap(w => w.risks.map(r => r.fix).filter(Boolean));
+      const list = warnings.map(w => `<li><b>${esc(w.shot_id)}</b>: ${w.risks.map(r => esc(r.text) + (r.fix ? ` <span class="muted">→ fix: ${esc(r.fix.label)}</span>` : "")).join("; ")}</li>`).join("");
+      const choice = await choose(`<h3 style="margin:0 0 6px;font-size:16px">These frames will probably not look like your characters</h3>
+        <ul style="margin:6px 0 0 18px;padding:0">${list}</ul>
+        ${fixes.length ? `<p class="muted small" style="margin:10px 0 0">“Fix and continue” applies the fixes above, then shows the price again before anything is spent.</p>` : ""}`,
+        [["as_is", "Render as is", ""], ...(fixes.length ? [["fix", "Fix and continue", "primary"]] : [])]);
+      if (choice !== "as_is") POST(`/api/openart/quotes/${quote.quote_id}/cancel`, {}).catch(() => {});
+      if (!choice) return;
+      if (choice === "fix") {
+        let fixed;
+        try { fixed = await POST(`${ctx.base}/frames/fix`, { fixes }); }
+        catch (error) { return toast(String(error.message || error), true); }
+        toast(`Fixed: ${fixed.applied.join("; ")}.`);
+        return submitFrames(body, fixed.applied.join("; "));
+      }
     }
-    const ok = await ask(`Approve up to ${Number(quote.total_credits).toLocaleString()} OpenArt credits for ${Number(quote.total_images).toLocaleString()} image candidate(s)? ${breakdown}. Balance: ${Number(quote.balance).toLocaleString()}. Monthly limit: ${Number(quote.limits.monthly).toLocaleString()}, episode limit: ${Number(quote.limits.episode).toLocaleString()}, protected reserve: ${Number(quote.limits.reserve).toLocaleString()}. The app will submit the selected prompts and reference images only after approval. No automatic paid retries will run.`, `Approve ${Number(quote.total_credits).toLocaleString()} credits`);
+    const ok = await ask(`${fixedNote ? `Fixed: ${fixedNote}. ` : ""}Approve up to ${Number(quote.total_credits).toLocaleString()} OpenArt credits for ${Number(quote.total_images).toLocaleString()} image candidate(s)? ${breakdown}. Balance: ${Number(quote.balance).toLocaleString()}. Monthly limit: ${Number(quote.limits.monthly).toLocaleString()}, episode limit: ${Number(quote.limits.episode).toLocaleString()}, protected reserve: ${Number(quote.limits.reserve).toLocaleString()}. The app will submit the selected prompts and reference images only after approval. No automatic paid retries will run.`, `Approve ${Number(quote.total_credits).toLocaleString()} credits`);
     if (!ok) { POST(`/api/openart/quotes/${quote.quote_id}/cancel`, {}).catch(() => {}); return; }
     return startJob(`${ctx.base}/frames`, {...body, quote_id: quote.quote_id, candidates: quote.count});
   };

@@ -34,24 +34,34 @@ def character_refs(c: dict) -> list[str]:
 SMALL_FACE_FRAMINGS = {"extreme wide", "wide", "full", "medium wide"}
 
 
-def identity_risks(shot: dict, bible: dict) -> list[str]:
-    """Why a frame of this shot will probably not look like the cast, said before any credits are spent.
+FIX_FRAMING = "medium"
+
+
+def identity_risks(shot: dict, bible: dict) -> list[dict]:
+    """Why a frame of this shot will probably not look like the cast, said before any credits are spent:
+    [{"text", "fix"}], where fix is what "Fix and continue" does ({"type": "framing", "shot_id", "to"} or
+    {"type": "angles", "character"}) or None when only the user can fix it.
     Measured on Dangerous Chemistry S01_SH01: with one front photo per person, a medium-wide two-shot in profile
     came out unrecognisable on GPT Image 2.5, Kling 3 Omni and Nano Banana 2 alike."""
     risks = []
     cast = [store.find_character(bible["characters"], ch.get("id")) for ch in shot.get("characters") or []]
     cast = [c for c in cast if c]
     for c in cast:
-        n = len(character_refs(c))
-        if n == 0:
-            risks.append(f"{c.get('name')} has no reference photo, so the model invents the face")
-        elif n == 1:
-            risks.append(f"{c.get('name')} has only 1 reference photo; faces turned away from the camera will not "
-                         "match. Add three-quarter and profile views (character page → sheet)")
+        refs = character_refs(c)
+        if not refs:
+            risks.append({"text": f"{c.get('name')} has no reference photo, so the model invents the face",
+                          "fix": None})
+        elif not ({ref_view(c, r) for r in refs} & {"three_quarter", "profile"}):
+            risks.append({"text": f"{c.get('name')} has no three-quarter or profile reference; faces turned away from "
+                                  "the camera will not match",
+                          "fix": None if c.get("locked") else {"type": "angles", "character": c["id"],
+                                 "label": f"draw {c.get('name')}'s three-quarter and profile views from the photo "
+                                          "(local, free) and use the ones that match"}})
     framing = (shot.get("framing") or "").lower()
     if cast and framing in SMALL_FACE_FRAMINGS:
-        risks.append(f"{framing} framing makes faces small, where no model keeps a likeness; "
-                     "a medium or closer shot keeps identity")
+        risks.append({"text": f"{framing} framing makes faces small, where no model keeps a likeness",
+                      "fix": {"type": "framing", "shot_id": shot.get("id"), "to": FIX_FRAMING,
+                              "label": f"make {shot.get('id')} a {FIX_FRAMING} shot"}})
     return risks
 
 

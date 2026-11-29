@@ -1819,6 +1819,51 @@ def ep_frames_quote(sid: str, eid: str, body: dict = Body(default={} )):
         raise HTTPException(400, str(exc)) from exc
 
 
+def _reframe_text(text: str, old: str, new: str) -> str:
+    """'Eye-level medium-wide two-shot' -> 'Eye-level medium two-shot': the camera and action text must not keep
+    the framing the shot no longer has."""
+    if not text or not old:
+        return text
+    pattern = re.compile(r"\b" + r"[\s-]".join(re.escape(w) for w in old.split()) + r"\b", re.I)
+    return pattern.sub(new, text)
+
+
+@app.post("/api/s/{sid}/e/{eid}/frames/fix")
+def ep_frames_fix(sid: str, eid: str, body: dict = Body(...)):
+    """Apply the fixes the frames quote offered (re-framing a shot, drawing a character's missing angles) so the
+    render can continue. Nothing here spends credits; the caller asks for a fresh quote afterwards."""
+    episode = _ep(sid, eid)
+    bible = store.bible(sid)
+    offered = {}
+    for shot in episode["shots"]:
+        for risk in elements.identity_risks(shot, bible):
+            if risk["fix"]:
+                key = json.dumps({k: v for k, v in risk["fix"].items() if k != "label"}, sort_keys=True)
+                offered[key] = risk["fix"]
+    applied, jobs_queued = [], []
+    for fix in body.get("fixes") or []:
+        key = json.dumps({k: v for k, v in (fix or {}).items() if k != "label"}, sort_keys=True)
+        if key not in offered:
+            raise HTTPException(409, "That fix is no longer offered for this episode. Request the quote again.")
+        if fix["type"] == "framing":
+            def reframe(ep, shot_id=fix["shot_id"], to=fix["to"]):
+                shot = store.find_shot(ep, shot_id)
+                old = shot.get("framing") or ""
+                shot["framing"] = to
+                for field in ("camera", "action", "image_prompt_extra"):
+                    shot[field] = _reframe_text(shot.get(field) or "", old, to)
+                ep["gates"]["shots"] = False
+            store.update_episode(sid, eid, reframe)
+            applied.append(f"{fix['shot_id']} is now a {fix['to']} shot")
+        elif fix["type"] == "angles":
+            character = store.get_character(sid, fix["character"]) or {}
+            jobs_queued.append(_submit("sheet", f"Character angles: {character.get('name') or fix['character']}",
+                                       jobs.job_character_sheet, sid=sid, cid=fix["character"], source="qwen_refs",
+                                       add_angles=True))
+            applied.append(f"drawing {character.get('name')}'s three-quarter and profile views first")
+    return {"applied": applied, "jobs": jobs_queued, "episode": _decorate(sid, _ep(sid, eid))}
+
+
 @app.get("/api/openart/image-options")
 def openart_image_options(source: str, mode: str = "image2image", aspect: str = "16:9"):
     try:

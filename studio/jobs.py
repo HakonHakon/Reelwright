@@ -786,7 +786,7 @@ def job_draft_bible(job, sid, story, model=""):
     job.say(f"Added {len(added['characters'])} characters, {len(added['locations'])} locations (marked draft).")
 
 
-def job_character_sheet(job, sid, cid, source="flux_lora", openart_approval=None):
+def job_character_sheet(job, sid, cid, source="flux_lora", openart_approval=None, add_angles=False):
     s, c = _ctx()
     is_openart_image = openart_images.is_source(source)
     if not cloud.is_image_source(source) and not is_openart_image:
@@ -803,7 +803,7 @@ def job_character_sheet(job, sid, cid, source="flux_lora", openart_approval=None
                   "model_family": image_lora.get("model_family", "flux1")}]
     out_dir = os.path.join(store.char_dir(sid, cid), "sheet")
     if source == "qwen_refs":
-        return _qwen_character_sheet(job, s, c, sid, ch, out_dir)
+        return _qwen_character_sheet(job, s, c, sid, ch, out_dir, add_angles=add_angles)
     views = prompts.character_sheet_prompts(ch, b)
     job.progress = [0, len(views)]
     new = []
@@ -826,7 +826,7 @@ def job_character_sheet(job, sid, cid, source="flux_lora", openart_approval=None
     job.say(f"Done: {len(new)} sheet images. Approve the good ones as references.")
 
 
-def _qwen_character_sheet(job, s, c, sid, ch, out_dir):
+def _qwen_character_sheet(job, s, c, sid, ch, out_dir, add_angles=False):
     """Local sheet FROM the character's photo: Qwen Image Edit redraws the same person in each view, so the sheet
     has the photo's face (text-only Z-Image/Flux sheets invent a new one). Each view is scored against the photo
     with the face detector; low scores are flagged rather than dropped (profiles score lower by nature)."""
@@ -871,7 +871,26 @@ def _qwen_character_sheet(job, s, c, sid, ch, out_dir):
     c.free()
     cur = store.get_character(sid, ch["id"])
     cur["sheet"] = (cur.get("sheet") or []) + new
-    store.save_character(sid, cur, bump=False)
+    added = []
+    if add_angles and not cur.get("locked"):
+        # The quote dialog's "Fix and continue": take the three-quarter and profile views that read as this person
+        # but are not a pasted copy of the photo, as references, so the frames queued after this job use them.
+        from . import detect
+        have = {elements.ref_view(cur, r) for r in elements.character_refs(cur)}
+        for entry in new:
+            likeness = entry.get("likeness")
+            if (entry["view"] in ("three_quarter", "profile") and entry["view"] not in have and likeness is not None
+                    and detect.RESEMBLES <= likeness < detect.PASTED):
+                cur["refs"] = (cur.get("refs") or []) + [entry["file"]]
+                cur.setdefault("ref_views", {})[entry["file"]] = entry["view"]
+                have.add(entry["view"])
+                added.append(f"{entry['view'].replace('_', '-')} ({likeness})")
+    store.save_character(sid, cur, bump=bool(added))
+    if added:
+        job.say(f"Added {', '.join(added)} as {cur.get('name')}'s references.")
+    elif add_angles:
+        job.say(f"No new view of {cur.get('name')} read clearly as the same person; nothing was added. "
+                "Review the sheet on the character page.")
     job.say(f"Done: {len(new)} sheet images drawn from the photo. Approve the good ones as references.")
 
 

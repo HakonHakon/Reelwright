@@ -97,7 +97,8 @@ def test_identity_risks_are_named_before_spending():
     b = {"characters": {"maryam": {"id": "maryam", "name": "Maryam", "refs": []}}}
     wide = {"framing": "medium wide", "characters": [{"id": "maryam"}]}
     risks = elements.identity_risks(wide, b)
-    assert "no reference photo" in risks[0] and "faces small" in risks[1]
+    assert "no reference photo" in risks[0]["text"] and risks[0]["fix"] is None
+    assert "faces small" in risks[1]["text"] and risks[1]["fix"]["type"] == "framing"
     close = {"framing": "close-up", "characters": [{"id": "maryam"}]}
     assert len(elements.identity_risks(close, b)) == 1
     assert elements.identity_risks({"framing": "wide", "characters": []}, b) == []
@@ -120,3 +121,24 @@ def test_reference_angles_are_kept_and_used(tmp_path, monkeypatch):
     assert close == [side]                                   # the only reference, now tagged three-quarter
     rows = {r["id"]: r for r in elements.episode_elements(sid, eid)["elements"]}
     assert rows["hakon"]["views"] == ["three_quarter"] and "only 1 reference photo" in rows["hakon"]["issues"][0]
+
+
+def test_fix_and_continue_reframes_and_queues_angles(tmp_path, monkeypatch):
+    sid, eid = setup(tmp_path, monkeypatch)
+    def wide(ep):
+        sh = ep["shots"][0]
+        sh["framing"], sh["camera"] = "medium wide", "Eye-level medium-wide two-shot, static"
+    store.update_episode(sid, eid, wide)
+    client = TestClient(app, client=("127.0.0.1", 43210))
+    queued = []
+    monkeypatch.setattr("studio.app._submit", lambda kind, title, fn, **p: queued.append(p) or {"id": "j"})
+    b = store.bible(sid)
+    risks = elements.identity_risks(store.get_episode(sid, eid)["shots"][0], b)
+    fixes = [r["fix"] for r in risks if r["fix"]]
+    assert {f["type"] for f in fixes} == {"framing", "angles"}             # Maryam has one front photo only
+    assert client.post(f"/api/s/{sid}/e/{eid}/frames/fix", json={"fixes": [{"type": "framing", "shot_id": "S01_SH02",
+                                                                           "to": "close-up"}]}).status_code == 409
+    out = client.post(f"/api/s/{sid}/e/{eid}/frames/fix", json={"fixes": fixes}).json()
+    shot = store.find_shot(store.get_episode(sid, eid), "S01_SH01")
+    assert shot["framing"] == "medium" and shot["camera"] == "Eye-level medium two-shot, static"
+    assert queued == [{"sid": sid, "cid": "maryam", "source": "qwen_refs", "add_angles": True}] and len(out["applied"]) == 2

@@ -879,6 +879,8 @@ def job_location_plate(job, sid, lid, variant, source="zimage", count=4, openart
                           f"{prompts.canonical_time(variant) or 'plate'}_")
     cands = []
     for p in paths:
+        if media.trim_letterbox(p):
+            job.say(f"  {os.path.basename(p)}: removed the black bars the model painted around it.")
         issues = plate_issues(p)
         if issues:
             job.say(f"  {os.path.basename(p)}: ⚠ {'; '.join(issues)} - not usable as a location plate.")

@@ -457,15 +457,34 @@ _META = re.compile(r"\b(unspecified|not specified|not established|is established
                    r"does not specify|is not specified|precise)\b", re.I)
 _PLATE_CONFLICT = re.compile(r"\b(shallow depth|depth of field|bokeh|blurred|blur|movement|motion|portraits?|tracking|"
                              r"handheld|push[- ]in|\d+mm|lens|close-?ups?)\b", re.I)
+# Plain lower-case wording on purpose: a capitalised label such as "LOCATION REFERENCE PLATE" gets painted onto
+# signs (it did, on a restaurant entrance).
 PLATE_RULES = (
-    "This is a LOCATION REFERENCE PLATE for a film's production design: one photograph of the empty place itself, "
-    "later used as the background reference for every shot set here. Show the whole space and its layout from eye "
-    "level, wide, with deep focus so walls, floor, doors, windows and fixed objects are all readable. "
+    "An establishing photograph of an empty film location, taken by a production designer to record the place "
+    "itself: eye level, wide, deep focus, so its layout and every fixed feature are readable. "
     "The place is completely empty of people: no person, figure, face, body, silhouette, shadow of a person, "
-    "reflection of a person, crowd or mannequin anywhere. One single continuous photograph: not a collage, grid, "
-    "storyboard, contact sheet, split screen, diptych or film strip, no inset pictures and no borders. "
-    "No text, captions, numbers, timestamps, lettering on signs, logos or watermarks."
+    "reflection of a person, crowd or mannequin anywhere. One single continuous photograph filling the whole frame "
+    "edge to edge: no black bars, letterbox or borders, not a collage, grid, storyboard, contact sheet, split screen "
+    "or film strip, no inset pictures. No text anywhere: no captions, numbers, timestamps, words or letters on signs, "
+    "logos or watermarks."
 )
+_OUTDOOR = re.compile(r"\b(exterior|outdoors?|outside|street|square|plaza|route|road|path|trail|countryside|field|"
+                      r"meadow|forest|woods|beach|shore|park|garden|courtyard|fjord|lake|river|stream|mountain|"
+                      r"hill|village|market|rooftop|bridge|harbou?r|desert|valley|cliff)s?\b", re.I)
+_INDOOR = re.compile(r"\b(interior|indoors?|inside|room|hall|lounge|restaurant|apartment|corridor|kitchen|bar|"
+                     r"lobby|office|bedroom|bathroom|studio|shop|store|cafe|diner|church|warehouse|cellar)s?\b", re.I)
+
+
+def place_kind(loc: dict, variant: str = "") -> str:
+    """'outdoor', 'indoor' or '' from the location's name first (it is the planner's label), then its text.
+    An entrance, doorway or gate can be shot from either side, so it gets no hint."""
+    if re.search(r"\b(entrance|entry|doorway|gate|threshold)\b", loc.get("name", "") + " " + loc.get("id", "").replace("_", " "), re.I):
+        return ""
+    for text in (loc.get("name", "") + " " + loc.get("id", "").replace("_", " "), loc.get("description", "") + " " + variant):
+        out, ind = len(_OUTDOOR.findall(text)), len(_INDOOR.findall(text))
+        if out != ind:
+            return "outdoor" if out > ind else "indoor"
+    return ""
 
 
 def canonical_time(text: str) -> str:
@@ -511,13 +530,17 @@ def location_plate_prompt(loc: dict, variant: str, bible: dict) -> str:
     light = _place_only((loc.get("variants") or {}).get(variant, ""), names)
     look = _place_only(style.get("look", ""), names)
     grade = _place_only(style.get("grade", ""), names)
+    kind = place_kind(loc, variant)
     parts = [PLATE_RULES,
+             {"outdoor": "This place is outdoors: photograph it outside under the open sky, not through a door, window "
+                         "or corridor.",
+              "indoor": "This place is an interior: photograph the room from inside."}.get(kind, ""),
              f"The place: {place}." if place else "",
              f"Time of day: {time_key}" + (f"; {light}" if light else "") + "." if time_key or light else "",
              f"Palette: {loc['palette']}." if loc.get("palette") else "",
              f"Photographic treatment: {look}." if look else "",
              f"Colour: {grade}." if grade else "",
-             "Remember: an empty place, nobody in it, one single photograph."]
+             "Remember: an empty place, nobody in it, one single full-frame photograph, no text."]
     return " ".join(p for p in parts if p)
 
 

@@ -22,7 +22,7 @@ LOC = {"id": "entrance", "name": "Apartment Building Entrance",
 
 def test_plate_prompt_is_an_empty_place_with_hard_rules():
     prompt = prompts.location_plate_prompt(LOC, "dusk, between the apartment's daylight and dinner at night", BIBLE)
-    assert prompt.startswith("This is a LOCATION REFERENCE PLATE")
+    assert prompt.startswith("An establishing photograph of an empty film location")
     for leak in ("Maryam", "Hakon", "couple", "montage", "16-shot", "portrait", "guests", "skin", "dinner",
                  "countryside", "shallow depth", "unspecified", "floor material"):
         assert leak.lower() not in prompt.lower(), leak
@@ -46,3 +46,29 @@ def test_shot_without_characters_keeps_the_leads_out():
             "action": "The still lake reflects the sky."}
     prompt = prompts.image_prompt(shot, bible)
     assert "eye contact" not in prompt and "Soft film grain" in prompt and prompt.endswith(prompts.EMPTY_SHOT_RULE)
+
+
+def test_outdoor_places_are_photographed_outside_and_no_label_invites_lettering():
+    route = {"id": "countryside_walking_route", "name": "Countryside Walking Route",
+             "description": "An outdoor pedestrian route through countryside.", "variants": {"day": ""}}
+    prompt = prompts.location_plate_prompt(route, "day", BIBLE)
+    assert "outdoors" in prompt and "not through a door" in prompt
+    assert "walls, floor" not in prompt and "LOCATION REFERENCE" not in prompt and not any(
+        w.isupper() and len(w) > 3 for w in prompt.split())                 # no shouted label to paint on a sign
+    assert prompts.place_kind({"name": "Restaurant Entrance"}) == ""
+    assert prompts.place_kind({"name": "Cocktail Lounge"}) == "indoor"
+
+
+def test_letterbox_bars_are_trimmed_and_dark_scenes_are_kept(tmp_path):
+    from PIL import Image, ImageDraw
+    from studio import media
+    boxed = Image.new("RGB", (400, 240), "black")
+    ImageDraw.Draw(boxed).rectangle([0, 30, 399, 209], fill=(120, 100, 80))
+    boxed.save(tmp_path / "boxed.png")
+    assert media.trim_letterbox(str(tmp_path / "boxed.png"))
+    out = Image.open(tmp_path / "boxed.png")
+    assert out.size == (400, 240) and max(out.convert("L").getpixel((200, 2)), out.convert("L").getpixel((200, 237))) > 60
+    night = Image.new("RGB", (400, 240), (8, 8, 10))
+    ImageDraw.Draw(night).ellipse([180, 100, 220, 140], fill=(250, 220, 150))     # a lamp in a dark street
+    night.save(tmp_path / "night.png")
+    assert not media.trim_letterbox(str(tmp_path / "night.png"))

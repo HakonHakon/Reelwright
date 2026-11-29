@@ -129,6 +129,41 @@ def frame_at(ffmpeg: str, video: str, dst: str, seconds: float) -> str:
     return dst
 
 
+def trim_letterbox(path: str, dark: int = 18, min_bar: float = 0.015) -> bool:
+    """Remove black bars a model painted around a picture ("cinematic" letterbox): crop the near-black edge rows and
+    columns, then crop to the original aspect ratio and scale back to the original size. True if it changed."""
+    import numpy as np
+    from PIL import Image
+    with Image.open(path) as im:
+        rgb = im.convert("RGB")
+    a = np.asarray(rgb.convert("L"), dtype=np.float32)
+    h, w = a.shape
+    rows = a.max(axis=1) <= dark           # a bar row is uniformly near black (max, so a dim scene is not a bar)
+    cols = a.max(axis=0) <= dark
+
+    def run(mask):
+        n = 0
+        for v in mask:
+            if not v:
+                break
+            n += 1
+        return n
+    top, bottom, left, right = run(rows), run(rows[::-1]), run(cols), run(cols[::-1])
+    if max(top, bottom) < h * min_bar and max(left, right) < w * min_bar:
+        return False
+    if top + bottom > h * 0.4 or left + right > w * 0.4:
+        return False                           # mostly black: a night scene, not bars
+    box = [left, top, w - right, h - bottom]
+    bw, bh = box[2] - box[0], box[3] - box[1]
+    target = w / h
+    if bw / bh > target:                        # too wide now: trim the sides to the original aspect
+        nw = round(bh * target); box[0] += (bw - nw) // 2; box[2] = box[0] + nw
+    else:
+        nh = round(bw / target); box[1] += (bh - nh) // 2; box[3] = box[1] + nh
+    rgb.crop(tuple(box)).resize((w, h), Image.LANCZOS).save(path)
+    return True
+
+
 # ── QC ──────────────────────────────────────────────────────────────────
 
 def qc_video(path: str, expected_seconds: float, actual_seconds: float) -> list[str]:

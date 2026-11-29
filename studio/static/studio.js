@@ -483,7 +483,7 @@ async function route() {
   const first = !App.route.length || App.route.join("/") !== parts.join("/");
   App.route = parts;
   setMenu(false);
-  document.body.classList.remove("has-stepper");
+  document.body.classList.remove("has-stepper", "director-open");
   const view = $("#view");
   if (first) { view.innerHTML = SKELETON; view.style.animation = "none"; void view.offsetHeight; view.style.animation = ""; }
   renderNav();

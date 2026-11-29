@@ -1741,6 +1741,7 @@ def _openart_frame_lines(sid: str, eid: str, body: dict) -> tuple[list[dict], in
     if set(requested) - {shot["id"] for shot in episode["shots"]}:
         raise ValueError("Choose existing episode shots.")
     explicit, force, lines, quotes = bool(requested), bool(body.get("force")), [], {}
+    warnings = body.setdefault("_warnings", [])          # filled for the quote dialog; never sent anywhere
     for shot in sorted(episode["shots"], key=lambda item: item.get("order", 0)):
         if explicit and shot["id"] not in requested:
             continue
@@ -1783,6 +1784,9 @@ def _openart_frame_lines(sid: str, eid: str, body: dict) -> tuple[list[dict], in
         lines.append({"engine": engine, "shot_id": shot["id"], "model": model, "mode": mode,
                       "image_options": image_options,
                       "credits_per_generation": int(quote["credits_per_generation"])})
+        risks = elements.identity_risks(shot, bible)
+        if risks:
+            warnings.append({"shot_id": shot["id"], "risks": risks})
     return lines, 1 if lines else int(settings.get("candidates_per_shot") or 4)
 
 
@@ -1794,7 +1798,8 @@ def ep_frames_quote(sid: str, eid: str, body: dict = Body(default={} )):
             return {"required": False}
         budget = _s().get("openart_budget") or settings_mod.DEFAULTS["openart_budget"]
         quote = openart.create_quote(sid, eid, lines, count, budget)
-        return {**quote, "required": True, "count": count, "total_images": len(lines) * count}
+        return {**quote, "required": True, "count": count, "total_images": len(lines) * count,
+                "warnings": body.get("_warnings") or []}
     except (ValueError, TypeError, openart.OpenArtError, openart_mcp.OpenArtMCPError) as exc:
         raise HTTPException(400, str(exc)) from exc
 

@@ -30,6 +30,30 @@ def character_refs(c: dict) -> list[str]:
     return [r for r in c.get("refs") or [] if _exists(r)]
 
 
+SMALL_FACE_FRAMINGS = {"extreme wide", "wide", "full", "medium wide"}
+
+
+def identity_risks(shot: dict, bible: dict) -> list[str]:
+    """Why a frame of this shot will probably not look like the cast, said before any credits are spent.
+    Measured on Dangerous Chemistry S01_SH01: with one front photo per person, a medium-wide two-shot in profile
+    came out unrecognisable on GPT Image 2.5, Kling 3 Omni and Nano Banana 2 alike."""
+    risks = []
+    cast = [store.find_character(bible["characters"], ch.get("id")) for ch in shot.get("characters") or []]
+    cast = [c for c in cast if c]
+    for c in cast:
+        n = len(character_refs(c))
+        if n == 0:
+            risks.append(f"{c.get('name')} has no reference photo, so the model invents the face")
+        elif n == 1:
+            risks.append(f"{c.get('name')} has only 1 reference photo; faces turned away from the camera will not "
+                         "match. Add three-quarter and profile views (character page → sheet)")
+    framing = (shot.get("framing") or "").lower()
+    if cast and framing in SMALL_FACE_FRAMINGS:
+        risks.append(f"{framing} framing makes faces small, where no model keeps a likeness; "
+                     "a medium or closer shot keeps identity")
+    return risks
+
+
 def usage(episode: dict) -> tuple[dict, dict]:
     """({character id: {"outfits": set, "shots": [ids]}}, {location id: {"times": set, "shots": [ids]}})."""
     chars, locs = {}, {}
@@ -51,6 +75,8 @@ def _character_row(c: dict, used: dict) -> dict:
     issues = []
     if not refs:
         issues.append("no approved photo or sheet view: image models will invent the face")
+    elif len(refs) == 1:
+        issues.append("only 1 reference photo: add three-quarter and profile views so faces hold at other angles")
     if outfit_refs:    # the project uses outfit references, so every outfit on screen should have one
         missing = sorted(o for o in used["outfits"] if o not in outfit_refs and o != (c.get("default_outfit") or "default"))
         if missing:

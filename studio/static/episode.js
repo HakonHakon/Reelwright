@@ -1063,6 +1063,10 @@ async function tabFrames(el, ctx) {
     catch (error) { return toast(error.message || "Could not check the OpenArt image cost.", true); }
     if (!quote.required) return startJob(`${ctx.base}/frames`, body);
     const breakdown = quote.lines.map(line => `${line.shot_id}: ${line.model} (${line.mode}${Object.values(line.image_options || {}).length ? ", " + Object.values(line.image_options).join(" / ") : ""}), ${Number(line.credits_per_generation).toLocaleString()} × ${quote.count}`).join("; ");
+    const risky = (quote.warnings || []).map(w => `⚠ ${w.shot_id}: ${w.risks.join("; ")}.`).join("\n");
+    if (risky && !(await ask(`These frames will probably not look like your characters:\n${risky}\n\nFix the references or framing first, or spend the credits anyway?`, "Continue to the price", true))) {
+      POST(`/api/openart/quotes/${quote.quote_id}/cancel`, {}).catch(() => {}); return;
+    }
     const ok = await ask(`Approve up to ${Number(quote.total_credits).toLocaleString()} OpenArt credits for ${Number(quote.total_images).toLocaleString()} image candidate(s)? ${breakdown}. Balance: ${Number(quote.balance).toLocaleString()}. Monthly limit: ${Number(quote.limits.monthly).toLocaleString()}, episode limit: ${Number(quote.limits.episode).toLocaleString()}, protected reserve: ${Number(quote.limits.reserve).toLocaleString()}. The app will submit the selected prompts and reference images only after approval. No automatic paid retries will run.`, `Approve ${Number(quote.total_credits).toLocaleString()} credits`);
     if (!ok) { POST(`/api/openart/quotes/${quote.quote_id}/cancel`, {}).catch(() => {}); return; }
     return startJob(`${ctx.base}/frames`, {...body, quote_id: quote.quote_id, candidates: quote.count});

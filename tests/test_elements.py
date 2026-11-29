@@ -90,3 +90,13 @@ def test_approving_a_plate_clears_draft_and_describe_uses_it(tmp_path, monkeypat
     assert seen["role"] == "vision" and seen["images"][0].endswith("day_001.png") and "Never mention people" in seen["prompt"]
     assert fields["lighting"] == "cold window light" and fields["variant"] == "day" and fields["picture"].endswith("day_001.png")
     assert client.post(f"/api/s/{sid}/locations/apartment/describe-reference", json={"file": "elsewhere.png"}).status_code == 400
+
+
+def test_identity_risks_are_named_before_spending():
+    b = {"characters": {"maryam": {"id": "maryam", "name": "Maryam", "refs": []}}}
+    wide = {"framing": "medium wide", "characters": [{"id": "maryam"}]}
+    risks = elements.identity_risks(wide, b)
+    assert "no reference photo" in risks[0] and "faces small" in risks[1]
+    close = {"framing": "close-up", "characters": [{"id": "maryam"}]}
+    assert len(elements.identity_risks(close, b)) == 1
+    assert elements.identity_risks({"framing": "wide", "characters": []}, b) == []

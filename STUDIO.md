@@ -37,6 +37,28 @@ Uses the repo .venv plus your ComfyUI and Ollama.
 10. **Cut** - render the saved Takes timeline and download MP4/EDL. Projects without a saved
     timeline retain the legacy music-bed, subtitle and final-cut workflow.
 
+## Elements, Director and OpenArt element videos
+
+**Elements** (episode header) lists every character and location the shots use, whether the image
+models have an approved reference for it (a photo for a character, an approved plate for each
+location/time), and a lock. A locked element's photos, appearance, outfits and plates cannot change
+until it is unlocked (the API answers 409). Reference images are uploaded to OpenArt once and reused.
+
+**🎬 Director** (episode header) is a chat about the episode. It proposes concrete changes (edit
+one/several/all shots, delete shots, re-plan a scene with a note, edit or lock elements); each is
+validated again and applied only when you press Apply. It never renders or spends credits.
+
+**OpenArt takes** have a per-shot *video starts from* setting: the approved first frame
+(image2video), or the character photos and location plate (element2video, on models that offer it),
+or *auto* (the frame when one is approved, else the references). Quotes are priced per mode. Each
+finished take's middle frame is compared with the character references and drift is flagged on
+the take. A submitted generation is remembered on its shot until its video is saved: after an
+interruption, Takes offers **Collect**, which downloads it without paying again.
+
+**Operations**: `/api/health` reports storage, disk, ComfyUI, OpenArt and unfinished OpenArt
+work. Job history is kept in `studio_data/jobs/history.json` (jobs that were running when the
+server stopped show as *interrupted*), and every job's full log is in `studio_data/logs/jobs/`.
+
 ## Editing in Takes
 
 The timeline starts with picked takes, or segments from an existing selected lip-sync final

@@ -1243,6 +1243,50 @@ def _guard(check):
         raise HTTPException(409, str(exc)) from None
 
 
+@app.post("/api/s/{sid}/e/{eid}/takes/openart_resume")
+def takes_openart_resume(sid: str, eid: str):
+    """Collect paid OpenArt videos left behind by an interrupted job (spends nothing)."""
+    e = _ep(sid, eid)
+    if not jobs.openart_pending(e):
+        raise HTTPException(400, "No interrupted OpenArt generations in this episode.")
+    return _submit("takes", "Collect interrupted OpenArt videos", jobs.job_resume_openart, sid=sid, eid=eid)
+
+
+@app.get("/api/health")
+def health():
+    """Fast readiness check for monitoring: storage, disk, GPU services, OpenArt, unfinished work."""
+    s = _s()
+    checks = {}
+    try:
+        probe = os.path.join(settings_mod.DATA_ROOT, f".health_{uuid.uuid4().hex}")
+        with open(probe, "w") as f:
+            f.write("ok")
+        os.unlink(probe)
+        checks["storage"] = {"ok": True}
+    except OSError as exc:
+        checks["storage"] = {"ok": False, "error": str(exc)}
+    free = shutil.disk_usage(settings_mod.DATA_ROOT).free
+    checks["disk"] = {"ok": free > 5 * 1024 ** 3, "free_gb": round(free / 1024 ** 3, 1)}
+    checks["comfy"] = {"ok": comfy_mod.Comfy(s["comfy_host"]).alive(), "host": s["comfy_host"]}
+    try:
+        checks["openart_mcp"] = {"ok": bool(openart_mcp.status().get("connected"))}
+    except Exception as exc:
+        checks["openart_mcp"] = {"ok": False, "error": str(exc)}
+    listed = jobs.QUEUE.list()
+    pending = []
+    for series in store.list_series():
+        for episode in store.list_episodes(series["id"]):
+            full = store.get_episode(series["id"], episode["id"]) or {}
+            pending += [{"sid": series["id"], "eid": episode["id"], **row} for row in jobs.openart_pending(full)]
+    checks["jobs"] = {"ok": True, "running": sum(j["status"] == "running" for j in listed),
+                      "queued": sum(j["status"] == "queued" for j in listed),
+                      "interrupted": sum(j["status"] == "interrupted" for j in listed)}
+    checks["openart_pending"] = {"ok": not pending, "count": len(pending),
+                                 "episodes": sorted({f"{p['sid']}/{p['eid']}" for p in pending})}
+    essential = ("storage", "disk")
+    return {"ok": all(checks[k]["ok"] for k in essential), "checks": checks}
+
+
 @app.get("/api/s/{sid}/e/{eid}/director")
 def director_get(sid: str, eid: str):
     e = _ep(sid, eid)

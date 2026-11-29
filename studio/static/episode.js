@@ -23,12 +23,18 @@ function planNotices(e) {
 
 // Elements: the characters and locations this episode uses, whether the image models have a reference for each,
 // and a lock that keeps an approved identity from changing.
+// The panel is drawn at its final height straight away (last result, or a placeholder of the same height) and
+// filled in when the readiness check returns, so nothing below it jumps while the page is in use.
+const ELEMENTS_HTML = {};
+const ELEMENT_TABS = ["story", "shots", "frames"];   // where references are approved; Takes/Cut keep the editor's space
+const ELEMENTS_PLACEHOLDER = `<details class="card"><summary><b>Elements</b> <span class="chip">…</span>
+  <span class="muted small">Characters and locations are kept consistent by their reference images.</span></summary></details>`;
 async function paintElements(host, ctx) {
   if (!host) return;
   let data;
-  try { data = await GET(`${ctx.base}/elements`); } catch { host.innerHTML = ""; return; }
-  if (!data.total && !data.unknown.length) { host.innerHTML = ""; return; }
-  const wasOpen = host.querySelector("details")?.open ?? !data.ok;
+  try { data = await GET(`${ctx.base}/elements`); } catch { return; }
+  if (!data.total && !data.unknown.length) { host.innerHTML = ELEMENTS_HTML[ctx.eid] = ""; return; }
+  const wasOpen = host.querySelector("details")?.open ?? false;
   const row = (x) => {
     const link = `#/s/${ctx.sid}/${x.kind === "character" ? "c" : "l"}/${encodeURIComponent(x.id)}`;
     const meta = x.kind === "character" ? `${pl(x.refs, "photo")} · outfits: ${esc(x.outfits.join(", "))}` : `${pl(x.plates, "plate")}${x.times.length ? " · " + esc(x.times.join(", ")) : ""}`;
@@ -42,6 +48,7 @@ async function paintElements(host, ctx) {
     <span class="muted small">Characters and locations are kept consistent by their reference images.</span></summary>
     ${data.unknown.length ? `<div class="notice small">Shots name elements the bible lacks: ${esc(data.unknown.join(", "))}.</div>` : ""}
     ${data.elements.map(row).join("")}</details>`;
+  ELEMENTS_HTML[ctx.eid] = host.innerHTML.replace(/<details class="card" open/, '<details class="card"');
   host.querySelectorAll("[data-lock]").forEach((b) => b.onclick = async () => {
     const [kind, id] = b.dataset.lock.split(":");
     try { await POST(`/api/s/${ctx.sid}/elements/lock`, { kind, id, locked: b.dataset.locked !== "1" }); }
@@ -111,7 +118,7 @@ async function viewEpisode(view, sid, eid, tab) {
       <div class="row sub"><span class="chip">${e.shots.length} shots</span><span class="chip">runtime ${fmtSec(e._runtime)}</span><span class="chip">est. render ${fmtSec(e._estimate_s)} at ${e._settings.takes_per_shot} takes/shot</span><span class="chip ${nDone === 6 ? "good" : "accent"}">${nDone}/6 stages done</span></div></div>
       <button id="director-toggle" class="${Director.open ? "primary" : ""}" aria-expanded="${Director.open}">🎬 Director</button></div>
     ${planNotices(e)}
-    <div id="ep-elements"></div>
+    ${ELEMENT_TABS.includes(tab) ? `<div id="ep-elements">${ELEMENTS_HTML[ctx.eid] ?? ELEMENTS_PLACEHOLDER}</div>` : ""}
     <nav class="tabs" aria-label="Episode stages">${TABS.map(([k, label, gate, short], i) => `<a href="#/s/${sid}/e/${eid}/${k}" class="${k === tab ? "on" : ""} ${done[k] ? "done" : ""}" ${k === tab ? 'aria-current="page"' : ""}><span class="n">${done[k] ? ic("check") : i + 1}</span><span class="tl">${label.replace(/^\d+\.\s*/, "")}</span><span class="ts">${short}</span>${gate && g[gate] ? `<span class="gate chip good">approved</span>` : ""}</a>`).join("")}</nav>
     <div class="progress"><div style="width:${Math.round((nDone / 6) * 100)}%"></div></div>`;
     paintElements($("#ep-elements"), ctx);
@@ -1281,6 +1288,7 @@ async function tabTakes(el, ctx) {
   const spf = ctx.e.stats?.spf || {};
   const models = await GET("/api/models");
   el.innerHTML = `
+    ${(() => { const n = ctx.e.shots.filter((s) => s.takes?.openart_pending?.history_id).length; return n ? `<div class="notice row"><span class="grow">⚠ ${pl(n, "paid OpenArt video")} from an interrupted render ${n === 1 ? "was" : "were"} never downloaded. Collecting ${n === 1 ? "it" : "them"} spends no credits.</span><button class="primary" id="oa-resume">Collect</button></div>` : ""; })()}
     ${ctx.e.reference_rebuild?.source ? `<div class="card"><div class="row"><b class="grow">Reference film</b><button class="primary" id="reference-render">Resume reference render</button><button id="reference-activity">Show queue</button></div><p class="muted small">Recreate the reference performance with this project's characters. Completed shots are kept; dialogue and timing follow the original. ${ctx.e.reference_rebuild.shots_done || 0}/${ctx.e.shots.length} shots saved · ${esc(ctx.e.reference_rebuild.status || "ready")}</p></div>` : !ctx.e.gates.frames ? `<div class="notice">First frames aren't approved yet. Shots without a selected frame are skipped.</div>` : ""}
     <div id="take-history"></div>
     <div id="claude-overall">${claudeOverall(ctx.e)}</div>
@@ -1416,6 +1424,12 @@ async function tabTakes(el, ctx) {
   // The editor measures its own size, so redraw it once it is shown.
   panel.ontoggle = () => { editorOpen = panel.open; try { localStorage.setItem(EDITOR_OPEN_KEY, editorOpen ? "1" : "0"); } catch { /* private mode */ } if (panel.open) requestAnimationFrame(() => editor.draw()); };
   const openEditor = () => { if (!panel.open) panel.open = true; };
+  const oaResume = $("#oa-resume", el);
+  if (oaResume) oaResume.onclick = async () => {
+    oaResume.disabled = true;
+    try { await POST(`${ctx.base}/takes/openart_resume`, {}); toast("Collecting the interrupted OpenArt videos (Activity)."); }
+    catch (error) { toast(String(error.message || error), true); oaResume.disabled = false; }
+  };
   const referenceRender = $("#reference-render", el);
   if (referenceRender) referenceRender.onclick = async () => { await startJob(`${ctx.base}/reference_render`, {}); openJobs(true); };
   const referenceActivity = $("#reference-activity", el);

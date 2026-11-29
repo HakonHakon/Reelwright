@@ -37,11 +37,18 @@ class Job:
         self.started = self.finished = None
         self.error = ""
         self.cancel_flag = False
+        self.log_path = ""          # set for queued jobs: the full log is also kept on disk
 
     def say(self, msg: str):
         line = f"{time.strftime('%H:%M:%S')} {msg}"
         self.log.append(line)
         del self.log[:-400]
+        if self.log_path:
+            try:
+                with open(self.log_path, "a", encoding="utf-8") as f:
+                    f.write(line + "\n")
+            except OSError:
+                pass
 
     def activity(self, message: str, fraction: float | None = None):
         """Expose the current remote generation phase in the jobs drawer."""
@@ -61,22 +68,80 @@ class Job:
                 "params": {k: v for k, v in self.params.items() if isinstance(v, (str, int, float, bool, list))}}
 
 
+HISTORY_LIMIT = 200
+
+
+def _history_path() -> str:
+    return os.path.join(settings_mod.DATA_ROOT, "jobs", "history.json")
+
+
+def job_log_dir() -> str:
+    return os.path.join(settings_mod.DATA_ROOT, "logs", "jobs")
+
+
 class Queue:
+    """One GPU, one worker: jobs run in order. Every job's state is also written to disk, so the Activity list
+    survives a restart; a job that was queued or running when the server stopped shows as interrupted."""
+
     def __init__(self):
         self.jobs: dict[str, Job] = {}
         self.order: deque[str] = deque(maxlen=200)
         self.pending: deque[Job] = deque()
         self.cv = threading.Condition()
         self.current: Job | None = None
+        self._disk = threading.Lock()
         threading.Thread(target=self._worker, daemon=True, name="studio-worker").start()
+
+    def _read_history(self) -> list[dict]:
+        try:
+            with open(_history_path(), encoding="utf-8") as f:
+                data = json.load(f)
+            return data if isinstance(data, list) else []
+        except (OSError, ValueError):
+            return []
+
+    def _persist(self, job: Job) -> None:
+        record = job.public()
+        record["log"] = record["log"][-20:]
+        record["log_file"] = job.log_path
+        with self._disk:
+            rows = [r for r in self._read_history() if r.get("id") != job.id] + [record]
+            rows = rows[-HISTORY_LIMIT:]
+            try:
+                os.makedirs(os.path.dirname(_history_path()), exist_ok=True)
+                tmp = _history_path() + f".{uuid.uuid4().hex}.tmp"
+                with open(tmp, "w", encoding="utf-8") as f:
+                    json.dump(rows, f)
+                os.replace(tmp, _history_path())
+            except OSError:
+                pass
+
+    def history(self) -> list[dict]:
+        """Jobs from earlier server runs (not in memory); unfinished ones are reported as interrupted."""
+        out = []
+        for row in self._read_history():
+            if row.get("id") in self.jobs:
+                continue
+            if row.get("status") in ("queued", "running"):
+                row = {**row, "status": "interrupted",
+                       "error": "The studio stopped while this job was " + row["status"] + ". Start it again; "
+                                "finished parts (frames, takes, paid OpenArt videos) are kept."}
+            out.append(row)
+        return out
 
     def submit(self, kind: str, title: str, fn, **params) -> Job:
         job = Job(kind, title, fn, params)
+        try:
+            os.makedirs(job_log_dir(), exist_ok=True)
+            job.log_path = os.path.join(job_log_dir(), f"{time.strftime('%Y%m%d-%H%M%S')}_{job.id}.log")
+        except OSError:
+            job.log_path = ""
         with self.cv:
             self.jobs[job.id] = job
             self.order.append(job.id)
             self.pending.append(job)
             self.cv.notify()
+        self._persist(job)
         return job
 
     def cancel(self, job_id: str) -> bool:
@@ -88,10 +153,13 @@ class Queue:
             if job in self.pending:
                 self.pending.remove(job)
                 job.status = "cancelled"
+        self._persist(job)
         return True
 
     def list(self) -> list[dict]:
-        return [self.jobs[i].public() for i in reversed(self.order) if i in self.jobs]
+        live = [self.jobs[i].public() for i in reversed(self.order) if i in self.jobs]
+        past = sorted(self.history(), key=lambda r: r.get("created") or 0, reverse=True)
+        return (live + past)[:HISTORY_LIMIT]
 
     @staticmethod
     def _update_assistant_status(job: Job, status: str, error: str = "") -> None:
@@ -120,6 +188,7 @@ class Queue:
                 job = self.pending.popleft()
             self.current = job
             job.status, job.started = "running", time.time()
+            self._persist(job)
             try:
                 job.fn(job, **job.params)
                 job.status = "done"
@@ -135,6 +204,7 @@ class Queue:
             finally:
                 job.finished = time.time()
                 self.current = None
+                self._persist(job)
 
 
 QUEUE = Queue()
@@ -1907,6 +1977,55 @@ def _set_openart_pending(sid, eid, shot_id, pending: dict) -> None:
     """Remember a submitted (paid) OpenArt generation on its shot until its video is saved, so an interrupted
     job or a server restart collects it instead of paying for a new one."""
     store.update_episode(sid, eid, lambda ep: store.find_shot(ep, shot_id)["takes"].__setitem__("openart_pending", pending))
+
+
+def openart_pending(e) -> list[dict]:
+    """Shots whose OpenArt generation was submitted (and paid) but whose video was never saved."""
+    return [{"shot_id": sh["id"], **sh["takes"]["openart_pending"]} for sh in e.get("shots") or []
+            if (sh.get("takes") or {}).get("openart_pending", {}).get("history_id")]
+
+
+def job_resume_openart(job, sid, eid):
+    """Collect paid OpenArt generations that an interrupted job or a restart left behind. Submits nothing new."""
+    s, _ = _ctx()
+    e = store.get_episode(sid, eid)
+    b = _episode_bible(sid, e)
+    s = settings_mod.for_episode(s, e)
+    rows = openart_pending(e)
+    if not rows:
+        job.say("No interrupted OpenArt generations in this episode.")
+        return
+    job.progress = [0, len(rows)]
+    for n, row in enumerate(rows, 1):
+        job.check()
+        sh = store.find_shot(e, row["shot_id"])
+        out_dir = _ep_path(sid, eid, "takes", sh["id"])
+        try:
+            path, elapsed, model = openart_mcp.generate(
+                job, None, "", row["model"], float(row.get("seconds") or sh.get("duration_s") or 5),
+                b["style"].get("aspect") or "16:9", out_dir, mode=row.get("mode") or "image2video",
+                resume_history_id=row["history_id"])
+        except openart_mcp.OpenArtMCPError as exc:
+            job.say(f"{sh['id']}: could not collect generation {row['history_id'][:12]}: {exc}")
+            if "fail" in str(exc).lower() or "cancel" in str(exc).lower():
+                store.update_episode(sid, eid, lambda ep, i=sh["id"]: store.find_shot(ep, i)["takes"].pop("openart_pending", None))
+            continue
+        info = media.probe(s["ffprobe"], path)
+        check = take_identity_check(s, path, sh, b, info["duration"])
+        item = {"file": store.rel(path), "engine": "openart_mcp", "model": model, "mode": row.get("mode") or "image2video",
+                "seed": None, "frames": max(1, round(info["duration"] * info["fps"])), "seconds": round(info["duration"], 2),
+                "render_s": round(elapsed), "flags": media.qc_video(path, info["duration"], info["duration"]) + identity_flags(check),
+                "first_frame": row.get("first_frame") or "", "references": row.get("references") or [],
+                "identity": ({k: check.get(k) for k in ("identity_match", "identity_similarity", "critical")} if check else None),
+                "sig": store.bible_signature(b, sh), "created": store.now(), "resumed": True}
+
+        def add(ep, i=sh["id"], item_=item):
+            takes_ = store.find_shot(ep, i)["takes"]
+            takes_["items"].append(item_)
+            takes_.pop("openart_pending", None)
+        store.update_episode(sid, eid, add)
+        job.say(f"{sh['id']}: collected the interrupted OpenArt video ({store.rel(path)}).")
+        job.progress = [n, len(rows)]
 
 
 def take_identity_check(s, path, sh, b, seconds) -> dict | None:

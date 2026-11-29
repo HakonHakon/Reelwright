@@ -333,13 +333,13 @@ async function pollJobs() {
       const subprogress = typeof j.phase_progress === "number" ? j.phase_progress : 0;
       const pct = progress[1] ? Math.round((100 * (progress[0] + subprogress)) / progress[1]) : (j.status === "done" ? 100 : 0);
       const indeterminate = j.status === "running" && !!j.phase && j.phase_progress == null;
-      const cls = { done: "good", error: "bad", running: "accent", cancelled: "warn" }[j.status] || "";
+      const cls = { done: "good", error: "bad", running: "accent", cancelled: "warn", interrupted: "warn" }[j.status] || "";
       return `<div class="job ${j.status}"><div class="row"><b class="grow">${esc(j.title)}</b><span class="chip ${cls}">${j.status}${j.status === "running" && progress[1] ? " " + pct + "%" : ""}</span>
         ${!j.external && (j.status === "running" || j.status === "queued") ? `<button class="link" data-cancel="${j.id}">cancel</button>` : ""}</div>
         <div class="bar ${indeterminate ? "indeterminate" : ""}"><div style="width:${pct}%"></div>${indeterminate ? `<i class="activity"></i>` : ""}</div>
         ${j.phase ? `<div class="job-phase">${esc(j.phase)}</div>` : ""}
         ${j.error ? `<div style="color:var(--bad)">${esc(j.error)}</div>` : ""}
-        <details ${j.status === "running" || j.status === "error" ? "open" : ""}><summary>log</summary><pre>${esc(j.log.join("\n"))}</pre></details></div>`;
+        <details ${j.status === "running" || j.status === "error" || j.status === "interrupted" ? "open" : ""}><summary>log</summary><pre>${esc(j.log.join("\n"))}</pre></details></div>`;
     }).join("") || `<div class="empty"><b>No activity yet</b>Renders and planning jobs show up here.</div>`;
     let finished = false;
     for (const j of jobs) {

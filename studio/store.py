@@ -79,22 +79,6 @@ def ep_dir(sid: str, eid: str) -> str:
     return os.path.join(series_dir(sid), "episodes", eid)
 
 
-def playground_dir(sid: str) -> str:
-    return os.path.join(series_dir(sid), "playground")
-
-
-def playground_renders(sid: str) -> list[dict]:
-    return _read(os.path.join(playground_dir(sid), "renders.json"), [])
-
-
-def add_playground_render(sid: str, render: dict) -> None:
-    path = os.path.join(playground_dir(sid), "renders.json")
-    with _lock:
-        rows = _read(path, [])
-        rows.insert(0, render)
-        _write(path, rows[:60])
-
-
 def _read(path: str, default=None):
     try:
         with open(path, encoding="utf-8") as f:

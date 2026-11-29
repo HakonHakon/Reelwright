@@ -101,3 +101,22 @@ def test_identity_risks_are_named_before_spending():
     close = {"framing": "close-up", "characters": [{"id": "maryam"}]}
     assert len(elements.identity_risks(close, b)) == 1
     assert elements.identity_risks({"framing": "wide", "characters": []}, b) == []
+
+
+def test_reference_angles_are_kept_and_used(tmp_path, monkeypatch):
+    sid, eid = setup(tmp_path, monkeypatch)
+    client = TestClient(app, client=("127.0.0.1", 43210))
+    import io
+    buf = io.BytesIO(); Image.new("RGB", (8, 8), "blue").save(buf, "PNG")
+    up = client.post(f"/api/s/{sid}/characters/hakon/upload", data={"kind": "ref", "view": "profile"},
+                     files={"file": ("side.png", buf.getvalue(), "image/png")}).json()
+    side = up["refs"][-1]
+    assert up["ref_views"][side] == "profile" and up["draft"] is False
+    assert client.post(f"/api/s/{sid}/characters/hakon/refs", json={"view": {"file": side, "view": "sideways"}}).status_code == 400
+    c = client.post(f"/api/s/{sid}/characters/hakon/refs", json={"view": {"file": side, "view": "three_quarter"}}).json()
+    assert elements.ref_view(c, side) == "three_quarter"
+    from studio import jobs
+    close = jobs._character_views(store.get_character(sid, "hakon"), {"outfit": "default"}, close=True)
+    assert close == [side]                                   # the only reference, now tagged three-quarter
+    rows = {r["id"]: r for r in elements.episode_elements(sid, eid)["elements"]}
+    assert rows["hakon"]["views"] == ["three_quarter"] and "only 1 reference photo" in rows["hakon"]["issues"][0]

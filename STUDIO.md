@@ -44,6 +44,13 @@ models have an approved reference for it (a photo for a character, an approved p
 location/time), and a lock. A locked element's photos, appearance, outfits and plates cannot change
 until it is unlocked (the API answers 409). Reference images are uploaded to OpenArt once and reused.
 
+**Character references with angles**: each reference image records its angle (front, three-quarter,
+profile, full body). Upload several at once on the character page, or render the sheet from up to
+three of the person's photos (local Qwen Edit, free) and use its best views. Shots pick the angle that
+suits their framing. A character with one photo, or without a three-quarter/profile view, is not
+ready, and the frames quote warns before credits are spent on a shot that cannot keep the likeness.
+New Assistant projects queue the sheet for every character with a photo.
+
 **🎬 Director** (episode header) is a chat about the episode. It proposes concrete changes (edit
 one/several/all shots, delete shots, re-plan a scene with a note, edit or lock elements); each is
 validated again and applied only when you press Apply. It never renders or spends credits.

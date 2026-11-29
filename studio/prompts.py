@@ -512,10 +512,13 @@ def character_sheet_prompts(c: dict, bible: dict) -> list[tuple[str, str]]:
     ]
 
 
-def qwen_sheet_prompts(c: dict) -> list[tuple[str, str, tuple[int, int]]]:
-    """(view, Qwen Edit prompt, (width, height)) for a sheet redrawn from the character's photo (image 1)."""
-    keep = (f"Image 1 is {c.get('name') or 'the person'}. Show this exact same person: identical face, facial "
-            "features, hair, skin tone, age and body build. A new photograph, not a copy of image 1: plain light grey "
+def qwen_sheet_prompts(c: dict, photos: int = 1) -> list[tuple[str, str, tuple[int, int]]]:
+    """(view, Qwen Edit prompt, (width, height)) for a sheet redrawn from the character's photos (images 1..n)."""
+    name = c.get("name") or "the person"
+    images = "Image 1 is" if photos <= 1 else f"Images 1-{photos} are all photos of"
+    keep = (f"{images} {name}. Show this exact same person: identical face, facial "
+            "features, hair, skin tone, age and body build. A new photograph, not a copy of "
+            f"{'image 1' if photos <= 1 else 'any input image'}: plain light grey "
             "studio background, soft even light, neutral relaxed expression, photorealistic, sharp focus.")
     head, full = (1024, 1024), (832, 1216)
     return [

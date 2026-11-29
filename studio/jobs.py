@@ -556,6 +556,7 @@ def _character_views(c: dict, ch: dict, close: bool) -> list[str]:
     outfit_ref = (c.get("outfit_refs") or {}).get(outfit)
     outfit_ref = outfit_ref if outfit_ref and os.path.exists(store.abs_media(outfit_ref)) else None
     view_of = {x.get("file"): x.get("view") or "photo" for x in (c.get("sheet") or []) if x.get("file")}
+    view_of.update({rel: view for rel, view in (c.get("ref_views") or {}).items() if view})
     pool = [r for r in (c.get("refs") or []) if r and os.path.exists(store.abs_media(r))]
     if not pool and not outfit_ref:
         pool = [r for r in view_of if os.path.exists(store.abs_media(r))]
@@ -828,23 +829,32 @@ def _qwen_character_sheet(job, s, c, sid, ch, out_dir):
     has the photo's face (text-only Z-Image/Flux sheets invent a new one). Each view is scored against the photo
     with the face detector; low scores are flagged rather than dropped (profiles score lower by nature)."""
     from . import detect
-    photo = next((r for r in (ch.get("refs") or []) if os.path.exists(store.abs_media(r))), None)
-    if not photo:
+    # Up to three of the character's own photos (Qwen Edit takes three inputs), front-facing ones first:
+    # more angles of the real face give every redrawn view more to hold on to than one photo does.
+    rank = {"front": 0, "photo": 1, "three_quarter": 2, "profile": 3, "full_body": 4}
+    sheet_files = {x.get("file") for x in ch.get("sheet") or []}
+    pool = [r for r in (ch.get("refs") or []) if os.path.exists(store.abs_media(r))]
+    own = [r for r in pool if r not in sheet_files] or pool          # real photos before earlier sheet views
+    photos = sorted(own, key=lambda r: rank.get(elements.ref_view(ch, r), 1))[:3]
+    if not photos:
         raise ValueError(f"{ch.get('name')}: upload a photo first - the local sheet is drawn from it.")
-    name = c.upload(store.abs_media(photo), f"studio_sheet_{uuid.uuid4().hex[:8]}{os.path.splitext(photo)[1]}")
-    views = prompts.qwen_sheet_prompts(ch)
+    photo = photos[0]
+    token = uuid.uuid4().hex[:8]
+    names = [c.upload(store.abs_media(r), f"studio_sheet_{token}_{i}{os.path.splitext(r)[1]}") for i, r in enumerate(photos)]
+    job.say(f"Drawing {ch.get('name')}'s sheet from {len(photos)} photo(s).")
+    views = prompts.qwen_sheet_prompts(ch, len(photos))
     job.progress = [0, len(views)]
     new = []
     for i, (view, prompt, (w, h)) in enumerate(views):
         job.check()
         seed = _seed()
         job.say(f"Rendering {view} from {os.path.basename(photo)} (Qwen Edit)...")
-        wf = workflows.qwen_edit_image(s, prompt, seed, w, h, 1, [name], f"studio/{sid}/{ch['id']}_{view}")
+        wf = workflows.qwen_edit_image(s, prompt, seed, w, h, 1, names, f"studio/{sid}/{ch['id']}_{view}")
         res = c.run(wf, cancel=lambda: job.cancel_flag)
         for p in _save_outputs(c, res["images"], out_dir, f"{view}_"):
-            entry = {"file": store.rel(p), "view": view, "seed": seed, "source": "qwen_edit", "from": photo}
+            entry = {"file": store.rel(p), "view": view, "seed": seed, "source": "qwen_edit", "from": photo, "from_photos": photos}
             try:
-                sims = [f["sims"].get(ch["id"], 0) for f in detect.analyze(p, {ch["id"]: [store.abs_media(photo)]})["faces"]]
+                sims = [f["sims"].get(ch["id"], 0) for f in detect.analyze(p, {ch["id"]: [store.abs_media(r) for r in photos]})["faces"]]
                 entry["likeness"] = round(max(sims), 3) if sims else None
             except Exception as exc:          # detector models missing offline: the sheet is still usable
                 job.say(f"  likeness not measured: {exc}")
@@ -1080,7 +1090,7 @@ def job_plan(job, sid, eid, model=""):
 
 
 def job_assistant_build(job, sid, eid, reference_files=None, model_ref="", video_engine="infinitetalk",
-                        video_model="", loop_music=True, generate_frames=False):
+                        video_model="", loop_music=True, generate_frames=False, generate_sheets=True):
     """Build a new local project from the Assistant brief, uploads, and existing planning pipeline."""
     from . import chatgpt_plan, timeline
 
@@ -1305,6 +1315,23 @@ def job_assistant_build(job, sid, eid, reference_files=None, model_ref="", video
         else:
             job.say("Rendering first-frame candidates for the new shot list…")
             job_frames(job, sid, eid, shot_ids=[shot["id"] for shot in shots])
+    # Characters arrive with one photo; a face only holds at other angles with three-quarter and profile
+    # references. Queue the free local sheet for every character with a photo so the views are ready to approve.
+    with_photos = [ch for ch in store.list_characters(sid) if elements.character_refs(ch)]
+    if with_photos and generate_sheets:
+        _s_, comfy_client = _ctx()
+        try:
+            comfy_up = bool(comfy_client and comfy_client.alive())
+        except Exception:
+            comfy_up = False
+        if comfy_up:
+            for ch in with_photos:
+                QUEUE.submit("sheet", f"Character sheet: {ch['id']}", job_character_sheet, sid=sid, cid=ch["id"],
+                             source="qwen_refs")
+            job.say(f"Queued three-quarter and profile views for {', '.join(ch['name'] for ch in with_photos)} "
+                    "(local, free). Approve the best ones on each character page before rendering frames.")
+        else:
+            job.say("ComfyUI is not running, so no character sheets were queued; render them from each character page.")
     job.progress = [len(shots), len(shots)]
     job.say(f"Project ready for review: {len(scenes)} scene(s), {len(shots)} shot(s), "
             f"{planner.runtime_seconds(shots):.1f}s planned. Review the shot list and frames before rendering takes.")

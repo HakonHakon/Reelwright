@@ -1008,7 +1008,8 @@ def char_delete(sid: str, cid: str):
 
 
 @app.post("/api/s/{sid}/characters/{cid}/upload")
-async def char_upload(sid: str, cid: str, kind: str = Form("ref"), file: UploadFile = File(...)):
+async def char_upload(sid: str, cid: str, kind: str = Form("ref"), file: UploadFile = File(...),
+                      view: str = Form("photo")):
     c = store.get_character(sid, cid) or _404("character")
     if kind == "voice":
         p = await _save_upload(file, store.char_dir(sid, cid), "voice" + os.path.splitext(file.filename or ".wav")[1])
@@ -1018,22 +1019,36 @@ async def char_upload(sid: str, cid: str, kind: str = Form("ref"), file: UploadF
         c["voice"].pop("profile", None)
         return store.save_character(sid, c, bump=True)
     _guard(lambda: elements.guard_identity("character", c, what="adding a reference photo"))
+    if view not in elements.REF_VIEWS:
+        raise HTTPException(400, f"Angle must be one of {', '.join(elements.REF_VIEWS)}.")
     p = await _save_upload(file, os.path.join(store.char_dir(sid, cid), "refs"))
     c["refs"] = (c.get("refs") or []) + [store.rel(p)]
+    c.setdefault("ref_views", {})[store.rel(p)] = view
     c["draft"] = False            # a reference photo is the identity; the planner's text is no longer the source
     return store.save_character(sid, c, bump=False)
 
 
 @app.post("/api/s/{sid}/characters/{cid}/refs")
 def char_refs(sid: str, cid: str, body: dict = Body(...)):
-    """{add: file} copies a sheet image into refs; {remove: file} drops it."""
+    """{add: file} copies a sheet image into refs (keeping its view); {remove: file} drops it;
+    {view: {file, view}} records which angle a reference shows."""
     c = store.get_character(sid, cid) or _404("character")
     _guard(lambda: elements.guard_identity("character", c, what="changing its references"))
     refs = c.get("refs") or []
+    views = c.setdefault("ref_views", {})
     if body.get("add") and body["add"] not in refs:
         refs.append(body["add"])
+        sheet_view = next((x.get("view") for x in c.get("sheet") or [] if x.get("file") == body["add"]), None)
+        if sheet_view in elements.REF_VIEWS:
+            views[body["add"]] = sheet_view
     if body.get("remove"):
         refs = [r for r in refs if r != body["remove"]]
+        views.pop(body["remove"], None)
+    if isinstance(body.get("view"), dict):
+        file, view = body["view"].get("file"), body["view"].get("view")
+        if file not in refs or view not in elements.REF_VIEWS:
+            raise HTTPException(400, f"Choose one of this character's references and an angle: {', '.join(elements.REF_VIEWS)}.")
+        views[file] = view
     c["refs"] = refs
     if body.get("add"):
         c["draft"] = False

@@ -12,7 +12,8 @@ import os
 
 from . import store
 
-CHARACTER_IDENTITY = ("name", "appearance", "outfits", "refs", "sheet", "outfit_refs", "image_lora", "trigger")
+CHARACTER_IDENTITY = ("name", "appearance", "outfits", "refs", "ref_views", "sheet", "outfit_refs", "image_lora", "trigger")
+REF_VIEWS = ("photo", "front", "three_quarter", "profile", "full_body")     # "photo": angle not stated
 LOCATION_IDENTITY = ("name", "description", "variants", "plates", "palette")
 KINDS = ("character", "location")
 
@@ -54,6 +55,14 @@ def identity_risks(shot: dict, bible: dict) -> list[str]:
     return risks
 
 
+def ref_view(c: dict, rel: str) -> str:
+    """The angle a reference shows: set on the reference, else its sheet view, else 'photo' (not stated)."""
+    view = (c.get("ref_views") or {}).get(rel)
+    if view:
+        return view
+    return next((x.get("view") for x in c.get("sheet") or [] if x.get("file") == rel and x.get("view")), "photo")
+
+
 def usage(episode: dict) -> tuple[dict, dict]:
     """({character id: {"outfits": set, "shots": [ids]}}, {location id: {"times": set, "shots": [ids]}})."""
     chars, locs = {}, {}
@@ -77,6 +86,8 @@ def _character_row(c: dict, used: dict) -> dict:
         issues.append("no approved photo or sheet view: image models will invent the face")
     elif len(refs) == 1:
         issues.append("only 1 reference photo: add three-quarter and profile views so faces hold at other angles")
+    elif not ({ref_view(c, r) for r in refs} & {"three_quarter", "profile"}):
+        issues.append("no three-quarter or profile reference: faces turned from the camera will drift")
     if outfit_refs:    # the project uses outfit references, so every outfit on screen should have one
         missing = sorted(o for o in used["outfits"] if o not in outfit_refs and o != (c.get("default_outfit") or "default"))
         if missing:
@@ -84,7 +95,8 @@ def _character_row(c: dict, used: dict) -> dict:
     if c.get("draft"):
         issues.append("still a draft from the planner: review the description")
     return {"kind": "character", "id": c["id"], "name": c.get("name") or c["id"], "locked": bool(c.get("locked")),
-            "refs": len(refs), "thumb": refs[0] if refs else "", "outfits": sorted(used["outfits"]),
+            "refs": len(refs), "views": sorted({ref_view(c, r) for r in refs}),
+            "thumb": refs[0] if refs else "", "outfits": sorted(used["outfits"]),
             "shots": len(used["shots"]), "issues": issues, "ready": not issues}
 
 

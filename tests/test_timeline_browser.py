@@ -169,7 +169,7 @@ def test_timeline_edit_music_generate_and_export(edit_server,engine,mobile,tmp_p
         page.locator('[data-edit="play"]').click()
         page.goto(f'{base}/#/s/{sid}/e/{eid}/cut')
         page.locator('#render-edit').wait_for()
-        assert page.get_by_text('Edit clips, music and lip-sync in Takes',exact=True).is_visible()
+        assert page.get_by_role('link', name='Edit them in Takes', exact=True).get_attribute('href').endswith('/takes')
         assert not errors,errors
         browser.close()
 
@@ -1186,7 +1186,8 @@ def test_frames_tab_picks_update_the_status_line_and_button_in_place(edit_server
         page = browser.new_context(viewport={'width': 1440, 'height': 900}, service_workers='block').new_page()
         errors = []; page.on('pageerror', lambda e: errors.append(str(e)))
         page.route('**/api/status', lambda r: r.fulfill(json={'comfy': False, 'comfy_host': 'local', 'ollama_models': [], 'loras': [], 'missing': []}))
-        page.goto(f'{base}/#/s/{sid}/e/{eid}/frames'); page.wait_for_selector(f'[data-card="{shots[0]["id"]}"]')
+        page.goto(f'{base}/#/s/{sid}/e/{eid}/frames'); page.wait_for_selector(f'[data-card="{shots[0]["id"]}"]', state='attached')
+        page.locator('.ms-library > summary').click()  # per-shot frame cards sit under "All frames & advanced tools"
         page.locator('[data-fold-all]').click()  # frame cards start folded
         assert 'without a frame' in page.locator('.status-line').inner_text() and page.locator('#render-missing').is_enabled()
         page.evaluate("""([second]) => { window.__routes = 0; const o = window.route; window.route = (...a) => { window.__routes++; return o(...a); };
@@ -1380,8 +1381,8 @@ def test_the_video_model_menu_does_not_offer_an_engine_that_is_not_installed(edi
         errors, ed = _open_editor(page, base, sid, eid)
         page.locator('.take-library-panel [data-fold-all]').click()  # the library is open; unfold its shot cards
         ltx, wan = page.locator('#take-model option[value="ltx"]'), page.locator('#take-model option[value="wan"]')
-        assert ltx.evaluate('el => el.disabled') is True and 'not installed' in ltx.inner_text() and 'workflow file is missing' in ltx.get_attribute('title')
-        assert wan.evaluate('el => el.disabled') is False and 'not installed' not in wan.inner_text()
+        assert ltx.evaluate('el => el.disabled') is True and '(unavailable)' in ltx.inner_text() and 'workflow file is missing' in ltx.get_attribute('title')
+        assert wan.evaluate('el => el.disabled') is False and '(unavailable)' not in wan.inner_text()
         page.locator('#take-model').select_option('wan')
         assert page.evaluate('document.querySelector("#take-model").selectedOptions[0].dataset.engine') == 'wan'
         assert not errors, errors

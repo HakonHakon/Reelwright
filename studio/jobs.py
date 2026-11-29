@@ -324,7 +324,10 @@ def _validate_distinct_character_refs(entries: list[tuple[dict, str]]) -> None:
     """Reject an identical photo assigned to different cast members before it can confuse identity mapping."""
     owners = {}
     for character, rel in entries:
-        digest = _reference_digest(rel)
+        try:
+            digest = _reference_digest(rel)
+        except OSError:      # a missing photo is reported where it is used; it cannot be a shared one
+            continue
         previous = owners.get(digest)
         if previous and previous[0] != character.get("id"):
             raise ValueError(
@@ -937,143 +940,6 @@ def plate_issues(path: str) -> list[str]:
         return [f"{max(people, faces)} {'person' if max(people, faces) == 1 else 'people'} in the picture"]
     return []
 
-
-def job_playground(job, sid, body, openart_approval=None):
-    """Render one director's playground still, kept separate from episode frames and project canon."""
-    s, c = _ctx()
-    b = store.bible(sid)
-    source = str(body.get("source") or "")
-    is_openart_image = openart_images.is_source(source)
-    if not cloud.is_image_source(source) and not is_openart_image:
-        _gpu_prepare(job, s, c)
-    location_id = str(body.get("location_id") or "")
-    loc = b["locations"].get(location_id)
-    if not loc:
-        raise ValueError("Choose a location from this project's Bible")
-    selected = list(dict.fromkeys(str(x) for x in (body.get("character_ids") or [])))
-    chars = [b["characters"][cid] for cid in selected if cid in b["characters"]]
-    framing = str(body.get("framing") or "wide").strip()[:60]
-    camera = str(body.get("camera") or "eye level, static camera").strip()[:500]
-    camera = re.sub(r"\borbit\b", "azimuth (fixed viewpoint)", camera, flags=re.I)
-    action = str(body.get("action") or "").strip()[:3000]
-    if not action:
-        action = f"A cinematic still at {loc.get('name') or 'the selected location'}"
-    camera_state = body.get("camera_state") or {}
-    try:
-        camera_azimuth = float(camera_state.get("azimuth", 0))
-    except (TypeError, ValueError):
-        camera_azimuth = 0.0
-    az = math.radians(camera_azimuth)
-    target = camera_state.get("target") or [0, 0, 0]
-    try:
-        target_x, target_z = float(target[0]), float(target[2])
-    except (TypeError, ValueError, IndexError):
-        target_x, target_z = 0.0, 0.0
-
-    def frame_position(transform):
-        if not isinstance(transform, dict) or not isinstance(transform.get("position"), (list, tuple)):
-            return str(transform or "center")
-        try:
-            x, z = float(transform["position"][0]), float(transform["position"][2])
-        except (TypeError, ValueError, IndexError):
-            return "center"
-        x, z = x - target_x, z - target_z
-        horizontal = x * math.cos(az) - z * math.sin(az)
-        depth = x * math.sin(az) + z * math.cos(az)
-        side = "left" if horizontal < -0.8 else "right" if horizontal > 0.8 else "center"
-        plane = "foreground" if depth > 1.5 else "background" if depth < -1.5 else "midground"
-        rotation = transform.get("rotation") or [0, 0, 0]
-        try:
-            yaw = math.radians(float(rotation[1]) if isinstance(rotation, (list, tuple)) else 0)
-            facing_dot = math.sin(yaw) * math.sin(az) + math.cos(yaw) * math.cos(az)
-            facing = ", facing camera" if facing_dot > 0.45 else ", turned away from camera" if facing_dot < -0.45 else ", in profile"
-        except (TypeError, ValueError, IndexError):
-            facing = ""
-        return f"{side} {plane}{facing}"
-
-    transforms = body.get("positions") or {}
-    shot = {"location_id": location_id, "time_of_day": str(body.get("time_of_day") or ""),
-            "framing": framing, "camera": camera, "action": action,
-            "characters": [{"id": ch["id"], "position": frame_position(transforms.get(ch["id"])),
-                            "outfit": ch.get("default_outfit") or "default"} for ch in chars],
-            "image_prompt_extra": str(body.get("extra") or "")[:1500]}
-    props = body.get("scene_props") or []
-    if props:
-        prop_lines = []
-        for prop in props[:20]:
-            prop_lines.append(f"{str(prop.get('name') or 'prop')[:80]} at {frame_position(prop)}")
-        shot["image_prompt_extra"] = ". ".join(x for x in [shot["image_prompt_extra"], "Scene objects: " + "; ".join(prop_lines)] if x)
-    prompt = prompts.image_prompt(shot, b)
-    if camera:
-        prompt = f"{framing.capitalize()} shot. Camera: {camera}. " + prompt
-    character_refs = []
-    for ch in chars:
-        for rel in ch.get("refs") or []:
-            if os.path.isfile(store.abs_media(rel)):
-                character_refs.append((ch, rel))
-                break
-    _validate_distinct_character_refs(character_refs)
-    refs = [rel for _character, rel in character_refs]
-    plates = loc.get("plates") or {}
-    plate = plates.get(shot["time_of_day"] or "") or next(iter(plates.values()), "")
-    if plate and os.path.isfile(store.abs_media(plate)):
-        refs.append(plate)
-    if (cloud.is_image_source(source) or is_openart_image) and refs:
-        max_refs = cloud.max_refs(s, source)
-        refs = refs[:max_refs]
-        groups = [(ch.get("name") or ch["id"], 1, "views") for ch in chars if any(r in refs for r in (ch.get("refs") or []))]
-        prompt = _refs_prompt(prompt, groups, bool(plate and plate in refs))
-    seed = _seed()
-    job.say(f"Rendering director's test frame ({source})...")
-    ref_images = None
-    if source == "qwen_2511":
-        max_refs = int(s["qwen_2511"].get("max_refs", 3))
-        has_plate = bool(plate and os.path.isfile(store.abs_media(plate)))
-        reference_limit = max_refs - (1 if has_plate and len(chars) < max_refs else 0)
-        roles = {role["id"]: role for role in shot["characters"]}
-        found = []
-        for ch in chars:
-            if len(found) >= reference_limit:
-                break
-            found.extend(_qwen2511_refs({**shot, "characters": [roles[ch["id"]]]}, b, 1)[:1])
-        if not found:
-            raise ValueError("Qwen Image 2511 needs a selected character with a usable reference photo")
-        use_plate = has_plate and len(found) < max_refs
-        found = found[:max_refs - (1 if use_plate else 0)]
-        prompt = qwen2511_prompt(shot, b, found)
-        if camera:
-            prompt = f"{framing.capitalize()} shot. Camera: {camera}. " + prompt
-        local_refs = [rel for _, rel in found] + ([plate] if use_plate else [])
-        if use_plate:
-            prompt += f" Image {len(found) + 1} supplies only the location and layout; ignore any people in that reference."
-        names = [c.upload(store.abs_media(rel), f"playground_2511_{uuid.uuid4().hex[:8]}{os.path.splitext(rel)[1]}")
-                 for rel in local_refs]
-        job.say(f"Using {len(found)} character reference(s){' and a location plate' if use_plate else ''} with Qwen Image 2511...")
-        items = c.run(workflows.qwen2511_image(s, prompt, seed, s["image"]["width"], s["image"]["height"],
-                                               1, names, f"playground/{sid}"),
-                      cancel=lambda: job.cancel_flag)["images"]
-    elif source == "qwen_refs":
-        if not refs:
-            raise ValueError("Qwen Edit needs a saved character reference photo or an approved location plate")
-        refs = refs[:int(s["qwen_edit"].get("max_refs", 3))]
-        groups = [(ch.get("name") or ch["id"], 1, "views") for ch in chars if any(r in refs for r in (ch.get("refs") or []))]
-        prompt = _refs_prompt(prompt, groups, bool(plate and plate in refs))
-        ref_images = [c.upload(store.abs_media(rel), f"playground_{uuid.uuid4().hex[:8]}{os.path.splitext(rel)[1]}") for rel in refs]
-    if source != "qwen_2511":
-        items = _render_images(job, s, c, source, prompt, seed, 1, [], f"playground/{sid}",
-                               ref_files=refs if cloud.is_image_source(source) or is_openart_image else None,
-                               ref_images=ref_images, openart_approval=openart_approval,
-                               shot_id="playground", sid=sid, eid=openart.ASSET_SCOPE_ID,
-                               aspect=b["style"].get("aspect") or "16:9")
-    paths = _save_outputs(c, items, store.playground_dir(sid), "render_")
-    row = {"file": store.rel(paths[0]), "prompt": prompt, "source": source, "seed": seed,
-           "character_ids": [ch["id"] for ch in chars], "location_id": location_id,
-           "created": store.now()}
-    store.add_playground_render(sid, row)
-    job.say("Saved the test render to this project's Playground gallery.")
-
-
-# ── Episode planning ────────────────────────────────────────────────────
 
 def assign_engines(shots, sid, e, job=None):
     """Per-shot engine from the project's default (lip-sync only where a face must follow a voice or the song)."""

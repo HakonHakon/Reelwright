@@ -1,3 +1,4 @@
+import re
 """Real browser regression checks; run with PLAYWRIGHT_BROWSERS_PATH configured.
 
 Uses temporary project data and an isolated local server, never the live studio.
@@ -128,6 +129,15 @@ def test_ai_models_chatgpt_plan_sign_in_flow(mobile_server):
         browser.close()
 
 
+
+def _open_frame_card(page, shot='S01_SH01'):
+    """Per-shot frame cards live in the collapsed "All frames & advanced tools" section of the Create tab."""
+    page.locator('.ms-library > summary').tap()
+    card = page.locator(f'[data-card="{shot}"]')
+    if 'folded' in (card.get_attribute('class') or ''):
+        page.locator(f'[data-card-fold="{shot}"]').first.tap()
+    playwright.expect(card).not_to_have_class(re.compile(r'\bfolded\b'))
+
 def test_frames_identity_source_and_composition_preview(mobile_server, tmp_path):
     from studio import store
     base, sid, eid = mobile_server
@@ -147,6 +157,7 @@ def test_frames_identity_source_and_composition_preview(mobile_server, tmp_path)
                    'comfy_host': 'local', 'ollama_models': [], 'loras': [], 'missing': []}))
         page.route('**/frames', lambda route: route.fulfill(json={'id': 'identity-test'}))
         page.goto(f'{base}/#/s/{sid}/e/{eid}/frames')
+        _open_frame_card(page)
         playwright.expect(page.locator('#src-S01_SH01 option:checked')).to_have_text('Z-Image + Qwen identity')
         page.locator('.cand-more summary').tap()
         page.get_by_role('button', name='View composition before identity', exact=True).tap()
@@ -211,7 +222,7 @@ def test_touch_crop_upload_and_mobile_layout(mobile_server, engine, tmp_path):
         page.route('**/api/status', lambda route: route.fulfill(json={'comfy':False,'comfy_host':'local','ollama_models':[],'loras':[],'missing':[]}))
         page.goto(f'{base}/#/s/{sid}/e/{eid}/frames')
         with page.expect_file_chooser() as chooser:
-            page.locator('[data-upframe]').tap()
+            page.locator('.ms-editor [data-upframe]').tap()
         chooser.value.set_files(photo())
         page.wait_for_function('!document.querySelector("#ck").disabled')
         page.locator('#cs').fill('50')
@@ -246,20 +257,20 @@ def test_touch_crop_upload_and_mobile_layout(mobile_server, engine, tmp_path):
         saved=Image.open(store.abs_media(episode['shots'][0]['frame']['candidates'][0]['file']))
         assert saved.getpixel((320,180))[2] > 200
         # Cancelling resolves the upload and allows the exact same photo to be chosen again.
-        page.locator('[data-upframe]').set_input_files(photo())
+        page.locator('.ms-editor [data-upframe]').set_input_files(photo())
         page.locator('#cn').tap()
         page.wait_for_function('!App.interactionBusy',timeout=5000)
-        page.locator('[data-upframe]').set_input_files(photo())
+        page.locator('.ms-editor [data-upframe]').set_input_files(photo())
         page.locator('#cn').wait_for()
         page.keyboard.press('Escape')
         page.wait_for_function('!App.interactionBusy',timeout=5000)
-        page.locator('[data-upend]').set_input_files(photo())
+        page.locator('.ms-editor [data-upend]').set_input_files(photo())
         page.wait_for_function('!document.querySelector("#ck").disabled')
         page.locator('#ck').tap(); page.get_by_text('End frame set.', exact=True).wait_for()
         assert store.get_episode(sid,eid)['shots'][0]['end_frame']
         from pillow_heif import from_pillow
         heic=tmp_path/'phone.heic';from_pillow(Image.new('RGB',(200,160),'green')).save(heic)
-        page.locator('[data-upframe]').set_input_files(str(heic))
+        page.locator('.ms-editor [data-upframe]').set_input_files(str(heic))
         page.wait_for_function('!document.querySelector("#ck").disabled')
         page.locator('#ck').tap()
         page.wait_for_function('!App.interactionBusy')
@@ -275,7 +286,7 @@ def test_touch_crop_upload_and_mobile_layout(mobile_server, engine, tmp_path):
         page.evaluate('setCollapsed(true)')
         page.locator('#menu-btn').tap()
         playwright.expect(page.locator('#nav').get_by_text('Settings',exact=True)).to_be_visible()
-        page.locator('#menu-backdrop').tap(position={'x':370,'y':200})
+        page.locator('#menu-backdrop').tap(position={'x':370,'y':600})  # clear of any toast at the top
         assert not page.evaluate('document.querySelector("#app").classList.contains("menu")')
         page.screenshot(path=str(tmp_path/f'{engine}-mobile.png'))
         assert not errors, errors
@@ -364,9 +375,13 @@ def test_character_reference_correction_model_settings(mobile_server):
         page.goto(f'{base}/#/s/{sid}/e/{eid}/takes')
         assert page.locator('#face-S01_SH01').input_value() == 'qwen_identity'
         from studio import store
-        store.update_episode(sid, eid, lambda e: e['shots'][0]['frame']['candidates'].append(
-            {'file': 'source.png', 'source': 'upload'}))
+        store.save_character(sid, store.new_character('Maryam', appearance='dark hair', outfits={'default': 'cream sweater'}))
+        def one_character_with_a_frame(e):   # face correction is offered for single-character shots
+            e['shots'][0]['characters'] = [{'id': 'maryam', 'position': 'center', 'outfit': 'default'}]
+            e['shots'][0]['frame']['candidates'].append({'file': 'source.png', 'source': 'upload'})
+        store.update_episode(sid, eid, one_character_with_a_frame)
         page.goto(f'{base}/#/s/{sid}/e/{eid}/frames')
+        _open_frame_card(page)
         sent = []
         def submit(route):
             sent.append(route.request.post_data_json)

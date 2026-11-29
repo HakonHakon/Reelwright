@@ -91,8 +91,10 @@ def test_streamable_http_client_initializes_and_calls_tools(monkeypatch):
 
 def test_video_model_catalog_filters_non_video_models():
     models = higgsfield._video_models_payload({"models": [
-        {"id": "seedance_2_5", "name": "Seedance 2.5", "type": "video"},
-        {"id": "flux", "name": "Flux", "type": "image"},
+        {"id": "seedance_2_5", "name": "Seedance 2.5", "type": "video",
+         "medias": [{"type": "image", "roles": ["start_image", "end_image"]}]},
+        {"id": "text_only", "name": "Text only", "type": "video", "medias": []},   # cannot start from a frame
+        {"id": "flux", "name": "Flux", "type": "image", "medias": [{"type": "image", "roles": ["image"]}]},
         {"name": "Incomplete"},
     ]})
     assert [item["id"] for item in models] == ["seedance_2_5"]
@@ -116,6 +118,8 @@ def test_generation_uploads_frame_submits_waits_and_downloads(monkeypatch, tmp_p
                     "media_id": "media-1", "upload_url": "https://upload.example/image",
                     "headers": {"Content-Type": "image/png"},
                 }}
+            if name == "estimate_video_cost":
+                return {"structuredContent": {"quote_ref": "quote-1", "cost": {"credits": 12}}}
             if name == "generate_video":
                 return {"structuredContent": {"jobs": [{"job_id": "job-1"}]}}
             if name == "jobs_wait":
@@ -147,6 +151,8 @@ def test_generation_uploads_frame_submits_waits_and_downloads(monkeypatch, tmp_p
     monkeypatch.setattr(higgsfield, "HiggsfieldMCP", Client)
     monkeypatch.setattr(higgsfield, "video_models", lambda: [{
         "engine": "higgsfield", "id": "seedance_2_5", "durations": [5, 10],
+        "parameters": [{"name": "generate_audio"}],
+        "medias": [{"type": "image", "roles": ["start_image"]}],
     }])
     monkeypatch.setattr(higgsfield.requests, "put", lambda *_, **__: Response())
     monkeypatch.setattr(higgsfield.requests, "get", lambda *_, **__: Download())
@@ -157,8 +163,10 @@ def test_generation_uploads_frame_submits_waits_and_downloads(monkeypatch, tmp_p
     assert model == "seedance_2_5"
     assert job_id == "job-1"
     assert ("media_confirm", {"media_id": "media-1", "type": "image"}) in calls
-    args = next(args for name, args in calls if name == "generate_video")
-    assert args["params"]["duration"] == 5
-    assert args["params"]["aspect_ratio"] == "9:16"
-    assert args["params"]["generateAudio"] is False
-    assert args["params"]["medias"] == [{"role": "start_image", "value": "media-1"}]
+    quoted = next(args for name, args in calls if name == "estimate_video_cost")["params"]
+    assert quoted["duration"] == 5
+    assert quoted["aspect_ratio"] == "9:16"
+    assert quoted["generate_audio"] is False          # Reelwright owns the soundtrack
+    assert quoted["medias"] == [{"role": "start_image", "value": "media-1"}]
+    submitted = next(args for name, args in calls if name == "generate_video")
+    assert submitted["params"] == {"ref": "quote-1"}, "only the quoted request is submitted"

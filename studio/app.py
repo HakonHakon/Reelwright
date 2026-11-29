@@ -828,36 +828,6 @@ def _consume_asset_image_quote(sid: str, body: dict, lines: list[dict], count: i
     return None
 
 
-def _playground_image_lines(sid: str, body: dict) -> list[dict]:
-    source = _image_choice(body.get("source"))
-    if not openart_images.is_source(source):
-        return []
-    bible = store.bible(sid)
-    location_id = str(body.get("location_id") or "")
-    loc = bible["locations"].get(location_id)
-    if not loc:
-        raise ValueError("Choose a location from this project's Bible")
-    selected = list(dict.fromkeys(str(x) for x in (body.get("character_ids") or [])))
-    if any(cid not in bible["characters"] for cid in selected):
-        raise ValueError("Choose characters from this project's Bible")
-    character_refs = []
-    for cid in selected:
-        character = bible["characters"][cid]
-        rel = next((ref for ref in (character.get("refs") or []) if os.path.isfile(store.abs_media(ref))), None)
-        if rel:
-            character_refs.append((character, rel))
-    jobs._validate_distinct_character_refs(character_refs)
-    has_refs = any(any(os.path.isfile(store.abs_media(rel)) for rel in (bible["characters"][cid].get("refs") or []))
-                    for cid in selected)
-    plates = loc.get("plates") or {}
-    variant = str(body.get("time_of_day") or "")
-    plate = plates.get(variant) or next(iter(plates.values()), "")
-    has_refs = has_refs or bool(plate and os.path.isfile(store.abs_media(plate)))
-    style = store.get_style(sid)
-    return _asset_image_lines(source, [("playground", "image2image" if has_refs else "text2image")],
-                              style.get("aspect") or "16:9")
-
-
 def _submit(kind, title, fn, **params):
     return jobs.QUEUE.submit(kind, title, fn, **params).public()
 
@@ -886,75 +856,6 @@ def series_create(body: dict = Body(...)):
 def series_get(sid: str):
     s = store.get_series(sid) or _404("series")
     return {"series": s, "bible": store.bible(sid), "episodes": store.list_episodes(sid)}
-
-
-@app.get("/api/s/{sid}/playground")
-def playground_get(sid: str):
-    store.get_series(sid) or _404("series")
-    s, b = _s(), store.bible(sid)
-    choices = cloud.choices(s, llm.installed(s["ollama_host"]))["image"]
-    models = [{"source": x["source"], "label": x["label"]} for x in choices if x.get("ready")]
-    models.extend({"source": x["source"], "label": x["label"]} for x in openart_images.choices())
-    c = comfy_mod.Comfy(s["comfy_host"])
-    if c.alive():
-        try:
-            opts = c.options("UNETLoader", "unet_name")
-            z = s["zimage"]
-            if z["unet"] in opts and z["clip"] in c.options("CLIPLoader", "clip_name") and z["vae"] in c.options("VAELoader", "vae_name"):
-                models.append({"source": "zimage", "label": "Z-Image · local"})
-            q = s["qwen_edit"]
-            if (q["unet"] in opts and q["clip"] in c.options("CLIPLoader", "clip_name")
-                    and q["vae"] in c.options("VAELoader", "vae_name")
-                    and q["lora"] in c.options("LoraLoaderModelOnly", "lora_name")):
-                models.append({"source": "qwen_refs", "label": "Qwen Edit · local, character references"})
-            q2511 = s["qwen_2511"]
-            q2511_nodes = all(c.has_node(n) for n in (
-                "TextEncodeQwenImageEditPlus", "FluxKontextMultiReferenceLatentMethod", "CFGNorm",
-                "ModelSamplingAuraFlow", "EmptySD3LatentImage"))
-            q2511_lora_ready = not q2511.get("lora") or q2511["lora"] in c.options("LoraLoaderModelOnly", "lora_name")
-            if (q2511_nodes and q2511["unet"] in opts
-                    and q2511["clip"] in c.options("CLIPLoader", "clip_name")
-                    and q2511["vae"] in c.options("VAELoader", "vae_name") and q2511_lora_ready):
-                models.append({"source": "qwen_2511", "label": "Qwen 2511 · local, character references"})
-            f = s["flux"]
-            dual = c.options("DualCLIPLoader", "clip_name1")
-            if f["unet"] in opts and f["vae"] in c.options("VAELoader", "vae_name") and f["clip_l"] in dual and f["t5"] in c.options("DualCLIPLoader", "clip_name2"):
-                models.append({"source": "flux_lora", "label": "Flux · local"})
-        except Exception:
-            pass
-    return {"series": store.get_series(sid), "characters": list(b["characters"].values()),
-            "locations": list(b["locations"].values()), "models": models,
-            "renders": store.playground_renders(sid)}
-
-
-@app.post("/api/s/{sid}/playground/render")
-def playground_render(sid: str, body: dict = Body(...)):
-    store.get_series(sid) or _404("series")
-    source = _image_choice(body.get("source"))
-    valid = {x["source"] for x in playground_get(sid)["models"]}
-    if source not in valid:
-        raise HTTPException(400, "Choose an available image model")
-    body = {**body, "source": source}
-    approval = None
-    try:
-        lines = _playground_image_lines(sid, body)
-        approval = _consume_asset_image_quote(sid, body, lines, 1)
-        return _submit("playground", "Playground render", jobs.job_playground, sid=sid, body=body,
-                       openart_approval=approval)
-    except (ValueError, TypeError, openart.OpenArtError, openart_mcp.OpenArtMCPError) as exc:
-        if approval:
-            openart.release_quote(approval)
-        raise HTTPException(400, str(exc)) from exc
-
-
-@app.post("/api/s/{sid}/playground/render/quote")
-def playground_render_quote(sid: str, body: dict = Body(...)):
-    store.get_series(sid) or _404("series")
-    try:
-        lines = _playground_image_lines(sid, body)
-        return _new_asset_image_quote(sid, lines, 1)
-    except (ValueError, TypeError, openart.OpenArtError, openart_mcp.OpenArtMCPError) as exc:
-        raise HTTPException(400, str(exc)) from exc
 
 
 @app.put("/api/s/{sid}/style")

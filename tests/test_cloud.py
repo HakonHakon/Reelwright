@@ -226,10 +226,11 @@ def _sheet_character(sid, name, views):
     """A character with one uploaded photo plus approved sheet views (view -> file)."""
     c = store.save_character(sid, {**store.new_character(name), "id": ""}, bump=False)
     folder = store.char_dir(sid, c["id"])
+    shade = sum(map(ord, name)) % 200   # each character's photos differ; the same photo on two people is refused
     def put(sub, fname, w=40, h=60):
         p = os.path.join(folder, sub, fname)
         os.makedirs(os.path.dirname(p), exist_ok=True)
-        open(p, "wb").write(png(w, h))
+        open(p, "wb").write(png(w, h, (shade, 30 + len(fname), 30)))
         return store.rel(p)
     photo = put("refs", "photo.png")
     sheet = [{"file": put("sheet", f"{v}.png"), "view": v} for v in views]
@@ -258,7 +259,7 @@ def test_cloud_refs_pick_views_by_framing_and_share_the_image_limit(client):
     assert jobs._cloud_refs(single, sid, one, b, 6, False)[0][0][1] == [photo]
     prompt = jobs._refs_prompt("SCENE", [("Hakon", 2, "views"), ("Maryam", 1, "views")], True)
     assert prompt.startswith("Images 1-2 are Hakon, the same person from different angles. Image 3 is Maryam. "
-                             "Image 4 is the room") and "exactly once" in prompt and prompt.endswith("SCENE")
+                             "Image 4 is the room") and "Show each person once" in prompt and prompt.endswith("SCENE")
 
 
 def test_cloud_refs_turnaround_stitches_one_image_per_person(client):

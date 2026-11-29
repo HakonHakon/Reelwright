@@ -106,7 +106,7 @@ def generate(job, engine: str, model: str, mode: str, prompt: str, count: int,
              ref_labels: list[str] | None = None) -> list[bytes]:
     # OpenArt image calls are always single-image requests, even if a caller passes a batch count.
     count = 1
-    prompt = fit(prompt)            # safety net for every OpenArt image call (sheets, plates, playground)
+    prompt = fit(prompt)            # safety net for every OpenArt image call (sheets, plates, frames)
     validate_prompt(prompt)
     refs = resolve_refs(refs)
     if mode == "image2image" and not refs:

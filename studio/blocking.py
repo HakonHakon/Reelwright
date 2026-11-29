@@ -7,7 +7,6 @@ PLAN_FIELDS = ("camera", "layout", "moment", "lighting", "subjects", "props", "c
 VISIBILITY = ("full_body", "upper_body", "partial", "back_of_head", "silhouette", "offscreen")
 FACELESS = ("back_of_head", "silhouette")
 
-
 def schema(character_ids):
     subject = {key: {"type": "string"} for key in SUBJECT_FIELDS}
     if character_ids:
@@ -105,10 +104,24 @@ def identity_description(character):
     return ", ".join(x.strip() for x in character.get("appearance", "").split(",") if not transient.search(x))
 
 
-def still_style(text):
-    """Shot camera and output dimensions win over old series aspect/movement boilerplate."""
-    conflicting = re.compile(r"\d+(?:\.\d+)?\s*:\s*\d+(?:\.\d+)?|\b(widescreen|landscape|portrait|camera movement)\b", re.I)
-    return ", ".join(part.strip() for part in text.split(",") if not conflicting.search(part))
+def still_style(text, limit=360):
+    """Keep reusable visual treatment in one still; drop sequence and shot directions."""
+    conflicting = re.compile(
+        r"\d+(?:\.\d+)?\s*:\s*\d+(?:\.\d+)?|\b(?:widescreen|landscape|portrait|camera movement|"
+        r"montage|sequence|shot\s*\d|\d+[- ]second|timeline|timecode|cuts?|cutting|transitions?|"
+        r"throughout|ending|finally|final|begins?|opens?|then|before|after|continuity|handheld|walking|"
+        r"preserve|identity|references?|photographs?|canonical|uninterrupted|party|wardrobe|guests?|crowd|"
+        r"changing locations?|"
+        r"hair|facial|camera (?:move|movement|track|pan|push|pull))\b", re.I)
+    kept = []
+    for clause in re.split(r"[.;]+", str(text or "")):
+        clause = " ".join(clause.split()).strip(" ,")
+        if not clause or conflicting.search(clause):
+            continue
+        if len("; ".join([*kept, clause])) > limit:
+            break
+        kept.append(clause)
+    return "; ".join(kept)
 
 
 def composition_description(character):
@@ -117,7 +130,7 @@ def composition_description(character):
     return re.sub(r"\battractive\s+", "", identity_description(character), flags=re.I)
 
 
-def image_prompt(shot, bible, composition=False):
+def image_prompt(shot, bible, composition=False, reference_ids=None):
     errors = validate(shot, bible)
     if errors:
         raise ValueError(f"{shot.get('id') or 'Shot'}: " + "; ".join(errors))
@@ -143,7 +156,9 @@ def image_prompt(shot, bible, composition=False):
         target = names.get(subject["gaze_target"], subject["gaze_target"].replace("_", " "))
         look = (f"Looking {subject['gaze_direction']}" if subject.get("gaze_layered")
                 else f"Looking at {target}, {subject['gaze_direction']}")
-        description = composition_description(character) if composition else identity_description(character)
+        use_identity_text = composition or cid not in (reference_ids or set()) or bool(character.get("identity_from_reference"))
+        description = (composition_description(character) if composition else identity_description(character)) \
+            if use_identity_text else ""
         if subject["visibility"] == "partial":
             description = ""          # a hand or shoulder: describing the face makes the model draw the whole person
         appearance = f"Appearance: {description}. " if description else ""
@@ -162,7 +177,7 @@ def image_prompt(shot, bible, composition=False):
                  else "No text, lettering, logos or watermarks")
     style = bible.get("style") or {}
     hide = shot.get("hide_names") or []
-    parts.extend(_drop(still_style(style.get(key, "")), hide, r"\s*[;,]\s*") if hide else still_style(style.get(key, ""))
+    parts.extend(_drop(still_style(style.get(key, ""), 360 if key == "look" else 220), hide, r"\s*[;,]\s*") if hide else still_style(style.get(key, ""), 360 if key == "look" else 220)
                  for key in ("look", "grade"))
     return ". ".join(part.strip().rstrip(".") for part in parts if part and part.strip()) + "."
 

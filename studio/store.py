@@ -455,7 +455,7 @@ def create_episode(sid: str, title: str) -> dict:
         e = {
             "id": eid, "title": title or eid, "created": now(), "story": "",
             "scenes": [], "shots": [],
-            "gates": {"shots": False, "previz": False, "frames": False, "animatic": False, "takes": False},
+            "gates": {"shots": False, "frames": False, "animatic": False, "takes": False},
             "stats": {"spf": {}}, "music": {"file": "", "volume": 0.25, "duck": True},
             "outputs": {},
         }

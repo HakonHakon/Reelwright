@@ -19,6 +19,32 @@ VIDEO_MODELS = [
 ]
 
 
+LIPSYNC_ENGINES = {"infinitetalk", "ltx_lipsync"}
+DIALOGUE_ENGINE = "infinitetalk"
+MOTION_ENGINE = "wan"
+
+
+def on_screen_speech(shot: dict) -> bool:
+    """True when someone visible in the shot speaks one of its lines (off-screen speakers are voice-over)."""
+    cast = {str(c.get("id") or "") for c in shot.get("characters") or []}
+    return any((d.get("line") or "").strip() and str(d.get("speaker") or "") in cast for d in shot.get("dialogue") or [])
+
+
+def choose_engine(shot: dict, chosen: str, model: str = "", lip_sync_to_song: bool = False) -> tuple[str, str, str]:
+    """(engine, model, reason) for one shot. A lip-sync engine is used only where a face must follow a voice
+    (on-screen dialogue, or a performer singing the uploaded song); every other shot uses a motion engine, and
+    on-screen dialogue always goes to a lip-sync engine because cloud video models cannot follow our voice files."""
+    speaks = on_screen_speech(shot)
+    sings = lip_sync_to_song and bool(shot.get("characters"))
+    if chosen in LIPSYNC_ENGINES:
+        if speaks or sings:
+            return chosen, model, "lip-sync: a face on screen follows the " + ("voice" if speaks else "song")
+        return MOTION_ENGINE, "", "no one speaks on screen, so a motion engine replaces lip-sync"
+    if speaks:
+        return DIALOGUE_ENGINE, "", "on-screen dialogue needs lip-sync to the voiced line"
+    return chosen, model, "chosen video engine"
+
+
 def engine_problem(s, engine):
     """Why an engine cannot run on this install (a readable sentence), or "" when it can."""
     if engine == "higgsfield":
@@ -27,6 +53,29 @@ def engine_problem(s, engine):
             return "Connect Higgsfield from Studio → Video models to use its cloud video engines."
         if not higgsfield.video_models():
             return "Higgsfield is connected, but no video models are available to this account."
+        return ""
+    if engine == "openart":
+        from . import openart
+        state = openart.status()
+        if not state["installed"]:
+            return "Install the OpenArt CLI from Studio → Models, then restart Reelwright."
+        if not state["connected"]:
+            return state.get("note") or "Sign in to OpenArt from Studio → Models first."
+        try:
+            if not openart.video_models():
+                return "OpenArt is connected, but no image-to-video models are available to this account."
+        except openart.OpenArtError as exc:
+            return str(exc)
+        return ""
+    if engine == "openart_mcp":
+        from . import openart_mcp
+        if not openart_mcp.status()["connected"]:
+            return "Connect OpenArt MCP from Studio → Video models to use its paid video engines."
+        try:
+            if not openart_mcp.video_models():
+                return "OpenArt MCP is connected, but no first-frame video models are available."
+        except openart_mcp.OpenArtMCPError as exc:
+            return str(exc)
         return ""
     if engine == "ltx_lipsync":
         from . import lipsync_engine
@@ -45,6 +94,25 @@ def engine_problem(s, engine):
 
 
 def validate_model(engine, model=""):
+    if engine == "openart":
+        from . import openart
+        state = openart.status()
+        if not state["connected"]:
+            raise ValueError(state.get("note") or "Sign in to OpenArt before using it.")
+        if model:
+            try:
+                if model not in {m["id"] for m in openart.video_models()}:
+                    raise ValueError("Choose an image-to-video model available to the connected OpenArt account.")
+            except openart.OpenArtError as exc:
+                raise ValueError(str(exc)) from exc
+        return
+    if engine == "openart_mcp":
+        from . import openart_mcp
+        if not openart_mcp.status()["connected"]:
+            raise ValueError("Connect OpenArt MCP from Studio → Video models first.")
+        if model and model not in {m["id"] for m in openart_mcp.video_models()}:
+            raise ValueError("Choose an image-to-video model available to the connected OpenArt MCP account.")
+        return
     if engine == "higgsfield_claude":
         from . import claude_bridge
         if model and not claude_bridge.valid_model(model):

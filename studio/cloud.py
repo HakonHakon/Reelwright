@@ -15,7 +15,6 @@ import base64
 import copy
 import io
 import json
-import mimetypes
 import os
 import re
 import threading

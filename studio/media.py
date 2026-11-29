@@ -49,10 +49,20 @@ def probe(ffprobe: str, path: str) -> dict:
 
 # ── Images ──────────────────────────────────────────────────────────────
 
-def fit_image(src: str, dst: str, width: int, height: int, crop: dict | None = None) -> str:
-    """Crop to the target aspect (centre, or a crop box in 0-1 fractions) and resize."""
+def fit_image(src: str, dst: str, width: int, height: int, crop: dict | None = None,
+              fit: str = "cover") -> str:
+    """Fit a photo into a frame, optionally preserving its full image or cropping to fill."""
     im = ImageOps.exif_transpose(Image.open(src)).convert("RGB")
     W, H = im.size
+    if fit == "contain":
+        im.thumbnail((width, height), Image.Resampling.LANCZOS)
+        canvas = Image.new("RGB", (width, height), (18, 18, 18))
+        canvas.paste(im, ((width - im.width) // 2, (height - im.height) // 2))
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        canvas.save(dst)
+        return dst
+    if fit != "cover":
+        raise ValueError("Fit must be 'cover' or 'contain'")
     target = width / height
     if crop:
         if not isinstance(crop, dict) or not all(k in crop for k in ("x", "y", "w", "h")):
@@ -107,11 +117,6 @@ def last_frame(ffmpeg: str, video: str, dst: str) -> str:
     _run([ffmpeg, "-y", "-sseof", "-0.25", "-i", video, "-frames:v", "1", "-update", "1", dst])
     if not os.path.exists(dst):
         raise MediaError(f"could not extract last frame of {video}")
-    return dst
-
-
-def middle_frame(ffmpeg: str, video: str, dst: str, seconds: float) -> str:
-    _run([ffmpeg, "-y", "-ss", f"{max(0.0, seconds / 2):.2f}", "-i", video, "-frames:v", "1", dst])
     return dst
 
 

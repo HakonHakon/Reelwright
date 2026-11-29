@@ -175,6 +175,7 @@ def test_assistant_build_creates_bible_shots_and_attaches_reference_photos(monke
         [planner.new_shot(id="S01_SH01", scene_id="S01", location_id=saved_loc["id"],
                           characters=[{"id": saved_char["id"], "position": "center", "outfit": "default"}],
                           duration_s=4, duration_locked=True)],
+        {"ok": True, "message": "Plan matches the brief: 1 shots, 4.0s."},
     ))
     job = jobs.Job("assistant", "Build", None, {})
     jobs.job_assistant_build(job, sid, episode["id"], reference_files=[ref_rel], video_engine="infinitetalk")

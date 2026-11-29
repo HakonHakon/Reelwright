@@ -18,7 +18,7 @@ from fastapi.staticfiles import StaticFiles
 from PIL import Image
 
 from . import comfy as comfy_mod
-from . import assistant, beats, blocking, chatgpt_plan, claude_bridge, cloud, dialogue, higgsfield, jobs, llm, media, planner, prompts, store, providers, timeline, voices, blender
+from . import assistant, beats, blocking, chatgpt_plan, claude_bridge, cloud, dialogue, higgsfield, jobs, llm, media, planner, prompts, store, providers, timeline, voices, openart, openart_mcp, openart_images
 from . import settings as settings_mod
 from . import shotparser_import
 
@@ -276,6 +276,19 @@ def put_settings(user: dict = Body(...)):
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
     user = cloud.keep_masked_keys(user, settings_mod.raw_user())
+    if "openart_budget" in user:
+        budget = user["openart_budget"]
+        if not isinstance(budget, dict):
+            raise HTTPException(400, "OpenArt budget settings must be an object.")
+        previous = settings_mod.raw_user().get("openart_budget", settings_mod.DEFAULTS["openart_budget"])
+        clean = dict(previous)
+        for key, limit in (("monthly_limit", 120000), ("episode_limit", 50000), ("reserve", 120000)):
+            if key in budget:
+                value = budget[key]
+                if type(value) is not int or not 0 <= value <= limit:
+                    raise HTTPException(400, f"OpenArt {key.replace('_', ' ')} must be between 0 and {limit:,}.")
+                clean[key] = value
+        user["openart_budget"] = clean
     return cloud.mask_keys(settings_mod.save(user))
 
 
@@ -291,20 +304,25 @@ def _full_ref(s, ref):
         return ref
 
 
-def _ai_view():
+def _ai_view(refresh_openart: bool = False):
     s = _s()
     conns = [{**c, "key": cloud.key_source(s, c["id"])} for c in cloud.connections(s)]
     plan_status = chatgpt_plan.status()
+    choices = cloud.choices(s, llm.installed(s["ollama_host"]))
+    try:
+        choices["image"].extend(openart_images.choices(refresh_openart))
+    except (openart.OpenArtError, openart_mcp.OpenArtMCPError, ValueError):
+        pass
     return {"connections": conns, "types": cloud.TYPES, "presets": cloud.PRESETS,
             "defaults": {r: _full_ref(s, llm.ref(s, r)) for r in ("planner", "vision")},
             "labels": {"planner": llm.describe(s, "planner"), "vision": llm.describe(s, "vision")},
-            "choices": cloud.choices(s, llm.installed(s["ollama_host"])),
+            "choices": choices,
             "chatgpt_plan": {"status": plan_status["status"], "sharing": bool(plan_status.get("sharing"))}}
 
 
 @app.get("/api/ai")
-def ai_get():
-    return _ai_view()
+def ai_get(refresh: bool = False):
+    return _ai_view(refresh)
 
 
 @app.put("/api/ai")
@@ -406,6 +424,8 @@ def chatgpt_models(request: Request):
 
 
 ASSISTANT_SCHEMA = assistant.SCHEMA
+ASSISTANT_CHAT_MESSAGE_LIMIT = 20_000
+ASSISTANT_CHAT_TOTAL_LIMIT = 40_000
 
 
 @app.post("/api/assistant/chat")
@@ -419,11 +439,11 @@ def assistant_chat(request: Request, body: dict = Body(...)):
         if not isinstance(item, dict) or item.get("role") not in ("user", "assistant") or not isinstance(item.get("content"), str):
             raise HTTPException(400, "Each chat message needs a user or assistant role and text.")
         content = item["content"].strip()
-        if not content or len(content) > 5000:
-            raise HTTPException(400, "Each chat message must contain 1–5000 characters.")
+        if not content or len(content) > ASSISTANT_CHAT_MESSAGE_LIMIT:
+            raise HTTPException(400, f"Each chat message must contain 1–{ASSISTANT_CHAT_MESSAGE_LIMIT:,} characters.")
         total += len(content)
         cleaned.append(f"{item['role'].upper()}: {content}")
-    if total > 24000:
+    if total > ASSISTANT_CHAT_TOTAL_LIMIT:
         raise HTTPException(413, "This chat is too long. Start a new Assistant session.")
     context = []
     if body.get("has_music"):
@@ -433,7 +453,7 @@ def assistant_chat(request: Request, body: dict = Body(...)):
     except (TypeError, ValueError):
         raise HTTPException(400, "Reference count must be a whole number.") from None
     if reference_count:
-        context.append(f"{reference_count} reference photo(s) are selected; they will be attached locally to the lead character during project creation.")
+        context.append(f"{reference_count} reference photo(s) are selected. Match each uploaded photo to its named character when possible; all selected photos are retained locally.")
     try:
         attached, attachment_names = assistant.attachments_context(body.get("attachments"))
     except ValueError as exc:
@@ -761,7 +781,80 @@ def _image_choice(source) -> str:
             cloud.resolve_image(_s(), source)
         except cloud.CloudError as exc:
             raise HTTPException(400, str(exc)) from exc
+    elif openart_images.is_source(source):
+        try:
+            openart_images.validate_source(source)
+        except (ValueError, openart.OpenArtError, openart_mcp.OpenArtMCPError) as exc:
+            raise HTTPException(400, str(exc)) from exc
     return source
+
+
+def _asset_image_lines(source: str, items: list[tuple[str, str]], aspect: str) -> list[dict]:
+    """Get a live OpenArt price for each (operation id, mode), without submitting an image job."""
+    parsed = openart_images.parse_source(source)
+    if not parsed:
+        return []
+    engine, model = openart_images.validate_source(source)
+    costs = {}
+    lines = []
+    for operation_id, mode in items:
+        key = (mode, aspect)
+        if key not in costs:
+            costs[key] = openart_images.quote(engine, model, mode, aspect)
+        lines.append({"engine": engine, "shot_id": operation_id, "model": model, "mode": mode,
+                      "credits_per_generation": int(costs[key]["credits_per_generation"])})
+    return lines
+
+
+def _new_asset_image_quote(sid: str, lines: list[dict], count: int) -> dict:
+    if not lines:
+        return {"required": False}
+    budget = _s().get("openart_budget") or settings_mod.DEFAULTS["openart_budget"]
+    quote = openart.create_quote(sid, openart.ASSET_SCOPE_ID, lines, count, budget)
+    return {**quote, "required": True, "count": count, "total_images": len(lines) * count}
+
+
+def _consume_asset_image_quote(sid: str, body: dict, lines: list[dict], count: int) -> dict | None:
+    quote_id = str(body.get("quote_id") or "")
+    if lines:
+        if not quote_id:
+            raise ValueError("OpenArt credit approval is required before generating these images.")
+        if int(body.get("candidates") or count) != count:
+            raise ValueError("The image count changed after the OpenArt quote. Request a fresh approval.")
+        return openart.consume_quote(quote_id, sid, openart.ASSET_SCOPE_ID, lines, count)
+    if quote_id:
+        raise ValueError("This request no longer uses OpenArt. Request a fresh quote.")
+    return None
+
+
+def _playground_image_lines(sid: str, body: dict) -> list[dict]:
+    source = _image_choice(body.get("source"))
+    if not openart_images.is_source(source):
+        return []
+    bible = store.bible(sid)
+    location_id = str(body.get("location_id") or "")
+    loc = bible["locations"].get(location_id)
+    if not loc:
+        raise ValueError("Choose a location from this project's Bible")
+    selected = list(dict.fromkeys(str(x) for x in (body.get("character_ids") or [])))
+    if any(cid not in bible["characters"] for cid in selected):
+        raise ValueError("Choose characters from this project's Bible")
+    character_refs = []
+    for cid in selected:
+        character = bible["characters"][cid]
+        rel = next((ref for ref in (character.get("refs") or []) if os.path.isfile(store.abs_media(ref))), None)
+        if rel:
+            character_refs.append((character, rel))
+    jobs._validate_distinct_character_refs(character_refs)
+    has_refs = any(any(os.path.isfile(store.abs_media(rel)) for rel in (bible["characters"][cid].get("refs") or []))
+                    for cid in selected)
+    plates = loc.get("plates") or {}
+    variant = str(body.get("time_of_day") or "")
+    plate = plates.get(variant) or next(iter(plates.values()), "")
+    has_refs = has_refs or bool(plate and os.path.isfile(store.abs_media(plate)))
+    style = store.get_style(sid)
+    return _asset_image_lines(source, [("playground", "image2image" if has_refs else "text2image")],
+                              style.get("aspect") or "16:9")
 
 
 def _submit(kind, title, fn, **params):
@@ -800,6 +893,7 @@ def playground_get(sid: str):
     s, b = _s(), store.bible(sid)
     choices = cloud.choices(s, llm.installed(s["ollama_host"]))["image"]
     models = [{"source": x["source"], "label": x["label"]} for x in choices if x.get("ready")]
+    models.extend({"source": x["source"], "label": x["label"]} for x in openart_images.choices())
     c = comfy_mod.Comfy(s["comfy_host"])
     if c.alive():
         try:
@@ -835,11 +929,31 @@ def playground_get(sid: str):
 @app.post("/api/s/{sid}/playground/render")
 def playground_render(sid: str, body: dict = Body(...)):
     store.get_series(sid) or _404("series")
-    source = str(body.get("source") or "").strip()
+    source = _image_choice(body.get("source"))
     valid = {x["source"] for x in playground_get(sid)["models"]}
     if source not in valid:
         raise HTTPException(400, "Choose an available image model")
-    return _submit("playground", "Playground render", jobs.job_playground, sid=sid, body=body)
+    body = {**body, "source": source}
+    approval = None
+    try:
+        lines = _playground_image_lines(sid, body)
+        approval = _consume_asset_image_quote(sid, body, lines, 1)
+        return _submit("playground", "Playground render", jobs.job_playground, sid=sid, body=body,
+                       openart_approval=approval)
+    except (ValueError, TypeError, openart.OpenArtError, openart_mcp.OpenArtMCPError) as exc:
+        if approval:
+            openart.release_quote(approval)
+        raise HTTPException(400, str(exc)) from exc
+
+
+@app.post("/api/s/{sid}/playground/render/quote")
+def playground_render_quote(sid: str, body: dict = Body(...)):
+    store.get_series(sid) or _404("series")
+    try:
+        lines = _playground_image_lines(sid, body)
+        return _new_asset_image_quote(sid, lines, 1)
+    except (ValueError, TypeError, openart.OpenArtError, openart_mcp.OpenArtMCPError) as exc:
+        raise HTTPException(400, str(exc)) from exc
 
 
 @app.put("/api/s/{sid}/style")
@@ -991,7 +1105,38 @@ def char_voice_profile(sid: str, cid: str, body: dict = Body(...)):
 @app.post("/api/s/{sid}/characters/{cid}/sheet")
 def char_sheet(sid: str, cid: str, body: dict = Body(default={})):
     src = _image_choice(body.get("source")) or "flux_lora"
-    return _submit("sheet", f"Character sheet: {cid}", jobs.job_character_sheet, sid=sid, cid=cid, source=src)
+    approval = None
+    try:
+        character = store.get_character(sid, cid) or _404("character")
+        bible = store.bible(sid)
+        refs = [rel for rel in (character.get("refs") or []) if os.path.isfile(store.abs_media(rel))]
+        mode = "image2image" if refs else "text2image"
+        aspect = bible["style"].get("aspect") or "16:9"
+        lines = _asset_image_lines(src, [(f"character:{cid}:{view}", mode)
+                                         for view, _prompt in prompts.character_sheet_prompts(character, bible)], aspect)
+        approval = _consume_asset_image_quote(sid, body, lines, 1)
+        return _submit("sheet", f"Character sheet: {cid}", jobs.job_character_sheet, sid=sid, cid=cid,
+                       source=src, openart_approval=approval)
+    except (ValueError, TypeError, openart.OpenArtError, openart_mcp.OpenArtMCPError) as exc:
+        if approval:
+            openart.release_quote(approval)
+        raise HTTPException(400, str(exc)) from exc
+
+
+@app.post("/api/s/{sid}/characters/{cid}/sheet/quote")
+def char_sheet_quote(sid: str, cid: str, body: dict = Body(default={})):
+    character = store.get_character(sid, cid) or _404("character")
+    bible = store.bible(sid)
+    src = _image_choice(body.get("source"))
+    refs = [rel for rel in (character.get("refs") or []) if os.path.isfile(store.abs_media(rel))]
+    mode = "image2image" if refs else "text2image"
+    aspect = bible["style"].get("aspect") or "16:9"
+    try:
+        lines = _asset_image_lines(src, [(f"character:{cid}:{view}", mode)
+                                         for view, _prompt in prompts.character_sheet_prompts(character, bible)], aspect)
+        return _new_asset_image_quote(sid, lines, 1)
+    except (ValueError, TypeError, openart.OpenArtError, openart_mcp.OpenArtMCPError) as exc:
+        raise HTTPException(400, str(exc)) from exc
 
 
 @app.post("/api/s/{sid}/locations")
@@ -1018,8 +1163,34 @@ def loc_delete(sid: str, lid: str):
 
 @app.post("/api/s/{sid}/locations/{lid}/plates")
 def loc_plates(sid: str, lid: str, body: dict = Body(...)):
-    return _submit("plates", f"Plates: {lid}/{body.get('variant')}", jobs.job_location_plate, sid=sid, lid=lid,
-                   variant=body.get("variant") or "day", source=_image_choice(body.get("source")) or "zimage")
+    store.get_location(sid, lid) or _404("location")
+    variant = body.get("variant") or "day"
+    src = _image_choice(body.get("source")) or "zimage"
+    approval = None
+    try:
+        lines = _asset_image_lines(src, [(f"location:{lid}:{variant}", "text2image")],
+                                   store.get_style(sid).get("aspect") or "16:9")
+        image_count = 1 if openart_images.is_source(src) else 4
+        approval = _consume_asset_image_quote(sid, body, lines, image_count)
+        return _submit("plates", f"Plates: {lid}/{variant}", jobs.job_location_plate, sid=sid, lid=lid,
+                       variant=variant, source=src, count=image_count, openart_approval=approval)
+    except (ValueError, TypeError, openart.OpenArtError, openart_mcp.OpenArtMCPError) as exc:
+        if approval:
+            openart.release_quote(approval)
+        raise HTTPException(400, str(exc)) from exc
+
+
+@app.post("/api/s/{sid}/locations/{lid}/plates/quote")
+def loc_plates_quote(sid: str, lid: str, body: dict = Body(default={})):
+    store.get_location(sid, lid) or _404("location")
+    variant = body.get("variant") or "day"
+    src = _image_choice(body.get("source"))
+    try:
+        lines = _asset_image_lines(src, [(f"location:{lid}:{variant}", "text2image")],
+                                   store.get_style(sid).get("aspect") or "16:9")
+        return _new_asset_image_quote(sid, lines, 1 if lines else 4)
+    except (ValueError, TypeError, openart.OpenArtError, openart_mcp.OpenArtMCPError) as exc:
+        raise HTTPException(400, str(exc)) from exc
 
 
 @app.post("/api/s/{sid}/locations/{lid}/upload")
@@ -1123,6 +1294,7 @@ def ep_clone(sid: str, eid: str, body: dict = Body(default={})):
 def _decorate(sid: str, e: dict) -> dict:
     s = settings_mod.for_episode(_s(), e)
     b = store.bible(sid)
+    planner.add_entity_mentions(e.get("shots", []), sid)
     style_override = e.get("style_override") or (e.get("reference_rebuild") or {}).get("style_override") or {}
     if style_override:
         b = {**b, "style": {**b["style"], **style_override}}
@@ -1135,7 +1307,11 @@ def _decorate(sid: str, e: dict) -> dict:
         refs_2511 = jobs._qwen2511_refs(sh, b) if src == "qwen_2511" else []
         sh["_image_prompt"] = jobs.qwen2511_prompt(sh, b, refs_2511) if refs_2511 else \
             prompts.image_prompt(sh, b, composition=src == "qwen_refs")
+        if openart_images.is_source(src):
+            sh["_image_prompt"] = prompts.openart_mentions(sh["_image_prompt"], sh, b)
         sh["_motion_prompt"] = prompts.motion_prompt(sh, b, engine)
+        if engine in ("openart", "openart_mcp"):
+            sh["_motion_prompt"] = prompts.openart_mentions(sh["_motion_prompt"], sh, b)
         sig = store.bible_signature(b, sh)
         sh["_stale"] = bool(sh["frame"].get("candidates")) and sh["frame"].get("bible_sig") not in ("", sig)
         sh["_loras"] = prompts.image_loras(sh, b, float(s["flux"]["second_lora_scale"]))
@@ -1331,6 +1507,7 @@ def ep_shots(sid: str, eid: str, body: list = Body(...)):
             plan["subjects"] = [{**defaults, **previous.get(item.get("id"), {}), "id": item["id"]}
                                  for item in shot.get("characters", [])]
             shot["first_frame"] = plan
+        planner.add_entity_mentions([shot], sid)
         return shot
 
     body = [resolve_mentions(inc) for inc in body]
@@ -1363,6 +1540,10 @@ def ep_shots(sid: str, eid: str, body: list = Body(...)):
                 # editing valid for them and use the same limits as the render path.
                 if eng == "higgsfield":
                     cap = 15.0
+                elif eng == "openart":
+                    cap = 30.0
+                elif eng == "openart_mcp":
+                    cap = 30.0
                 elif eng == "higgsfield_claude":
                     cap = claude_bridge.MAX_SECONDS
                 else:
@@ -1390,59 +1571,79 @@ def ep_gate(sid: str, eid: str, body: dict = Body(...)):
     return store.update_episode(sid, eid, lambda e: e["gates"].update({body["gate"]: bool(body.get("value"))}))["gates"]
 
 
-# previz (pre-visual blockout of a scene before takes are rendered)
-@app.post("/api/s/{sid}/e/{eid}/previz")
-def ep_previz(sid: str, eid: str, body: dict = Body(...)):
-    """{shot_id, state} stores the 3D blockout state (camera, entity positions, movement notes) for one shot."""
-    _ep(sid, eid)
-    shot_id = body.get("shot_id")
-    state = body.get("state")
-    if not shot_id or not isinstance(state, dict):
-        raise HTTPException(400, "Send {shot_id, state} with the blockout state.")
-
-    def apply(e):
-        try:
-            shot = store.find_shot(e, shot_id)
-        except KeyError:
-            raise HTTPException(404, f"Shot {shot_id} not found")
-        shot["previz"] = state
-    store.update_episode(sid, eid, apply)
-    return {"ok": True, "shot_id": shot_id}
-
-
-# previz via Blender MCP (3D animation preview of the approved blockout)
-@app.post("/api/s/{sid}/e/{eid}/previz_blender")
-def ep_previz_blender(sid: str, eid: str, body: dict = Body(default={})):
-    """Render a Blender previz animation for one shot from its approved blockout state.
-    Body: {shot_id, seconds?, fps?}. Returns job submission."""
-    e = _ep(sid, eid)
-    shot_id = body.get("shot_id")
-    if not shot_id:
-        raise HTTPException(400, "Send {shot_id}.")
-    shot = store.find_shot(e, shot_id)
-    if not shot.get("previz"):
-        raise HTTPException(400, "This shot has no previz blockout yet. Build it in the Previz tab first.")
-    seconds = float(body.get("seconds") or _s()["blender"]["seconds"])
-    fps = int(body.get("fps") or _s()["blender"]["fps"])
-    out_dir = os.path.join(store.ep_dir(sid, eid), "previz")
-    os.makedirs(out_dir, exist_ok=True)
-    out_path = os.path.join(out_dir, f"{shot_id}.mp4")
-    return _submit("previz_blender", f"Blender previz {shot_id}", jobs.job_previz_blender,
-                   sid=sid, eid=eid, shot_id=shot_id, seconds=seconds, fps=fps, out_path=out_path)
-
-
-@app.get("/api/s/{sid}/e/{eid}/previz_blender/{shot_id}")
-def ep_previz_blender_get(sid: str, eid: str, shot_id: str):
-    """Return previz video file info for a shot, or 404 if not rendered yet."""
-    _ep(sid, eid)
-    path = os.path.join(store.ep_dir(sid, eid), "previz", f"{shot_id}.mp4")
-    if not os.path.isfile(path):
-        raise HTTPException(404, "Previz not rendered yet for this shot.")
-    info = media.probe(_s()["ffprobe"], path)
-    return {"file": store.rel(path), "url": f"/media/{store.rel(path)}", **info}
-
-
 # frames
+def _openart_frame_lines(sid: str, eid: str, body: dict) -> tuple[list[dict], int]:
+    episode = _ep(sid, eid)
+    bible = store.bible(sid)
+    settings = settings_mod.for_episode(_s(), episode)
+    requested = body.get("shot_ids") or []
+    if not isinstance(requested, list) or any(not isinstance(value, str) for value in requested):
+        raise ValueError("Choose existing episode shots.")
+    if set(requested) - {shot["id"] for shot in episode["shots"]}:
+        raise ValueError("Choose existing episode shots.")
+    explicit, force, lines, quotes = bool(requested), bool(body.get("force")), [], {}
+    for shot in sorted(episode["shots"], key=lambda item: item.get("order", 0)):
+        if explicit and shot["id"] not in requested:
+            continue
+        if shot["frame"].get("locked") and not force:
+            continue
+        if not force and not explicit and shot["frame"].get("candidates"):
+            continue
+        if shot.get("start_mode") in ("chain", "reuse", "punch_in"):
+            continue
+        if shot.get("frame_from") and not shot["frame"].get("candidates"):
+            continue
+        source = body.get("source") or jobs._resolve_source(shot, bible)
+        parsed = openart_images.parse_source(source)
+        if not parsed:
+            continue
+        engine, model = openart_images.validate_source(source)
+        plate = jobs._location_plate(settings, bible, shot)
+        ref_entries = jobs._character_refs(shot, bible)
+        jobs._validate_distinct_character_refs(ref_entries)
+        mode = "image2image" if ref_entries or plate else "text2image"
+        ref_groups = [(character.get("name") or character.get("id"), 1, "views")
+                      for character, _rel in ref_entries]
+        prompt = jobs._refs_prompt(prompts.image_prompt(
+            shot, bible, reference_ids={character["id"] for character, _rel in ref_entries}), ref_groups, bool(plate))
+        openart_images.validate_prompt(prompt)
+        image_options = body.get("image_options") or {}
+        if not isinstance(image_options, dict):
+            raise ValueError("OpenArt image settings must be an object.")
+        episode_aspect = ((episode.get("style_override") or {}).get("aspect")
+                          or ((episode.get("reference_rebuild") or {}).get("style_override") or {}).get("aspect")
+                          or bible["style"].get("aspect") or "16:9")
+        quote_key = (engine, model, mode, episode_aspect,
+                     tuple(sorted(image_options.items())))
+        quote = quotes.get(quote_key)
+        if quote is None:
+            quote = quotes[quote_key] = openart_images.quote(engine, model, mode, quote_key[3], image_options)
+        lines.append({"engine": engine, "shot_id": shot["id"], "model": model, "mode": mode,
+                      "image_options": image_options,
+                      "credits_per_generation": int(quote["credits_per_generation"])})
+    return lines, 1 if lines else int(settings.get("candidates_per_shot") or 4)
+
+
+@app.post("/api/s/{sid}/e/{eid}/frames/quote")
+def ep_frames_quote(sid: str, eid: str, body: dict = Body(default={} )):
+    try:
+        lines, count = _openart_frame_lines(sid, eid, body)
+        if not lines:
+            return {"required": False}
+        budget = _s().get("openart_budget") or settings_mod.DEFAULTS["openart_budget"]
+        quote = openart.create_quote(sid, eid, lines, count, budget)
+        return {**quote, "required": True, "count": count, "total_images": len(lines) * count}
+    except (ValueError, TypeError, openart.OpenArtError, openart_mcp.OpenArtMCPError) as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@app.get("/api/openart/image-options")
+def openart_image_options(source: str, mode: str = "image2image", aspect: str = "16:9"):
+    try:
+        engine, model = openart_images.validate_source(source)
+        return openart_images.options(engine, model, mode, aspect)
+    except (ValueError, openart.OpenArtError, openart_mcp.OpenArtMCPError) as exc:
+        raise HTTPException(400, str(exc)) from exc
 @app.post("/api/s/{sid}/e/{eid}/reference_render")
 def ep_reference_render(sid: str, eid: str, body: dict = Body(default={})):
     e = _ep(sid, eid)
@@ -1468,9 +1669,31 @@ def ep_reference_render(sid: str, eid: str, body: dict = Body(default={})):
 
 @app.post("/api/s/{sid}/e/{eid}/frames")
 def ep_frames(sid: str, eid: str, body: dict = Body(default={})):
-    return _submit("frames", f"First frames {eid}", jobs.job_frames, sid=sid, eid=eid,
-                   shot_ids=body.get("shot_ids") or [], force=bool(body.get("force")),
-                   source_override=_image_choice(body.get("source")), check_model=_text_choice(body, "check_model"))
+    approval = None
+    source = _image_choice(body.get("source"))
+    try:
+        lines, count = _openart_frame_lines(sid, eid, {**body, "source": source})
+        quote_id = str(body.get("quote_id") or "")
+        if lines:
+            if not quote_id:
+                raise ValueError("OpenArt credit approval is required before generating these images.")
+            if int(body.get("candidates") or count) != count:
+                raise ValueError("The candidate count changed after the OpenArt quote. Request a fresh approval.")
+            approval = openart.consume_quote(quote_id, sid, eid, lines, count)
+        elif quote_id:
+            raise ValueError("This request no longer uses OpenArt. Request a fresh quote.")
+    except (ValueError, TypeError, openart.OpenArtError, openart_mcp.OpenArtMCPError) as exc:
+        raise HTTPException(400, str(exc)) from exc
+    try:
+        return _submit("frames", f"First frames {eid}", jobs.job_frames, sid=sid, eid=eid,
+                       shot_ids=body.get("shot_ids") or [], force=bool(body.get("force")),
+                       source_override=source, check_model=_text_choice(body, "check_model"),
+                       image_options=body.get("image_options") or {},
+                       openart_approval=approval)
+    except Exception:
+        if approval:
+            openart.release_quote(approval)
+        raise
 
 
 @app.post("/api/s/{sid}/e/{eid}/vision")
@@ -1483,7 +1706,7 @@ def ep_vision(sid: str, eid: str, body: dict = Body(default={})):
 
 @app.post("/api/s/{sid}/e/{eid}/shots/{shot_id}/upload_frame")
 async def shot_upload_frame(sid: str, eid: str, shot_id: str, file: UploadFile = File(...),
-                            crop: str = Form(""), end: str = Form("")):
+                            crop: str = Form(""), end: str = Form(""), fit: str = Form("cover")):
     s = _s()
     e = _ep(sid, eid)
     s = settings_mod.for_episode(s, e)
@@ -1492,7 +1715,8 @@ async def shot_upload_frame(sid: str, eid: str, shot_id: str, file: UploadFile =
     out_dir = os.path.join(store.ep_dir(sid, eid), "frames", shot_id)
     dst = os.path.join(out_dir, f"{'end' if end else 'u'}_{int(time.time() * 1000)}.png")
     try:
-        media.fit_image(raw, dst, s["image"]["width"], s["image"]["height"], json.loads(crop) if crop else None)
+        media.fit_image(raw, dst, s["image"]["width"], s["image"]["height"],
+                        json.loads(crop) if crop else None, fit)
     except (OSError, ValueError, TypeError) as exc:
         raise HTTPException(400, "Could not read this photo or crop. Choose a valid JPEG, PNG, WebP or HEIC image.") from exc
     b = store.bible(sid)
@@ -1701,9 +1925,118 @@ def export_timeline(sid: str, eid: str, body: dict | None = Body(default=None)):
     return _timeline_export(sid, eid, window)
 
 
-@app.post("/api/s/{sid}/e/{eid}/takes")
-def ep_takes(sid: str, eid: str, body: dict = Body(default={})):
+def _openart_take_lines(sid: str, eid: str, body: dict, require_frames: bool = True) -> tuple[list[dict], int]:
+    episode = _ep(sid, eid)
+    bible = store.bible(sid)
+    settings = settings_mod.for_episode(_s(), episode)
+    requested = set(body.get("shot_ids") or [])
+    force = bool(body.get("force"))
+    shots = sorted(episode["shots"], key=lambda item: item.get("order", 0))
+    todo = [shot for shot in shots if (not requested or shot["id"] in requested)
+            and not (shot["takes"].get("locked") and not force)
+            and (force or requested or not (shot["takes"].get("items") or shot["takes"].get("remote_pending")))]
+    count = int(body.get("takes") or _s()["takes_per_shot"])
+    engine_override, model_override = str(body.get("engine") or ""), str(body.get("model") or "")
+    lines = []
+    model_quotes = {}
+    # A chained shot can get its opening frame from an earlier shot rendered in
+    # this same batch. Validate in shot order so the quote UI can approve a
+    # sequence without requiring every intermediate take to exist beforehand.
+    todo_ids = {shot["id"] for shot in todo}
+    planned_takes = set()
+    for shot in todo:
+        engine = engine_override or shot.get("engine") or bible["style"].get("default_engine") or "ltx"
+        if engine not in {"openart", "openart_mcp"}:
+            continue
+        model = model_override if engine_override == engine else str(shot.get("video_model") or "")
+        if not model:
+            raise ValueError(f"Choose an OpenArt video model for {shot['id']} in Takes before requesting a quote.")
+        providers.validate_model(engine, model)
+        chained = jobs.is_chained(episode, shot)
+        if chained:
+            previous = jobs._prev_shot(episode, shot)
+            take = jobs._selected_take(previous) if previous else None
+            frame_path = store.abs_media(take["file"]) if take else ""
+            has_frame = bool(frame_path and os.path.isfile(frame_path)) or bool(
+                previous and previous["id"] in todo_ids and previous["id"] in planned_takes)
+        else:
+            source = shot
+            selected = jobs._selected_frame(source)
+            if not selected and shot.get("frame_from"):
+                source = next((item for item in shots if item["id"] == shot["frame_from"]), {})
+                selected = jobs._selected_frame(source)
+            frame_path = store.abs_media(selected["file"]) if selected else ""
+            has_frame = bool(frame_path and os.path.isfile(frame_path))
+        if require_frames and not has_frame:
+            if chained:
+                previous_id = previous["id"] if previous else "the previous shot"
+                raise ValueError(
+                    f"{shot['id']} needs a take from {previous_id} to supply its first frame. "
+                    f"Render {previous_id} first or include it earlier in this batch."
+                )
+            raise ValueError(f"{shot['id']} needs an approved first frame before OpenArt can be quoted.")
+        seconds = max(1, min(30, int(round(float(shot.get("duration_s") or 5)))))
+        aspect = bible["style"].get("aspect") or "16:9"
+        if engine == "openart_mcp":
+            params = openart_mcp.quote_params(model, seconds, aspect)
+            seconds = int(params.get("duration", seconds))
+            quote_key = (engine, model, seconds, aspect)
+            quote = model_quotes.get(quote_key)
+            if quote is None:
+                quote = model_quotes[quote_key] = openart_mcp.model_quote(model, params)
+        else:
+            quote_key = (engine, model)
+            quote = model_quotes.get(quote_key)
+            if quote is None:
+                quote = model_quotes[quote_key] = openart.model_quote(model)
+        lines.append({"engine": engine, "shot_id": shot["id"], "model": model,
+                      "credits_per_generation": quote["credits_per_generation"],
+                      "balance": quote.get("balance"), "seconds": seconds, "aspect": aspect})
+        if shot["id"] in todo_ids:
+            planned_takes.add(shot["id"])
+    return lines, count
+
+
+@app.post("/api/s/{sid}/e/{eid}/takes/estimate")
+def ep_takes_estimate(sid: str, eid: str, body: dict = Body(default={} )):
+    """Read-only per-video estimate for the selected OpenArt model; this does not reserve or spend credits."""
     _ep(sid, eid)
+    try:
+        engine = str(body.get("engine") or "")
+        if engine not in {"openart", "openart_mcp"} or not body.get("model"):
+            raise ValueError("Choose an OpenArt CLI or MCP model to estimate its credit cost.")
+        takes = int(body.get("takes") or 1)
+        if not 1 <= takes <= 8:
+            raise ValueError("The number of videos to estimate must be between 1 and 8.")
+        lines, count = _openart_take_lines(sid, eid, body, require_frames=False)
+        if not lines:
+            raise ValueError("Choose at least one shot to estimate.")
+        total = sum(int(line["credits_per_generation"]) * count for line in lines)
+        return {"engine": engine, "model": body["model"], "takes": count, "lines": lines,
+                "total_credits": total, "per_video_total": sum(int(line["credits_per_generation"]) for line in lines)}
+    except (ValueError, TypeError, openart.OpenArtError, openart_mcp.OpenArtMCPError) as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@app.post("/api/s/{sid}/e/{eid}/takes/quote")
+def ep_takes_quote(sid: str, eid: str, body: dict = Body(default={} )):
+    _ep(sid, eid)
+    try:
+        lines, count = _openart_take_lines(sid, eid, body)
+        if not lines:
+            raise ValueError("This selection does not use OpenArt.")
+        if count > 2:
+            raise ValueError("OpenArt allows at most two approved generations per shot per request.")
+        budget = _s().get("openart_budget") or settings_mod.DEFAULTS["openart_budget"]
+        return openart.create_quote(sid, eid, lines, count, budget)
+    except (ValueError, TypeError, openart.OpenArtError, openart_mcp.OpenArtMCPError) as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@app.post("/api/s/{sid}/e/{eid}/takes")
+def ep_takes(sid: str, eid: str, body: dict = Body(default={} )):
+    _ep(sid, eid)
+    approval = None
     try:
         if body.get("engine"):
             providers.validate_model(body["engine"], body.get("model") or "")
@@ -1714,11 +2047,29 @@ def ep_takes(sid: str, eid: str, body: dict = Body(default={})):
             raise ValueError("Choose an engine with the model")
         if not 1 <= int(body.get("takes") or _s()["takes_per_shot"]) <= 8:
             raise ValueError("Takes per shot must be between 1 and 8")
+        lines, count = _openart_take_lines(sid, eid, body)
+        quote_id = str(body.get("quote_id") or "")
+        if lines:
+            if count > 2:
+                raise ValueError("OpenArt allows at most two approved generations per shot per request.")
+            if not quote_id:
+                raise ValueError("OpenArt quote approval is required before generation.")
+            approval = openart.consume_quote(quote_id, sid, eid, lines, count)
+        elif quote_id:
+            raise ValueError("This request no longer uses OpenArt. Request it again with the current engine selection.")
     except (ValueError, TypeError) as exc:
         raise HTTPException(400, str(exc)) from exc
-    return _submit("takes", f"Takes {eid}", jobs.job_takes, sid=sid, eid=eid,
-                   shot_ids=body.get("shot_ids") or [], takes=body.get("takes"), force=bool(body.get("force")),
-                   engine_override=body.get("engine") or "", model_override=body.get("model") or "")
+    except (openart.OpenArtError, openart_mcp.OpenArtMCPError) as exc:
+        raise HTTPException(400, str(exc)) from exc
+    try:
+        return _submit("takes", f"Takes {eid}", jobs.job_takes, sid=sid, eid=eid,
+                       shot_ids=body.get("shot_ids") or [], takes=body.get("takes"), force=bool(body.get("force")),
+                       engine_override=body.get("engine") or "", model_override=body.get("model") or "",
+                       openart_approval=approval)
+    except Exception:
+        if approval:
+            openart.release_quote(approval)
+        raise
 
 
 @app.post("/api/s/{sid}/e/{eid}/takes/song")
@@ -2005,6 +2356,100 @@ def higgsfield_disconnect(request: Request):
     return {"connected": False}
 
 
+@app.get("/api/openart/status")
+def openart_status():
+    state = openart.status()
+    budget = _s().get("openart_budget") or settings_mod.DEFAULTS["openart_budget"]
+    state["budget"] = budget
+    state["usage"] = openart.usage_totals()
+    return state
+
+
+@app.get("/api/openart/mcp/status")
+def openart_mcp_status():
+    state = openart_mcp.status()
+    if state["connected"]:
+        try:
+            state.update(openart_mcp.connection_details())
+        except openart_mcp.OpenArtMCPError as exc:
+            state["note"] = str(exc)
+    else:
+        state["note"] = "Connect your OpenArt account to Reelwright's remote MCP server."
+    return state
+
+
+@app.post("/api/openart/mcp/connect")
+def openart_mcp_connect(request: Request):
+    _require_local_studio_origin(request)
+    port = request.url.port or (443 if request.url.scheme == "https" else 80)
+    redirect_uri = f"http://127.0.0.1:{port}/api/openart/mcp/callback"
+    try:
+        openart_mcp.set_active_connection("mcp")
+        openart.disconnect()
+        return {"authorization_url": openart_mcp.begin_authorization(redirect_uri)}
+    except (openart_mcp.OpenArtMCPError, openart.OpenArtError) as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@app.get("/api/openart/mcp/callback", response_class=HTMLResponse)
+def openart_mcp_callback(request: Request, code: str = "", state: str = "", error: str = ""):
+    _require_loopback(request)
+    try:
+        openart_mcp.finish_authorization(code, state, error)
+        message = "OpenArt MCP is connected to Reelwright. You can close this tab and return to Studio."
+        return HTMLResponse(
+            "<!doctype html><meta charset='utf-8'><title>OpenArt MCP connected</title>"
+            "<main style='font:16px system-ui;max-width:38rem;margin:12vh auto;padding:1rem'>"
+            "<h1>OpenArt MCP connected</h1><p>" + message + "</p>"
+            "<button onclick='window.close()'>Close tab</button></main>"
+        )
+    except (openart_mcp.OpenArtMCPError, requests.RequestException) as exc:
+        return HTMLResponse(
+            "<!doctype html><meta charset='utf-8'><title>OpenArt MCP sign-in</title>"
+            "<main style='font:16px system-ui;max-width:38rem;margin:12vh auto;padding:1rem'>"
+            "<h1>Could not connect OpenArt MCP</h1><p>" + html.escape(str(exc)) + "</p>"
+            "<a href='/#/models'>Return to Video models</a></main>", status_code=400,
+        )
+
+
+@app.delete("/api/openart/mcp/connection")
+def openart_mcp_disconnect(request: Request):
+    _require_local_studio_origin(request)
+    openart_mcp.disconnect()
+    if openart_mcp.active_connection() == "mcp":
+        openart_mcp.set_active_connection(None)
+    return {"connected": False}
+
+
+@app.post("/api/openart/connect")
+def openart_connect(request: Request):
+    _require_local_studio_origin(request)
+    try:
+        return openart.start_login()
+    except openart.OpenArtError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@app.delete("/api/openart/connection")
+def openart_disconnect(request: Request):
+    _require_local_studio_origin(request)
+    if openart_mcp.active_connection() == "mcp":
+        return {"installed": openart.cli_path() != "", "connected": False, "active": "mcp"}
+    try:
+        result = openart.disconnect()
+        if openart_mcp.active_connection() == "cli":
+            openart_mcp.set_active_connection(None)
+        return result
+    except openart.OpenArtError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@app.post("/api/openart/quotes/{quote_id}/cancel")
+def openart_quote_cancel(quote_id: str):
+    openart.cancel_quote(quote_id)
+    return {"cancelled": True}
+
+
 @app.get("/api/models")
 def video_models(refresh: bool = False):
     cfg = _s()
@@ -2031,6 +2476,25 @@ def video_models(refresh: bool = False):
         result.append({"engine": claude_bridge.ENGINE, "id": m["id"],
                        "name": m["name"].replace(" · Higgsfield", "") + " · Higgsfield via Claude chat",
                        "available": True, "note": ""})
+    oa = openart.status()
+    try:
+        openart_models = openart.video_models(force=refresh) if oa["connected"] else []
+    except openart.OpenArtError as exc:
+        oa["note"] = str(exc)
+        openart_models = []
+    result.extend(openart_models)
+    if not openart_models:
+        result.append({"engine": "openart", "id": "", "name": "OpenArt · sign in to load models",
+                       "available": False, "note": oa.get("note") or "No image-to-video models are available."})
+    oa_mcp = openart_mcp.status()
+    try:
+        mcp_models = openart_mcp.video_models() if oa_mcp["connected"] else []
+    except openart_mcp.OpenArtMCPError:
+        mcp_models = []
+    result.extend(mcp_models)
+    if not mcp_models:
+        result.append({"engine": "openart_mcp", "id": "", "name": "OpenArt MCP · connect to load models",
+                       "available": False, "note": "Connect OpenArt MCP from Studio → Video models."})
     return result
 
 

@@ -70,10 +70,6 @@ def models_root() -> Path:
     return runtime_root() / 'models'
 
 
-def logs_root() -> Path:
-    return (_app_data() / 'logs') if desktop() else (data_root())
-
-
 def _executable(path) -> bool:
     return bool(path) and Path(path).is_file() and os.access(path, os.X_OK)
 

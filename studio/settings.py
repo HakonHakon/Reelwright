@@ -3,7 +3,6 @@
 import copy
 import json
 import os
-import shutil
 import threading
 
 from . import paths
@@ -149,6 +148,8 @@ DEFAULTS = {
         "api_key_env": "MINIMAX_API_KEY", "base_url": "https://api.minimax.io/v1",
         "poll_seconds": 5, "timeout_seconds": 1800, "max_seconds": 10,
     },
+    # Local engines remain the default; OpenArt needs a quote approval for each batch.
+    "openart_budget": {"monthly_limit": 12000, "episode_limit": 2400, "reserve": 1800},
     "face_correction": {
         "model": "qwen_identity", "keep_dir": "", "codeformer_dir": "",
         "python": "", "fidelity": 0.8,
@@ -160,8 +161,6 @@ DEFAULTS = {
     # clips (SyncNet confidence +33..72%) at the same speed; more steps cost ~60% more time for little gain.
     "lipsync": {"steps": 20, "guidance": 2.0, "seed": 1247},
     "loudness_lufs": -16,
-    # Blender MCP (previz). The BlenderMCP server runs inside Blender on this PC.
-    "blender": {"host": "127.0.0.1", "port": 9876, "fps": 24, "seconds": 6},
     "continuity": {
         "punch_in_denoise": 0.32,   # low: keep the master's face, age and clothes; only re-sharpen
         # LTX tends to hard-cut to a new wide shot ~1 s into close-ups. Re-using the first frame as the

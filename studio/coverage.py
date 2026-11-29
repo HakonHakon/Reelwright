@@ -11,8 +11,6 @@ Shot fields used here (all optional, ignored by the classic pipeline):
     cue_line:  for a cutaway, the dialogue line it belongs to (shown in the pause before it, or during it)
 """
 import math
-import os
-import re
 
 from . import media, store
 
@@ -23,87 +21,6 @@ L_TAIL = 0.55        # a long line's last moment plays over the listener's react
 MIN_SPEED = 0.5
 PUNCH = {"fit": "cover", "zoom": 1.32, "x": 0.5, "y": 0.4}
 BASE = {"fit": "cover", "zoom": 1, "x": 0.5, "y": 0.5}
-
-
-# ── Converting a shot list into coverage ────────────────────────────────
-
-def _lines(shots):
-    out = []
-    for sh in shots:
-        for d in sh.get("dialogue") or []:
-            if (d.get("line") or "").strip():
-                out.append(dict(d))
-    return out
-
-
-def segments(lines, voiced, max_seconds, hold=0.8):
-    """Split a scene's lines into chunks that fit one clip (pause + speech + hold <= max_seconds)."""
-    segs, cur, t = [], [], 0.0
-    for d in lines:
-        take = voiced.get(d["line"].strip())
-        dur = float(take["duration"]) if take else len(re.findall(r"\w+", d["line"])) / 2.4
-        need = float(d.get("pause", 0.3)) + dur
-        if cur and t + need + hold > max_seconds:
-            segs.append(cur); cur, t = [], 0.0
-        cur.append(d); t += need
-    if cur:
-        segs.append(cur)
-    return segs
-
-
-def to_coverage(episode, bible, scene_id, max_seconds):
-    """New single shots (two per segment for a two-hander) covering every line of a scene. The original shots are
-    left alone; callers replace them. Eyelines follow the scene's master positions (left looks right)."""
-    from .lipsync_engine import line_takes
-    shots = [s for s in sorted(episode["shots"], key=lambda x: x.get("order", 0))
-             if s.get("scene_id") == scene_id and not s.get("cutaway")]
-    if not shots:
-        raise ValueError(f"{scene_id} has no shots")
-    cast, side = [], {}
-    for sh in shots:
-        for ch in sh.get("characters", []):
-            if ch["id"] not in cast:
-                cast.append(ch["id"])
-    # Screen direction holds for the whole episode: take it from this scene's two-shots first, then any other.
-    others = [s for s in episode["shots"] if s.get("scene_id") != scene_id]
-    for sh in shots + others:
-        if len(sh.get("characters", [])) > 1:
-            for ch in sh["characters"]:
-                if ch["id"] in cast and ch.get("position") in ("left", "right"):
-                    side.setdefault(ch["id"], ch["position"])
-    for k, cid in enumerate(cast):
-        side.setdefault(cid, "left" if k % 2 == 0 else "right")
-    base = shots[0]
-    out = []
-    segs = segments(_lines(shots), line_takes(episode), max_seconds)
-    for n, seg in enumerate(segs, 1):
-        for cid in cast:
-            c = store.find_character(bible["characters"], cid) or {"name": cid}
-            mine = next((s for s in shots if [x["id"] for x in s.get("characters", [])] == [cid]), None)
-            src = mine or base
-            outfit = next((x.get("outfit") for s in shots for x in s.get("characters", []) if x["id"] == cid), "default")
-            others = [store.find_character(bible["characters"], o) or {"name": o} for o in cast if o != cid]
-            other = " and ".join((o.get("name") or "").split()[0] for o in others) or "the other person"
-            look = "right" if side[cid] == "left" else "left"
-            first = (c.get("name") or cid).split()[0]
-            speaks = any(d.get("speaker") == cid for d in seg)
-            out.append({
-                "id": f"{scene_id}_CV{n:02d}_{cid}", "scene_id": scene_id, "cover": f"{scene_id}-{n:02d}",
-                "location_id": base.get("location_id"), "time_of_day": base.get("time_of_day"),
-                "framing": "medium close-up", "camera": "static, eye level, very subtle handheld breathing",
-                "characters": [{"id": cid, "position": "center", "outfit": outfit}],
-                "dialogue": [dict(d) for d in seg],
-                "action": (f"{first} in a vertical single, face in the upper third of the frame, looking off-camera to "
-                           f"frame {look} at {other}, never into the lens. "
-                           + (f"{first} {'speaks only the lines given to ' + first + ' and otherwise ' if speaks else ''}listens with small natural reactions "
-                              f"while {other} speaks off-screen. ")
-                           + (src.get("action", "").split(". ")[0] + "." if src.get("action") else "")),
-                "sound": base.get("sound", ""), "action_seconds": 0.8, "duration_locked": False,
-                "frame_source": src.get("frame_source", ""), "engine": "ltx_lipsync",
-                "image_prompt_extra": (src.get("image_prompt_extra") or "")
-                + f" EYELINE: {first} looks off-camera to frame {look}, not at the camera.",
-            })
-    return out
 
 
 # ── The cut ──────────────────────────────────────────────────────────────

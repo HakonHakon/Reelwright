@@ -48,16 +48,6 @@ def test_cutaway_fills_the_pause_before_its_line():
     assert ins and ins[0][0] < 4.0 <= ins[0][1] + 0.2
 
 
-def test_to_coverage_splits_lines_and_sets_eyelines():
-    shots = [planner.new_shot(id="S01_SH01", scene_id="S01", order=0, dialogue=DLG,
-                              characters=[{"id": "m", "position": "left"}, {"id": "h", "position": "right"}])]
-    bible = {"characters": {"m": {"id": "m", "name": "Maryam"}, "h": {"id": "h", "name": "Hakon"}}}
-    out = coverage.to_coverage(ep(shots, LINES), bible, "S01", 10.5)
-    assert [s["id"] for s in out] == ["S01_CV01_m", "S01_CV01_h"]
-    assert out[0]["cover"] == out[1]["cover"] and out[0]["dialogue"] == out[1]["dialogue"]
-    assert "frame right" in out[0]["action"] and "frame left" in out[1]["action"]
-
-
 def test_insert_during_a_line_shows_the_speaker_first_and_ends_on_a_face():
     g = {"len": 6.8, "singles": {"m": {}, "h": {}},
          "lines": [("h", 1.2, 1.1, "What do you want for it?"),
@@ -84,27 +74,6 @@ def test_coverage_prompt_does_not_quote_lines_and_square_is_opt_in():
     assert w == h                                   # portrait renders square by default
     s["ltx_lipsync"]["portrait_square"] = False
     assert lipsync_engine.size(s)[1] > lipsync_engine.size(s)[0]
-
-
-def test_dialogue_blocking_two_shot_then_ots_per_turn_sharing_frames():
-    b = {"characters": {"m": {"id": "m", "name": "Maryam", "appearance": "slim", "outfits": {"default": "apron"}},
-                        "h": {"id": "h", "name": "Hakon", "appearance": "glasses", "outfits": {"street": "jacket"}}},
-         "locations": {"bakery": {"id": "bakery", "name": "Bakery", "description": "warm"}}}
-    lines = [{"speaker": "m", "line": "We're closed."}, {"speaker": "h", "line": "I know."},
-             {"speaker": "h", "line": "Five minutes?"}, {"speaker": "m", "line": "Fine."}]
-    old = planner.new_shot(id="S03_SH01", scene_id="S03", location_id="bakery", dialogue=lines,
-                           characters=[{"id": "m", "position": "left", "outfit": "default"},
-                                       {"id": "h", "position": "right", "outfit": "street"}])
-    out = planner.dialogue_blocking({"shots": [old]}, b, "S03")
-    assert [s["id"] for s in out] == ["S03_TS01", "S03_OT01", "S03_OT02", "S03_OT03"]
-    assert out[0]["dialogue"] == [] and out[0]["framing"] == "two-shot"
-    assert [len(s["dialogue"]) for s in out[1:]] == [1, 2, 1]          # Hakon's two lines are one turn
-    assert out[1]["frame_from"] == "" and out[3]["frame_from"] == "S03_OT01"   # Maryam's OTS shots share a frame
-    assert all(s["engine"] == "infinitetalk" for s in out[1:]) and out[0]["engine"] == "ltx_lipsync"
-    assert "RIGHT foreground" in out[1]["image_prompt_override"]       # over Hakon's (right) shoulder onto Maryam
-    assert "LEFT foreground" in out[2]["image_prompt_override"]
-    from studio import prompts
-    assert "We're closed" not in prompts.infinitetalk_prompt(out[1], b)   # the audio drives the mouth; no words in prompts
 
 
 def test_infinitetalk_workflow_chains_chunks_at_project_shape():

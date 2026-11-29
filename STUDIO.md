@@ -16,6 +16,10 @@ Uses the repo .venv plus your ComfyUI and Ollama.
 4. **Locations** - description, time-of-day variants, ambience; render or upload establishing plates.
 5. **Episode -> Story** - paste a script or prose. "Draft bible from story" creates draft characters
    and locations you then review. "Plan scenes and shots" runs the planner (only bible ids allowed).
+   A length or shot count stated in the brief ("30-second, 16-shot montage", or a numbered, timecoded
+   shot plan) is a hard budget: no bridge scenes are added, each scene gets its share of shots and seconds,
+   and the episode header warns when the plan still runs long. The planner never chains shots by itself;
+   a chain you set is kept only inside one scene and location.
 6. **Shot list** - edit any field, split / merge / reorder / delete / add, re-plan one scene,
    per-shot source (Flux + LoRA / Z-Image / Upload), engine (LTX / Wan), start mode
    (new / chain = last frame of previous take / reuse previous frame). Approve.
@@ -284,6 +288,42 @@ Hailuo clips are 6 or 10 seconds (1080P: 6 seconds); use take trims to fit short
 This integration uses first frames only; end frames, local LoRAs and voice samples are
 not passed to MiniMax. Cancelling stops local polling; an already submitted cloud job
 may continue and incur charges.
+
+### OpenArt video generation
+
+RealWright can render through OpenArt's official CLI or its remote MCP server.
+OpenArt does not publish a direct public generation API. Install the CLI from
+[OpenArt's MCP & CLI page](https://openart.ai/mcp/), then use **Models → Connect
+OpenArt** to sign in. The connected path's image-to-video models appear in **Takes**
+after refreshing. Local engines remain the default and are always selectable instead.
+
+**Models** offers both OpenArt CLI and OpenArt MCP as separate Takes renderers. The
+MCP connection uses OAuth and stores refreshable credentials in the owner-only secrets
+file. Choose an MCP model in Takes to render through the remote MCP server. Its
+model-specific credit quote reads pricing settings without sending the frame or prompt;
+RealWright sends both only after you approve the quote. Neither connection starts a
+generation by itself.
+
+Only one OpenArt connection may be active in Reelwright at a time. Connecting MCP
+signs out the CLI; connecting the CLI revokes the MCP session. Every OpenArt batch
+still requires fresh explicit approval, and paid attempts are not retried automatically.
+
+OpenArt requires a selected first frame. Before a batch can start, RealWright asks
+OpenArt for a model/mode credit estimate and shows the shots, model, balance, and
+estimated total. A separate **Approve credits** click is required for each batch;
+the request is rejected if its quote changed, expired, or exceeds the monthly,
+episode, or protected-balance limits. Defaults are 12,000 credits per month, 2,400
+per episode, and 1,800 held in reserve. Approved estimates are tracked locally.
+OpenArt receives the first frames and prompts after approval. Paid generations are
+not retried automatically; failed or cancelled cloud work may still have reserved
+credits, so check the OpenArt balance if a job stops unexpectedly.
+
+Text-to-image and image-to-image models from the active CLI or MCP connection also
+appear in **Frames** as per-shot frame sources. Reference photos and location plates
+are sent only after a separate image-credit quote is approved. Results are saved as
+ordinary first-frame candidates in the episode. Each CLI or MCP image request returns
+one image, regardless of the local candidates-per-shot setting. The location-plate
+button updates to **Render 1** for those models; local models keep their existing batch size.
 
 ### Higgsfield MCP video generation
 

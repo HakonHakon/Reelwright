@@ -14,7 +14,7 @@ const store = {
   set(k, v) { try { localStorage.setItem(k, v); } catch { /* private mode */ } },
 };
 
-const App = { status: null, loras: [], route: [], refreshers: [], lastJobs: {}, sd: {}, series: [] };
+const App = { status: null, loras: [], route: [], refreshers: [], lastJobs: {}, refreshPending: false, sd: {}, series: [] };
 document.title = APP_NAME;
 $("#app-name").textContent = APP_NAME;
 
@@ -110,8 +110,8 @@ function pageMenu(view, actions) {
 document.addEventListener("click", (e) => { $$(".more-menu[open]").forEach((m) => { if (!m.contains(e.target) || e.target.closest(".more-pop button")) m.open = false; }); });
 // Seconds for humans: 1.1666667 -> "1.2s".
 const fmtDur = (s) => `${Math.round((+s || 0) * 10) / 10}s`;
-const VIDEO_ENGINES = ["infinitetalk", "minimax_local", "ltx", "ltx_lipsync", "wan", "minimax", "higgsfield", "higgsfield_claude"];
-const ENGINE_NAMES = {infinitetalk: "InfiniteTalk (local, lip-sync)", minimax_local: "MiniMax H3 (local)", ltx: "LTX-2.3", ltx_lipsync: "LTX-2.3 lip-sync", wan: "Wan 2.2", minimax: "MiniMax (cloud)", higgsfield: "Higgsfield (cloud)", higgsfield_claude: "Higgsfield via Claude chat"};
+const VIDEO_ENGINES = ["infinitetalk", "minimax_local", "ltx", "ltx_lipsync", "wan", "minimax", "higgsfield", "higgsfield_claude", "openart", "openart_mcp"];
+const ENGINE_NAMES = {infinitetalk: "InfiniteTalk (local, lip-sync)", minimax_local: "MiniMax H3 (local)", ltx: "LTX-2.3 (local)", ltx_lipsync: "LTX-2.3 lip-sync (local)", wan: "Wan 2.2 (local)", minimax: "MiniMax Hailuo (cloud)", higgsfield: "Higgsfield (cloud)", higgsfield_claude: "Higgsfield via Claude chat", openart: "OpenArt CLI (credits · approval required)", openart_mcp: "OpenArt MCP (credits · approval required)"};
 const engineOptions = (current) => VIDEO_ENGINES.map(x => `<option value="${x}" ${x === current ? "selected" : ""}>${esc(ENGINE_NAMES[x])}</option>`).join("");
 
 // ── toasts ───────────────────────────────────────────────────────────────
@@ -216,8 +216,27 @@ function textPicker(id, role, title) {
 const imageOptions = (prefix = "") => (App.ai?.choices.image || []).map((c) =>
   `<option value="${esc(c.source)}">${esc(prefix + c.label)}${c.ready === false ? " · no key yet" : ""}</option>`).join("");
 
+async function startImageJobWithApproval(quoteUrl, runUrl, body) {
+  const source = String(body?.source || "");
+  const paid = source.startsWith("openart_cli_image:") || source.startsWith("openart_mcp_image:");
+  if (!paid) return startJob(runUrl, body);
+  let quote;
+  try { quote = await POST(quoteUrl, body); }
+  catch (error) { return toast(error.message || "Could not check the OpenArt image cost.", true); }
+  if (!quote.required) return startJob(runUrl, body);
+  const breakdown = (quote.lines || []).map(line =>
+    `${line.shot_id}: ${line.model} (${line.mode}), ${Number(line.credits_per_generation).toLocaleString()} × ${quote.count}`
+  ).join("; ");
+  const total = Number(quote.total_credits || 0).toLocaleString();
+  const connection = source.startsWith("openart_mcp_image:") ? "OpenArt MCP" : "OpenArt CLI";
+  const ok = await ask(`Approve up to ${total} ${connection} credits for ${Number(quote.total_images || 0).toLocaleString()} image(s)? ${breakdown}. Balance: ${Number(quote.balance || 0).toLocaleString()}. Monthly limit: ${Number(quote.limits?.monthly || 0).toLocaleString()}, project asset limit: ${Number(quote.limits?.episode || 0).toLocaleString()}, protected reserve: ${Number(quote.limits?.reserve || 0).toLocaleString()}. The app submits the prompt and references only after approval.`, `Approve ${total} credits`);
+  if (!ok) { POST(`/api/openart/quotes/${quote.quote_id}/cancel`, {}).catch(() => {}); return; }
+  return startJob(runUrl, {...body, quote_id: quote.quote_id, candidates: quote.count});
+}
+
 function sourceLabel(s) {
   if (s && s.startsWith("img:")) return aiImageLabel(s) || s.slice(4).replace(":", " · ");
+  if (s && (s.startsWith("openart_cli_image:") || s.startsWith("openart_mcp_image:"))) return aiImageLabel(s) || s.replace(":", " · ");
   return { flux_lora: "Flux + LoRA", zimage: "Z-Image", qwen_refs: "Z-Image + Qwen identity", qwen_edit: "Qwen Edit from photo", qwen_2511: "Qwen 2511 from photos", qwen_identity: "Qwen face correction", auto: "Auto (LoRA > Qwen 2511 from photos > Z-Image)", upload: "Upload", reuse: "Reuse master angle", chain: "Last frame of prev take", punch_in: "Punch-in from master", openai_image: "ChatGPT image (OpenAI)", gemini_image: "Gemini image (Google)" }[s] || s || "inherit";
 }
 
@@ -310,11 +329,15 @@ async function pollJobs() {
     $("#jobs-badge").hidden = !active.length; $("#jobs-badge").textContent = active.length;
     $("#jobs-btn").classList.toggle("busy", active.length > 0);
     $("#jobs-list").innerHTML = jobs.slice(0, 14).map((j) => {
-      const pct = j.progress[1] ? Math.round((100 * j.progress[0]) / j.progress[1]) : (j.status === "done" ? 100 : 0);
+      const progress = Array.isArray(j.progress) ? j.progress : [0, 0];
+      const subprogress = typeof j.phase_progress === "number" ? j.phase_progress : 0;
+      const pct = progress[1] ? Math.round((100 * (progress[0] + subprogress)) / progress[1]) : (j.status === "done" ? 100 : 0);
+      const indeterminate = j.status === "running" && !!j.phase && j.phase_progress == null;
       const cls = { done: "good", error: "bad", running: "accent", cancelled: "warn" }[j.status] || "";
-      return `<div class="job ${j.status}"><div class="row"><b class="grow">${esc(j.title)}</b><span class="chip ${cls}">${j.status}${j.status === "running" && j.progress[1] ? " " + pct + "%" : ""}</span>
+      return `<div class="job ${j.status}"><div class="row"><b class="grow">${esc(j.title)}</b><span class="chip ${cls}">${j.status}${j.status === "running" && progress[1] ? " " + pct + "%" : ""}</span>
         ${!j.external && (j.status === "running" || j.status === "queued") ? `<button class="link" data-cancel="${j.id}">cancel</button>` : ""}</div>
-        <div class="bar"><div style="width:${pct}%"></div></div>
+        <div class="bar ${indeterminate ? "indeterminate" : ""}"><div style="width:${pct}%"></div>${indeterminate ? `<i class="activity"></i>` : ""}</div>
+        ${j.phase ? `<div class="job-phase">${esc(j.phase)}</div>` : ""}
         ${j.error ? `<div style="color:var(--bad)">${esc(j.error)}</div>` : ""}
         <details ${j.status === "running" || j.status === "error" ? "open" : ""}><summary>log</summary><pre>${esc(j.log.join("\n"))}</pre></details></div>`;
     }).join("") || `<div class="empty"><b>No activity yet</b>Renders and planning jobs show up here.</div>`;
@@ -328,10 +351,13 @@ async function pollJobs() {
       if (j.status === "running" && j.progress[0] !== (App.lastJobs[j.id + ":p"] || 0)) { finished = true; App.lastJobs[j.id + ":p"] = j.progress[0]; }
       App.lastJobs[j.id] = j.status;
     }
-    if (finished && App.refreshers.length) {
-      if (App.selecting || App.interactionBusy || !$("#modal").classList.contains("hidden")) return;
-      if (App.dirty) { if (!App.dirtyWarned) { toast("New results are ready - save your edits, then reload this section."); App.dirtyWarned = true; } }
-      else App.refreshers.forEach((f) => f());
+    if (finished) App.refreshPending = true;
+    if (App.refreshPending && App.refreshers.length) {
+      // Keep the refresh queued while a user interaction is in progress. In the Frames,
+      // Takes and Animatic views the soft refresher merges new assets without discarding edits.
+      if (App.selecting || App.interactionBusy || !$("#modal").classList.contains("hidden") || (App.dirty && !App.soft)) return;
+      App.refreshPending = false;
+      App.refreshers.forEach((f) => f());
     }
   } catch { /* ignore */ }
 }
@@ -341,6 +367,7 @@ $("#jobs-list").addEventListener("click", async (e) => {
 });
 async function startJob(url, body) {
   const j = await POST(url, body);
+  App.lastJobs[j.id] = ["done", "error", "cancelled"].includes(j.status) ? "running" : (j.status || "queued");
   toast(`Queued: ${j.title}`);
   pollJobs();
   return j;
@@ -646,7 +673,7 @@ async function viewPlayground(view, sid) {
       character_ids: state.entities.filter(e => e.kind === "character").map(e => e.id),
       positions: Object.fromEntries(state.entities.filter(e => e.kind === "character").map(e => [e.id, { position: e.position, rotation: e.rotation, scale: e.scale }])),
       scene_props: state.entities.filter(e => e.kind === "prop").map(e => ({ name: e.name, position: e.position, rotation: e.rotation, scale: e.scale })) };
-    await startJob(`/api/s/${sid}/playground/render`, body);
+    await startImageJobWithApproval(`/api/s/${sid}/playground/render/quote`, `/api/s/${sid}/playground/render`, body);
   };
   App.pgViewport = viewport;
 }
@@ -848,7 +875,10 @@ async function viewCharacter(view, sid, cid) {
   $("#sheet-qwen").onclick = () => startJob(`/api/s/${sid}/characters/${cid}/sheet`, { source: "qwen_refs" });
   $("#sheet-flux").onclick = () => startJob(`/api/s/${sid}/characters/${cid}/sheet`, { source: "flux_lora" });
   $("#sheet-z").onclick = () => startJob(`/api/s/${sid}/characters/${cid}/sheet`, { source: "zimage" });
-  if ($("#sheet-cloud-go")) $("#sheet-cloud-go").onclick = () => startJob(`/api/s/${sid}/characters/${cid}/sheet`, { source: $("#sheet-cloud").value });
+  if ($("#sheet-cloud-go")) $("#sheet-cloud-go").onclick = () => {
+    const body = { source: $("#sheet-cloud").value }, url = `/api/s/${sid}/characters/${cid}/sheet`;
+    startImageJobWithApproval(`${url}/quote`, url, body);
+  };
   const upload = async (kind, input) => {
     const f = $(input).files[0]; if (!f) return toast("Choose a file first", true);
     const fd = new FormData(); fd.append("kind", kind); fd.append("file", f);
@@ -914,7 +944,7 @@ async function viewLocation(view, sid, lid) {
     </div>
     <h2>Establishing plates</h2>
     <div class="row"><select id="p-var">${variants.map((v) => `<option>${esc(v)}</option>`).join("")}</select>
-      <button class="primary" id="gen-z">Render 4 with Z-Image</button><button id="gen-f">Render 4 with Flux</button>${imageOptions() ? `<select id="gen-cloud" aria-label="Cloud image model">${imageOptions()}</select><button id="gen-cloud-go">Render 4 with this model</button>` : ""}
+      <button class="primary" id="gen-z">Render 4 with Z-Image</button><button id="gen-f">Render 4 with Flux</button>${imageOptions() ? `<select id="gen-cloud" aria-label="Cloud image model">${imageOptions()}</select><button id="gen-cloud-go">Render with this model</button>` : ""}
       <input type="file" id="p-file" accept="image/*"><button id="p-up">Upload</button><button id="p-fill">Fill fields from picture</button><span class="muted small">Uses the latest uploaded picture with the local vision model.</span></div>
     <h3>Approved</h3>
     <div class="cards">${Object.entries(l.plates || {}).map(([v, f]) => `<div class="card"><img class="thumb" src="${media(f)}" data-zoom="${media(f)}"><div class="small muted">${esc(v)}</div></div>`).join("") || `<p class="muted">none</p>`}</div>
@@ -928,7 +958,17 @@ async function viewLocation(view, sid, lid) {
   $("#del").onclick = async () => { if (await ask(`Delete ${l.name}?`, "Delete", true)) { await api("DELETE", `/api/s/${sid}/locations/${lid}`); location.hash = `#/s/${sid}`; } };
   $("#gen-z").onclick = () => startJob(`/api/s/${sid}/locations/${lid}/plates`, { variant: $("#p-var").value, source: "zimage" });
   $("#gen-f").onclick = () => startJob(`/api/s/${sid}/locations/${lid}/plates`, { variant: $("#p-var").value, source: "flux_lora" });
-  if ($("#gen-cloud-go")) $("#gen-cloud-go").onclick = () => startJob(`/api/s/${sid}/locations/${lid}/plates`, { variant: $("#p-var").value, source: $("#gen-cloud").value });
+  const updateCloudPlateCount = () => {
+    const source = $("#gen-cloud")?.value || "";
+    $("#gen-cloud-go").textContent = source.startsWith("openart_cli_image:") || source.startsWith("openart_mcp_image:")
+      ? "Render 1 with this model" : "Render 4 with this model";
+  };
+  $("#gen-cloud")?.addEventListener("change", updateCloudPlateCount);
+  updateCloudPlateCount();
+  if ($("#gen-cloud-go")) $("#gen-cloud-go").onclick = () => {
+    const body = { variant: $("#p-var").value, source: $("#gen-cloud").value }, url = `/api/s/${sid}/locations/${lid}/plates`;
+    startImageJobWithApproval(`${url}/quote`, url, body);
+  };
   $("#p-up").onclick = async () => {
     const f = $("#p-file").files[0]; if (!f) return toast("Choose a file first", true);
     const fd = new FormData(); fd.append("variant", $("#p-var").value); fd.append("file", f);
@@ -1256,12 +1296,17 @@ async function viewAssistant(view) {
   let projectName = "", episodeTitle = "", storyDraft = "";
   let modelRef = planStatus.sharing && planModels.length
     ? `chatgpt_plan:${planModels[0].slug}` : ai.defaults.planner || "";
-  let videoEngine = videoModels.find(m => m.available && m.engine === "infinitetalk")?.engine
-    || videoModels.find(m => m.available)?.engine || "infinitetalk";
-  let videoModel = "";
+  // Dialogue shots always get InfiniteTalk lip-sync on the server; this choice is for every other shot.
+  const motionDefault = videoModels.find(m => m.available && m.engine === "openart_mcp" && m.id === "kling-3-omni")
+    || videoModels.find(m => m.available && m.engine === "openart_mcp")
+    || videoModels.find(m => m.available && m.engine === "wan")
+    || videoModels.find(m => m.available) || {engine: "wan", id: "wan"};
+  const modelOf = m => (m.id && m.id !== m.engine ? m.id : "");
+  let videoEngine = motionDefault.engine;
+  let videoModel = modelOf(motionDefault);
   let loopMusic = true;
   let generateFrames = false;
-  let attachments = [], pending = [], attachmentRoles = [];
+  let attachments = [], pending = [], attachmentRoles = [], characterNames = [];
   const fileKind = file => {
     const type = file.type || "", ext = (file.name.split(".").pop() || "").toLowerCase();
     if (type.startsWith("image/") || ["jpg", "jpeg", "png", "webp", "heic", "heif"].includes(ext)) return "image";
@@ -1269,11 +1314,37 @@ async function viewAssistant(view) {
     if (type.startsWith("video/") || ["mp4", "mov", "webm"].includes(ext)) return "video";
     return "";
   };
-  const roleLabel = name => {
-    const role = attachmentRoles.find(item => item.name === name)?.role || "";
-    if (!role) return "the assistant will decide";
-    if (role.startsWith("character:")) return `photo of ${role.slice(10)}`;
-    return {music: "soundtrack", source_video: "source video", location: "location", style: "style reference", other: "other"}[role] || role;
+  const roleOf = name => attachmentRoles.find(item => item.name === name)?.role || "";
+  const setRole = (name, role) => {
+    attachmentRoles = attachmentRoles.filter(item => item.name !== name);
+    if (role) attachmentRoles.push({name, role, confirmed: true});
+  };
+  const knownCharacters = () => {
+    const names = [...characterNames];
+    for (const item of attachmentRoles) {
+      const n = item.role.startsWith("character:") ? item.role.slice(10) : "";
+      if (n && !names.some(x => x.toLowerCase() === n.toLowerCase())) names.push(n);
+    }
+    return names;
+  };
+  const unmatchedPhotos = () => attachments.filter(f => f.kind === "image" && ["", "other"].includes(roleOf(f.name)));
+  const roleSelect = (f, i) => {
+    const role = roleOf(f.name);
+    const opts = f.kind === "image"
+      ? [["", "Not matched yet"], ...knownCharacters().map(n => [`character:${n}`, `Photo of ${n}`]),
+         ["__new", "Photo of someone else…"], ["location", "Location"], ["style", "Style reference"], ["other", "Other"]]
+      : [["", "Assistant decides"], ["music", "Soundtrack"], ["source_video", "Source video (reuse its audio)"], ["other", "Other"]];
+    return `<select class="small" data-role="${i}" aria-label="What ${esc(f.name)} is">${opts.map(([v, l]) =>
+      `<option value="${esc(v)}" ${v === role ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>`;
+  };
+  const uniqueAttachmentName = original => {
+    const used = new Set([...attachments, ...pending].map(item => item.name));
+    if (!used.has(original)) return original;
+    const dot = original.lastIndexOf("."), stem = dot > 0 ? original.slice(0, dot) : original;
+    const ext = dot > 0 ? original.slice(dot) : "";
+    let n = 2, candidate;
+    do { candidate = `${stem} (${n++})${ext}`; } while (used.has(candidate));
+    return candidate;
   };
   const chips = (files, removable) => files.map((f, i) => `<span class="assistant-chip">${f.kind === "image" ? "🖼" : f.kind === "audio" ? "🎵" : "🎬"} ${esc(f.name)}${removable ? ` <button class="link" data-unpend="${i}" aria-label="Remove ${esc(f.name)}">✕</button>` : ""}</span>`).join("");
   let busy = false, build = null;
@@ -1286,7 +1357,7 @@ async function viewAssistant(view) {
     return options.map(item => `<option value="${esc(item.ref)}" ${item.ref === modelRef ? "selected" : ""}>${esc(item.label)}${item.ready === false ? " · not connected" : ""}</option>`).join("");
   };
   const engineOptionsHtml = () => videoModels.filter(m => m.available).map(m =>
-    `<option value="${esc(m.engine)}" ${m.engine === videoEngine ? "selected" : ""}>${esc(m.name)}</option>`).join("");
+    `<option value="${esc(m.engine)}|${esc(modelOf(m))}" ${m.engine === videoEngine && modelOf(m) === videoModel ? "selected" : ""}>${esc(m.name)}</option>`).join("");
   const transcript = () => messages.map(m => `<div class="assistant-message ${m.role === "user" ? "user" : "bot"}"><b>${m.role === "user" ? "You" : "Reelwright assistant"}</b><div>${esc(m.content).replace(/\n/g, "<br>")}</div>${m.files?.length ? `<div class="assistant-chips">${chips(m.files, false)}</div>` : ""}</div>`).join("");
   const render = () => {
     view.innerHTML = `
@@ -1295,8 +1366,8 @@ async function viewAssistant(view) {
       <div class="assistant-layout">
         <section class="card assistant-chat">
           <div id="assistant-thread" class="assistant-thread">${transcript()}</div>
-          <label for="assistant-message">Your message</label>
-          <textarea id="assistant-message" rows="3" placeholder="A short film about… / A 90-second music video using this song…"></textarea>
+          <label for="assistant-message">Your message <span id="assistant-char-count" class="muted small">0 / 20,000</span></label>
+          <textarea id="assistant-message" rows="3" maxlength="20000" placeholder="A short film about… / A 90-second music video using this song…"></textarea>
           ${pending.length ? `<div class="assistant-chips" id="assistant-pending">${chips(pending, true)}</div>` : ""}
           <input id="assistant-attach-input" type="file" multiple hidden accept="image/*,audio/*,video/*,.jpg,.jpeg,.png,.webp,.heic,.heif,.mp3,.wav,.m4a,.aac,.flac,.ogg,.mp4,.mov,.webm">
           <div class="row"><span class="muted small grow">${modelRef.startsWith("chatgpt_plan:") ? "Uses your ChatGPT plan for this assistant reply." : "The brief is sent to the selected planner."}</span><button id="assistant-attach" ${busy ? "disabled" : ""} aria-label="Attach photos, music or video">📎 Attach</button><button id="assistant-send" class="primary" ${busy ? "disabled" : ""}>${busy ? "Thinking…" : "Send"}</button></div>
@@ -1307,12 +1378,12 @@ async function viewAssistant(view) {
             <div><label for="assistant-project">Project name</label><input id="assistant-project" maxlength="100" value="${esc(projectName)}" placeholder="Suggested from your story"></div>
             <div><label for="assistant-episode">Episode title</label><input id="assistant-episode" maxlength="120" value="${esc(episodeTitle)}" placeholder="Episode 1"></div>
             <div class="full"><label for="assistant-story">Story / creative brief</label><textarea id="assistant-story" rows="8" maxlength="40000" placeholder="Describe the story, scenes, style, timing, character and ending.">${esc(storyDraft)}</textarea></div>
-            <div class="full"><label>Files from the chat</label><div id="assistant-files">${attachments.length ? attachments.map((f, i) => `<div class="row small"><span class="grow">${f.kind === "image" ? "🖼" : f.kind === "audio" ? "🎵" : "🎬"} ${esc(f.name)} <span class="muted">→ ${esc(roleLabel(f.name))}</span></span><button class="link" data-unattach="${i}" aria-label="Remove ${esc(f.name)}">Remove</button></div>`).join("") : `<span class="muted small">Attach photos, songs or videos in the chat with 📎.</span>`}</div></div>
+            <div class="full"><label>Files from the chat — confirm who or what each one is</label><div id="assistant-files">${attachments.length ? attachments.map((f, i) => `<div class="row small"><span class="grow">${f.kind === "image" ? "🖼" : f.kind === "audio" ? "🎵" : "🎬"} ${esc(f.name)}</span>${roleSelect(f, i)}<button class="link" data-unattach="${i}" aria-label="Remove ${esc(f.name)}">Remove</button></div>`).join("") : `<span class="muted small">Attach photos, songs or videos in the chat with 📎.</span>`}${unmatchedPhotos().length && knownCharacters().length ? `<p class="small" style="margin:.3em 0 0;color:var(--warn,#b45309)">⚠ ${unmatchedPhotos().length} photo(s) not matched to a character. Unmatched photos are given out in upload order, which can put a face on the wrong person.</p>` : ""}</div></div>
             <div><label for="assistant-model">Planning model</label><select id="assistant-model">${modelOptions()}</select></div>
-            <div><label for="assistant-engine">Video engine for future takes</label><select id="assistant-engine">${engineOptionsHtml()}</select></div>
+            <div><label for="assistant-engine">Video model for shots without dialogue</label><select id="assistant-engine">${engineOptionsHtml()}</select></div>
             <div class="full"><label class="row check"><input id="assistant-loop" type="checkbox" ${loopMusic ? "checked" : ""}> Loop a shorter soundtrack to cover the planned video</label></div>
             <div class="full"><label class="row check"><input id="assistant-frames" type="checkbox" ${generateFrames ? "checked" : ""}> Render first-frame candidates after planning</label></div>
-            <p class="muted small full" style="margin:0">The assistant sends your written messages and the names and types of attached files to the selected model; the files themselves stay in the local project. Photos become references for the characters the assistant matched them to; a song or video becomes the soundtrack. First-frame rendering is optional and can use local GPU time or the configured image provider. Video takes and lip-sync remain review steps.</p>
+            <p class="muted small full" style="margin:0">The assistant sends your written messages and the names and types of attached files to the selected model; the files themselves stay in the local project. Photos become references for the characters the assistant matched them to; a song or video becomes the soundtrack. First-frame rendering is optional and can use local GPU time or the configured image provider. Shots where someone speaks on screen use InfiniteTalk lip-sync with the character's voice. Video takes and lip-sync remain review steps.</p>
             <div class="full row"><button id="assistant-build" class="primary" ${busy || !storyDraft.trim() ? "disabled" : ""}>Create project in Realwright</button><a href="#/ai" class="link">Manage AI connections</a></div>
             ${build ? `<div class="notice full" id="assistant-build-status">${esc(build.message)} ${build.url ? `<a href="${esc(build.url)}">Open project</a>` : ""}</div>` : ""}
           </div>
@@ -1327,7 +1398,7 @@ async function viewAssistant(view) {
     $("#assistant-episode", view).oninput = e => { episodeTitle = e.target.value; };
     $("#assistant-story", view).oninput = e => { storyDraft = e.target.value; $("#assistant-build", view).disabled = busy || !storyDraft.trim(); };
     $("#assistant-model", view).onchange = e => { modelRef = e.target.value; };
-    $("#assistant-engine", view).onchange = e => { videoEngine = e.target.value; };
+    $("#assistant-engine", view).onchange = e => { [videoEngine, videoModel = ""] = e.target.value.split("|"); };
     $("#assistant-loop", view).onchange = e => { loopMusic = e.target.checked; };
     $("#assistant-frames", view).onchange = e => { generateFrames = e.target.checked; };
     $("#assistant-attach", view).onclick = () => $("#assistant-attach-input", view).click();
@@ -1337,10 +1408,19 @@ async function viewAssistant(view) {
         const kind = fileKind(file);
         if (!kind) { toast(`${file.name}: attach photos, audio or video only.`, true); continue; }
         if (attachments.length + pending.length >= 24) { toast("Attach at most 24 files.", true); break; }
-        pending.push({file, name: file.name, kind, size: file.size});
+        pending.push({file, name: uniqueAttachmentName(file.name), kind, size: file.size});
       }
       render(); $("#assistant-message", view).value = draft;
     };
+    view.querySelectorAll("[data-role]").forEach(select => select.onchange = () => {
+      const file = attachments[Number(select.dataset.role)];
+      let role = select.value;
+      if (role === "__new") {
+        const name = (window.prompt(`Who is in ${file.name}?`) || "").trim().slice(0, 80);
+        role = name ? `character:${name}` : roleOf(file.name);
+      }
+      setRole(file.name, role); render();
+    });
     view.querySelectorAll("[data-unpend]").forEach(b => b.onclick = () => { pending.splice(Number(b.dataset.unpend), 1); render(); });
     view.querySelectorAll("[data-unattach]").forEach(b => b.onclick = () => {
       const [gone] = attachments.splice(Number(b.dataset.unattach), 1);
@@ -1352,6 +1432,7 @@ async function viewAssistant(view) {
   };
   const sendMessage = async () => {
     const input = $("#assistant-message", view);
+    input.oninput = () => { $("#assistant-char-count", view).textContent = `${input.value.length.toLocaleString()} / 20,000`; };
     const text = input.value.trim() || (pending.length ? `I attached: ${pending.map(f => f.name).join(", ")}` : "");
     if (!text || busy) return;
     messages.push({role: "user", content: text, files: pending});
@@ -1363,7 +1444,13 @@ async function viewAssistant(view) {
         attachments: attachments.map(f => ({name: f.name, kind: f.kind, size: f.size})),
         model_ref: modelRef,
       });
-      if (Array.isArray(result.attachment_roles) && result.attachment_roles.length) attachmentRoles = result.attachment_roles;
+      if (Array.isArray(result.attachment_roles) && result.attachment_roles.length) {
+        // The user's own choices win; the assistant's suggestion fills only files the user has not set.
+        const mine = new Map(attachmentRoles.filter(item => item.confirmed).map(item => [item.name, item]));
+        attachmentRoles = result.attachment_roles.map(item => mine.get(item.name) || item);
+        for (const item of mine.values()) if (!attachmentRoles.some(x => x.name === item.name)) attachmentRoles.push(item);
+      }
+      if (Array.isArray(result.characters)) characterNames = result.characters;
       messages.push({role: "assistant", content: result.reply || "I’m ready to help with the next step."});
       if (result.story_draft) storyDraft = result.story_draft;
       if (!projectName && result.project_name) projectName = result.project_name;
@@ -1376,6 +1463,11 @@ async function viewAssistant(view) {
   };
   const buildProject = async () => {
     if (!storyDraft.trim() || busy) return;
+    const unmatched = unmatchedPhotos();
+    if (unmatched.length && knownCharacters().length && !(await ask(
+      `${unmatched.length} photo(s) are not matched to a character (${unmatched.map(f => f.name).join(", ")}). ` +
+      "They will be given to characters in upload order, which can put a face on the wrong person. Create anyway?",
+      "Create anyway"))) return;
     busy = true; build = {message: "Uploading media and creating the project…"}; render();
     try {
       const form = new FormData();
@@ -1384,10 +1476,11 @@ async function viewAssistant(view) {
       form.append("story", storyDraft);
       form.append("model_ref", modelRef);
       form.append("video_engine", videoEngine);
+      form.append("video_model", videoModel);
       form.append("loop_music", String(loopMusic));
       form.append("generate_frames", String(generateFrames));
       attachments.forEach(f => form.append("attachments", f.file, f.name));
-      form.append("attachment_roles", JSON.stringify(attachmentRoles));
+      form.append("attachment_roles", JSON.stringify(attachmentRoles.map(({name, role}) => ({name, role}))));
       const result = await FORM("/api/assistant/create", form);
       const seriesId = result.series.id, episodeId = result.episode.id, jobId = result.job.id;
       build = {message: "Creating the character/location bible and shot plan…",
@@ -1423,8 +1516,10 @@ async function viewAssistant(view) {
 async function viewModels(view, refreshHiggsfield = false) {
   crumbs([["Models", null]]);
   const modelUrl = refreshHiggsfield ? "/api/models?refresh=true" : "/api/models";
-  const [settings, models, hf] = await Promise.all([GET("/api/settings"), GET(modelUrl), GET("/api/higgsfield/status")]);
+  const [settings, models, hf, oa, oaMcp, ai] = await Promise.all([GET("/api/settings"), GET(modelUrl), GET("/api/higgsfield/status"), GET("/api/openart/status"), GET("/api/openart/mcp/status"), GET(`/api/ai${refreshHiggsfield ? "?refresh=true" : ""}`)]);
+  App.ai = ai;
   const cfg = settings.effective, face = cfg.face_correction;
+  const oaBudget = settings.user.openart_budget || cfg.openart_budget || {monthly_limit:12000, episode_limit:2400, reserve:1800};
   view.innerHTML = `<h1>Models</h1><h2>Video generation</h2>
     <p>Choose a model when rendering in Takes, or set a project's default engine in its Style &amp; props.</p>
     <div class="card row">
@@ -1435,8 +1530,37 @@ async function viewModels(view, refreshHiggsfield = false) {
       <button type="button" id="hf-refresh">Refresh status and models</button>
       ${hf.connected ? `<button type="button" class="danger" id="hf-disconnect">Disconnect</button>` : ""}
     </div>
+    <div class="card row">
+      <span class="grow"><b>OpenArt CLI · ${oa.connected ? "connected" : oa.installed ? "sign-in needed" : "not installed"}</b>
+        <span class="muted small" style="display:block">${oa.connected ? `${oa.plan ? esc(oa.plan) + " · " : ""}${oa.credits == null ? "Balance unavailable" : `${oa.credits.toLocaleString()} credits available`}. OpenArt receives approved first frames and prompts.` : esc(oa.note || "Connect your OpenArt account to load image-to-video models.")}</span>
+      </span>
+      ${oa.installed && !oa.connected ? `<button type="button" class="primary" id="oa-connect">Connect OpenArt</button>` : ""}
+      ${!oa.installed ? `<a class="btn" href="https://openart.ai/mcp/" target="_blank" rel="noopener">Install official CLI</a>` : ""}
+      ${oa.connected ? `<button type="button" class="danger" id="oa-disconnect">Disconnect CLI</button>` : ""}
+      <button type="button" id="oa-refresh">Refresh OpenArt status &amp; models</button>
+      <p class="muted small full" style="margin:0">OpenArt is never selected automatically. Every OpenArt batch shows a credit quote and waits for your approval. Local engines remain available; approved reference frames are required and no paid retries run automatically.</p>
+    </div>
+    <div class="card row">
+      <span class="grow"><b>OpenArt MCP · ${oaMcp.connected && !oaMcp.note ? "connected" : oaMcp.connected ? "needs attention" : "not connected"}</b>
+        <span class="muted small" style="display:block">${oaMcp.connected && !oaMcp.note ? `Remote OpenArt MCP is authorized${oaMcp.model_count == null ? "" : ` · ${oaMcp.model_count} models available`}${oaMcp.credits == null ? "" : ` · ${Number(oaMcp.credits).toLocaleString()} credits`}. This OAuth connection is separate from the CLI connection above.` : esc(oaMcp.note || "Connect OpenArt's remote MCP server to this Reelwright installation.")}</span>
+      </span>
+      ${oaMcp.connected && !oaMcp.note ? "" : `<button type="button" class="primary" id="oa-mcp-connect">${oaMcp.connected ? "Reconnect OpenArt MCP" : "Connect OpenArt MCP"}</button>`}
+      <button type="button" id="oa-mcp-refresh">Refresh MCP status</button>
+      ${oaMcp.connected ? `<button type="button" class="danger" id="oa-mcp-disconnect">Disconnect MCP</button>` : ""}
+      <p class="muted small full" style="margin:0">MCP is a selectable Takes renderer with model-specific quotes. Only one OpenArt connection can be active at a time: connecting MCP signs out the CLI, and connecting the CLI revokes MCP access. MCP sends the approved first frame inline after you approve the quote.</p>
+    </div>
+    <div class="card"><b>OpenArt image models for Frames</b>
+      <p class="muted small">Choose one in a shot’s Frame source menu. Reelwright gets models from the active OpenArt connection, includes references, and asks for credit approval before rendering.</p>
+      <div class="model-list">${(ai.choices?.image || []).filter(item => item.conn === "openart_cli" || item.conn === "openart_mcp").map(item => `<div class="model-row"><b>${esc(item.label)}</b><span class="grow"></span><span class="chip warn">paid · approval required</span></div>`).join("") || `<span class="muted small">No OpenArt image models loaded. Connect CLI or MCP above, then refresh.</span>`}</div>
+    </div>
+    <div class="card form-grid"><b class="full">OpenArt credit safeguards</b>
+      <div><label for="oa-monthly">Monthly estimate limit (credits)</label><input id="oa-monthly" type="number" min="0" max="120000" step="100" value="${oaBudget.monthly_limit}"></div>
+      <div><label for="oa-episode">Per-episode estimate limit (credits)</label><input id="oa-episode" type="number" min="0" max="50000" step="100" value="${oaBudget.episode_limit}"></div>
+      <div><label for="oa-reserve">Protected balance reserve (credits)</label><input id="oa-reserve" type="number" min="0" max="120000" step="100" value="${oaBudget.reserve}"></div>
+      <p class="muted small full">Defaults are 12,000 monthly, 2,400 per episode, and 1,800 held in reserve. Approved estimates count against these local limits. Failed or cancelled OpenArt jobs may still consume credits until the provider confirms a refund.</p>
+    </div>
     <div class="card form-grid"><div><label for="new-engine">Default video engine for new projects</label><select id="new-engine">${engineOptions(cfg.style_defaults?.default_engine || "infinitetalk")}</select></div></div>
-    <div class="card model-list">${models.map(m => { const [nm, ...rest] = String(m.name).split(" · "); return `<div class="model-row"><b>${esc(nm)}</b><span class="grow"></span>${rest.join(" · ").split(", ").filter(Boolean).map(t => `<span class="chip ${/cloud/.test(t) ? "warn" : /silent/.test(t) ? "" : "good"}">${esc(t)}</span>`).join("")}</div>`; }).join("")}</div>
+    <div class="card model-list">${models.map(m => { const [nm, ...rest] = String(m.name).split(" · "); return `<div class="model-row"><b>${esc(nm)}</b><span class="grow"></span>${rest.join(" · ").split(", ").filter(Boolean).map(t => `<span class="chip ${/cloud|openart/i.test(t) ? "warn" : /silent/.test(t) ? "" : "good"}">${esc(t)}</span>`).join("")}</div>`; }).join("")}</div>
     <h2>Lip-sync · local</h2><p>LatentSync 1.6 synchronizes existing shots to an uploaded music or voice recording. Optional Demucs vocal isolation separates the singing voice for guidance while keeping the full music mix in the export. Upload audio in Cut, choose the character and shots, then review the new version. Runs in ComfyUI on this PC with no paid API.</p>
     <h2>MiniMax H3 · local</h2><p>Generates video and sound on this PC through ComfyUI, with no API key or per-generation API fee. Uses quantized open weights and 4-step Turbo sampling. Local clips are at least 4 seconds; trim shorter shots in Takes. Model weight license: <a href="https://huggingface.co/MiniMaxAI/MiniMax-H3/blob/main/LICENSE" target="_blank" rel="noopener">MiniMax H3 Community License</a>.</p>
     <h2>MiniMax cloud (optional, paid)</h2><p>Cloud generation sends your first frame and prompt to MiniMax and uses your paid API account. Set <code>${esc(cfg.minimax.api_key_env)}</code> in the server environment, then restart Studio.</p>
@@ -1462,6 +1586,31 @@ async function viewModels(view, refreshHiggsfield = false) {
       toast("Complete Higgsfield sign-in in the opened tab, then return here and refresh the connection.");
     } catch { popup?.close(); }
   };
+  if ($("#oa-connect")) $("#oa-connect").onclick = async () => {
+    try { await POST("/api/openart/connect", {}); toast("OpenArt CLI sign-in opened in your browser. MCP has been disconnected; finish sign-in, then refresh this page."); }
+    catch (error) { toast(error.message || "Could not start OpenArt sign-in.", true); }
+  };
+  if ($("#oa-disconnect")) $("#oa-disconnect").onclick = async () => {
+    if (!(await ask("Sign out of OpenArt CLI on this Reelwright installation?", "Disconnect", true))) return;
+    await api("DELETE", "/api/openart/connection");
+    toast("OpenArt CLI disconnected."); await viewModels(view);
+  };
+  if ($("#oa-mcp-connect")) $("#oa-mcp-connect").onclick = async () => {
+    const popup = window.open("about:blank", "_blank");
+    try {
+      const result = await POST("/api/openart/mcp/connect", {});
+      if (popup) popup.location = result.authorization_url;
+      else window.location.href = result.authorization_url;
+      toast("Complete OpenArt MCP sign-in in the opened tab. This signs out the CLI connection; refresh when done.");
+    } catch (error) { popup?.close(); toast(error.message || "Could not start OpenArt MCP sign-in.", true); }
+  };
+  if ($("#oa-mcp-refresh")) $("#oa-mcp-refresh").onclick = () => viewModels(view, true);
+  if ($("#oa-mcp-disconnect")) $("#oa-mcp-disconnect").onclick = async () => {
+    if (!(await ask("Disconnect OpenArt MCP from this Reelwright installation?", "Disconnect", true))) return;
+    await api("DELETE", "/api/openart/mcp/connection");
+    toast("OpenArt MCP disconnected."); await viewModels(view);
+  };
+  $("#oa-refresh").onclick = () => viewModels(view, true);
   $("#hf-refresh").onclick = () => viewModels(view, true);
   if ($("#hf-disconnect")) $("#hf-disconnect").onclick = async () => {
     if (!(await ask("Disconnect Higgsfield from this Reelwright installation?", "Disconnect", true))) return;
@@ -1471,6 +1620,7 @@ async function viewModels(view, refreshHiggsfield = false) {
   $("#save-models").onclick = async () => {
     const user = {...settings.user,
       style_defaults: {...(settings.user.style_defaults || {}), default_engine: $("#new-engine").value},
+      openart_budget: {monthly_limit:Number($("#oa-monthly").value), episode_limit:Number($("#oa-episode").value), reserve:Number($("#oa-reserve").value)},
       minimax: {...(settings.user.minimax || {}), model: $("#mm-model").value, resolution: $("#mm-resolution").value},
       face_correction: {...(settings.user.face_correction || {}), model: $("#face-model").value,
         python: $("#face-python").value.trim(), keep_dir: $("#keep-dir").value.trim(),

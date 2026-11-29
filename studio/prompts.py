@@ -63,6 +63,97 @@ _SOURCE_TOKEN = re.compile(r"\[(CHAR(?:ACTER)?_?\d+|PROP_?\d+|LOC_?\d+)\]", re.I
 _ENTITY_MENTION = re.compile(r"@([\w-]+)", re.UNICODE)
 
 
+# ── Fitting a prompt to a provider's length limit (OpenArt: 2,500 characters) ──
+
+_COMPACT = [
+    (re.compile(r"New scene\. Each mapped photo is the identity source for that named person: preserve their face, "
+                r"age, hair and skin tone\. If appearance text conflicts, follow the photo\. Follow the prompt for "
+                r"pose, clothing, setting and action\."),
+     "Photos set each person's identity (face, age, hair, skin); the text sets pose, clothing, setting and action."),
+    (re.compile(r"Candid story moment, not a portrait pose\. No character looks into the camera lens\. Aim each "
+                r"character's eyes and head toward the scene partner, prop, path, or activity described in the moment; "
+                r"use a natural body turn that supports that action\."),
+     "Candid moment, not posed; nobody looks at the camera; eyes and body follow the action."),
+    (re.compile(r"Clear paired composition: keep every named character separately visible and unoccluded within the "
+                r"requested framing\. Show each character's own stated pose, gesture, and prop use; keep both faces "
+                r"readable and their bodies oriented toward the interaction\. Do not turn a character's back to camera "
+                r"or hide their action unless the shot explicitly asks for it\."),
+     "Every named character visible once, with their own pose, gesture and readable face."),
+    (re.compile(r"Show each person once, in the described pose; do not copy reference pose, layout or background\."),
+     "Each person once, in a new pose; do not copy the reference photos' pose or background."),
+]
+
+
+def _tidy(text: str) -> str:
+    text = re.sub(r"\s+", " ", text or "")
+    text = re.sub(r"\s*\.\s*,", ",", text)
+    text = re.sub(r",\s*,", ",", text)
+    text = re.sub(r"\(\s*,?\s*\)", "", text)
+    text = re.sub(r"\(\s*,\s*", "(", text)
+    text = re.sub(r"\.\s*\.", ".", text)
+    text = re.sub(r";\s*\.", ".", text)
+    return text.strip()
+
+
+def fit_prompt(text: str, limit: int, removable: list | None = None) -> str:
+    """Shorten a prompt to `limit` characters, cutting what matters least first: duplicated boilerplate, then each
+    of `removable` in order (texts the reference images already carry), then trailing sentences from the end of
+    the shot description. The reference mapping at the start and the moment itself are kept as long as possible."""
+    text = _tidy(text)
+    if len(text) <= limit:
+        return text
+    for pattern, short in _COMPACT:
+        text = pattern.sub(short, text)
+    text = _tidy(text)
+    for piece in removable or []:              # a text to cut, or (text, shorter replacement)
+        if len(text) <= limit:
+            return text
+        find, short = piece if isinstance(piece, tuple) else (piece, "")
+        find = _tidy(find).rstrip(".")
+        if len(find) >= 12 and find in text:
+            text = _tidy(text.replace(find, short))
+    if len(text) <= limit:
+        return text
+    # Last resort: drop whole sentences from the end (style and extra notes sit there), never the first ones.
+    sentences = re.split(r"(?<=[.!?])\s+", text)
+    while len(" ".join(sentences)) > limit and len(sentences) > 3:
+        sentences.pop()
+    text = " ".join(sentences)
+    return text if len(text) <= limit else text[:limit - 1].rsplit(" ", 1)[0] + "…"
+
+
+def _first_sentence(text: str, limit: int = 160) -> str:
+    first = re.split(r"(?<=[.!?])\s+", text.strip(), maxsplit=1)[0].rstrip(".")
+    return first if len(first) <= limit else first[:limit].rsplit(" ", 1)[0]
+
+
+def prompt_removables(shot: dict, bible: dict, has_refs: bool, has_plate: bool) -> list:
+    """What a cloud frame prompt can lose, least important first, as the exact text image_prompt wrote:
+    the room description when the plate image shows the room, the grade, the look, and each character's
+    appearance when their photo carries identity."""
+    style = bible.get("style") or {}
+    loc = (bible.get("locations") or {}).get(shot.get("location_id") or "")
+    out = []
+    if loc and has_plate:
+        full = _location_text(loc, shot.get("time_of_day"))
+        if full:
+            out.append((full, _first_sentence(loc.get("description", "")) or full[:120]))
+    empty = not characters_in(shot, bible)
+    names = _names(bible)
+    for text, size in ((style.get("grade", ""), 130), (style.get("look", ""), 240)):
+        if text:
+            out.append(blocking.still_style(_place_only(text, names) if empty else text, size))
+    if has_refs:                                         # the photos carry identity; the text only risks conflict
+        for c, _ch in characters_in(shot, bible):
+            appearance = re.split(r"\b(?:His|Her|Their) facial geometry\b", c.get("appearance", "").strip(),
+                                  maxsplit=1, flags=re.I)[0].strip(" .;,\n")
+            if appearance:
+                out.append(appearance)
+    if shot.get("image_prompt_extra"):
+        out.append(shot["image_prompt_extra"])
+    return [x for x in out if x]
+
+
 def still_performance_instruction(shot: dict) -> str:
     """Keep generated story frames from defaulting to posed, camera-facing portraits."""
     if not shot.get("characters"):

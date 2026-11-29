@@ -1048,11 +1048,9 @@ def char_describe_reference(sid: str, cid: str):
     if not refs:
         raise HTTPException(400, "Upload a character reference picture first.")
     schema = {"type": "object", "properties": {
-        "name": {"type": "string"}, "trigger": {"type": "string"},
         "appearance": {"type": "string"}, "outfit": {"type": "string"}},
-        "required": ["name", "trigger", "appearance", "outfit"]}
+        "required": ["appearance", "outfit"]}
     prompt = ("Inspect this character reference image. Fill concise, useful fields for a visual production bible. "
-              "Name: a short relevant label, 1-3 words. Trigger: a simple unique token based on the name. "
               "Appearance: detailed stable visible identity only (age range, face, hair, skin tone, build, distinguishing features); "
               "do not invent backstory. Outfit: describe the visible clothing. Return only the requested JSON fields.")
     try:
@@ -1767,7 +1765,10 @@ def _openart_frame_lines(sid: str, eid: str, body: dict) -> tuple[list[dict], in
                       for character, _rel in ref_entries]
         prompt = jobs._refs_prompt(prompts.image_prompt(
             shot, bible, reference_ids={character["id"] for character, _rel in ref_entries}), ref_groups, bool(plate))
-        openart_images.validate_prompt(prompt)
+        # Long shots are fitted to the limit when they render (see jobs.job_frames), so this only checks that the
+        # fitted prompt is valid; it never blocks a quote.
+        openart_images.validate_prompt(openart_images.fit(
+            prompt, prompts.prompt_removables(shot, bible, bool(ref_entries), bool(plate))))
         image_options = body.get("image_options") or {}
         if not isinstance(image_options, dict):
             raise ValueError("OpenArt image settings must be an object.")

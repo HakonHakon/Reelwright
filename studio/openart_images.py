@@ -21,6 +21,12 @@ def validate_prompt(prompt: str) -> None:
         )
 
 
+def fit(prompt: str, removable: list | None = None) -> str:
+    """The prompt shortened to OpenArt's limit, least important parts first (see prompts.fit_prompt)."""
+    from . import prompts
+    return prompts.fit_prompt(prompt, MCP_PROMPT_LIMIT, removable)
+
+
 def parse_source(source: str) -> tuple[str, str] | None:
     source = str(source or "")
     for prefix, engine in ((CLI_PREFIX, "openart_cli_image"), (MCP_PREFIX, "openart_mcp_image")):
@@ -84,6 +90,7 @@ def generate(job, engine: str, model: str, mode: str, prompt: str, count: int,
              ref_labels: list[str] | None = None) -> list[bytes]:
     # OpenArt image calls are always single-image requests, even if a caller passes a batch count.
     count = 1
+    prompt = fit(prompt)            # safety net for every OpenArt image call (sheets, plates, playground)
     validate_prompt(prompt)
     if engine == "openart_cli_image":
         images = openart.generate_images(job, prompt, model, count, refs)

@@ -72,3 +72,20 @@ def test_letterbox_bars_are_trimmed_and_dark_scenes_are_kept(tmp_path):
     ImageDraw.Draw(night).ellipse([180, 100, 220, 140], fill=(250, 220, 150))     # a lamp in a dark street
     night.save(tmp_path / "night.png")
     assert not media.trim_letterbox(str(tmp_path / "night.png"))
+
+
+def test_long_openart_prompts_are_fitted_keeping_the_moment():
+    bible = {**BIBLE, "locations": {"hall": {"id": "hall", "name": "Grand Hall", "variants": {"night": "Warm chandeliers."},
+                                               "description": ("A spacious formal room with a high ceiling. " * 6).strip()}},
+             "characters": {"maryam": {"id": "maryam", "name": "Maryam", "appearance": "fair skin, blonde hair " * 10,
+                                       "outfits": {"default": "black dress"}}}}
+    shot = {"id": "S05_SH01", "framing": "full", "location_id": "hall", "time_of_day": "night",
+            "characters": [{"id": "maryam", "outfit": "default"}],
+            "action": "Maryam spins once under the chandeliers and laughs. " + "She keeps dancing. " * 90}
+    prompt = "Image 1 is @Maryam. Image 2 is the room; keep this location. " + prompts.image_prompt(shot, bible)
+    assert len(prompt) > 2500
+    fitted = prompts.fit_prompt(prompt, 2500, prompts.prompt_removables(shot, bible, True, True))
+    assert len(fitted) <= 2500 and fitted.startswith("Image 1 is @Maryam") and "spins once" in fitted
+    assert "blonde hair blonde" not in fitted                       # the photo carries identity; text went first
+    short = "Image 1 is @Maryam. She smiles."
+    assert prompts.fit_prompt(short, 2500, prompts.prompt_removables(shot, bible, True, True)) == short

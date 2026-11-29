@@ -1756,6 +1756,12 @@ def job_frames(job, sid, eid, shot_ids=None, force=False, source_override="", ch
                         prompt = prompts.openart_mentions(prompt, sh, b)
                     prompt = _refs_prompt(prompt, groups, use_plate, mention_entities=is_openart_image)
                 plate = plate if use_plate else None
+                if is_openart_image:
+                    before = len(prompt)
+                    prompt = openart_images.fit(prompt, prompts.prompt_removables(sh, b, bool(found), bool(use_plate)))
+                    if len(prompt) < before:
+                        job.say(f"{sh['id']}: prompt shortened from {before} to {len(prompt)} characters for OpenArt's "
+                                f"{openart_images.MCP_PROMPT_LIMIT}-character limit (the reference images carry the rest).")
             elif plate:
                 if plate not in plate_uploads:
                     plate_uploads[plate] = c.upload(store.abs_media(plate), f"studio_plate_{os.path.basename(plate)}")

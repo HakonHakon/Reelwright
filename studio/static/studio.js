@@ -920,12 +920,15 @@ async function viewCharacter(view, sid, cid) {
   $("#ref-up").onclick = () => upload("ref", "#ref-file");
   $("#ref-fill").onclick = async () => {
     try {
+      // Only what the picture shows: appearance and the outfit worn in it. The name and trigger are the user's
+      // (a vision model names people by their looks, e.g. "Blonde Topknot"), and other outfits are kept.
       const fields = await POST(`/api/s/${sid}/characters/${cid}/describe-reference`, {});
-      $("#f-name").value = fields.name || $("#f-name").value;
-      $("#f-trigger").value = fields.trigger || $("#f-trigger").value;
       $("#f-app").value = fields.appearance || $("#f-app").value;
-      if (fields.outfit) { $("#f-outfits").value = `default: ${fields.outfit}`; $("#f-defout").value = "default"; }
-      toast("Fields filled from the reference. Review and save when ready.");
+      if (fields.outfit) {
+        const outfits = textToKv($("#f-outfits").value), key = $("#f-defout").value || "default";
+        outfits[key] = fields.outfit; $("#f-outfits").value = kvToText(outfits);
+      }
+      toast("Appearance and current outfit filled from the reference. Review and save when ready.");
     } catch (err) { toast(err.message, true); }
   };
   view.onclick = async (e) => {

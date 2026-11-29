@@ -60,7 +60,7 @@ def test_sign_in_uses_loopback_pkce_dynamic_registration(monkeypatch, tmp_path):
         assert query["redirect_uri"][0].startswith("http://127.0.0.1:")
         assert query["code_challenge_method"] == ["S256"]
         assert "chatgpt.tokens.use.direct" in query["scope"][0].split()
-        assert os.stat(tmp_path / "chatgpt-plan.json").st_mode & 0o777 == 0o600
+        assert os.name == "nt" or os.stat(tmp_path / "chatgpt-plan.json").st_mode & 0o777 == 0o600   # Windows has no owner-only mode bits
     finally:
         chatgpt_plan._close_pending(result["attempt_id"])
         chatgpt_plan._pending.pop(result["attempt_id"], None)

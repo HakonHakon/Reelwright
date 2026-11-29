@@ -181,7 +181,7 @@ def test_settings_api_masks_keys_and_keeps_them_on_save(client):
     assert client.put("/api/settings", json=user).status_code == 200
     raw = settings.raw_user()
     assert raw["openai"]["api_key"] == KEY and raw["openai"]["text_model"] == "my-model"
-    assert stat.S_IMODE(os.stat(settings.SETTINGS_PATH).st_mode) == 0o600
+    assert os.name == "nt" or stat.S_IMODE(os.stat(settings.SETTINGS_PATH).st_mode) == 0o600   # Windows has no owner-only mode bits
     status = client.get("/api/status").json()
     assert status["planner_provider"] == "openai" and "openai:api_key" not in status["missing"]
 
@@ -310,7 +310,7 @@ def test_ai_page_adds_a_connection_and_stores_its_key_privately(client):
     assert "openrouter:some/model" in refs and "openrouter:other/model" in refs
     assert "img:openrouter:some/image-model" in [c["source"] for c in view["choices"]["image"]]
     path = os.path.join(settings.DATA_ROOT, "secrets.json")
-    assert stat.S_IMODE(os.stat(path).st_mode) == 0o600 and "SECRETKEY" not in open(settings.SETTINGS_PATH).read()
+    assert (os.name == "nt" or stat.S_IMODE(os.stat(path).st_mode) == 0o600) and "SECRETKEY" not in open(settings.SETTINGS_PATH).read()
     assert cloud.api_key(settings.load(), "openrouter") == "sk-or-SECRETKEY123"
     # removing the connection removes its key
     client.put("/api/ai", json={"connections": [c for c in conns if c["id"] != "openrouter"],

@@ -142,7 +142,7 @@ def test_model_validation_and_override_submission(client, monkeypatch):
 def test_minimax_routes_without_comfy(client, monkeypatch):
     sid, eid, sh = project(client)
     monkeypatch.setattr(jobs, "_gpu_prepare", lambda *a: pytest.fail("Cloud rendering must not require ComfyUI"))
-    monkeypatch.setattr(jobs, "_first_frame_for", lambda *a: "/tmp/first.png")
+    monkeypatch.setattr(jobs, "_first_frame_for", lambda *a: os.path.join(settings.DATA_ROOT, "first.png"))  # same drive as the data on Windows
     calls = []
     monkeypatch.setattr(providers, "minimax_generate", lambda *a: calls.append(a[-1]) or (os.path.join(settings.DATA_ROOT, "cloud.mp4"), 2, a[-1]))
     monkeypatch.setattr(jobs.media, "probe", lambda *a: {"duration": 6, "fps": 24})
@@ -336,7 +336,7 @@ def test_local_h3_job_does_not_call_paid_api(client, monkeypatch):
         def free(self): pass
     monkeypatch.setattr(jobs, '_ctx', lambda: (settings.load(), LocalComfy()))
     monkeypatch.setattr(jobs, '_gpu_prepare', lambda *a: None)
-    monkeypatch.setattr(jobs, '_first_frame_for', lambda *a: '/tmp/first.png')
+    monkeypatch.setattr(jobs, '_first_frame_for', lambda *a: os.path.join(settings.DATA_ROOT, 'first.png'))  # same drive as the data on Windows
     monkeypatch.setattr(jobs, '_save_outputs', lambda *a: [os.path.join(settings.DATA_ROOT, 'local.mp4')])
     monkeypatch.setattr(jobs.media, 'probe', lambda *a: {'duration': 107/24, 'fps': 24, 'has_audio': True})
     monkeypatch.setattr(jobs.media, 'qc_video', lambda *a: [])

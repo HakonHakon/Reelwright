@@ -1,6 +1,7 @@
 """Studio settings: one JSON file under the data root, with defaults for a Windows PC."""
 
 import copy
+import math
 import json
 import os
 import threading
@@ -278,6 +279,25 @@ def lipsync_params(cfg: dict) -> dict:
         return max(low, min(high, value))
     return {"steps": pick("steps", int, 1, 100), "guidance": round(pick("guidance", float, 1.0, 3.0), 1),
             "seed": pick("seed", int, 0, 2**32 - 1)}
+
+
+ASPECTS = {"16:9": (16, 9), "9:16": (9, 16), "1:1": (1, 1), "4:3": (4, 3), "3:4": (3, 4), "4:5": (4, 5),
+           "3:2": (3, 2), "2:3": (2, 3)}
+
+
+def sizes_for_aspect(aspect: str, s: dict | None = None) -> dict | None:
+    """{"video": {width, height}, "image": {width, height}} at the project's aspect ratio with the configured pixel
+    budget (1024x576 video becomes 576x1024 for 9:16), or None for an unknown aspect."""
+    if aspect not in ASPECTS:
+        return None
+    s = s or DEFAULTS
+    aw, ah = ASPECTS[aspect]
+    out = {}
+    for key, step in (("video", 16), ("image", 64)):
+        area = int(s[key]["width"]) * int(s[key]["height"])
+        out[key] = {"width": max(256, round(math.sqrt(area * aw / ah) / step) * step),
+                    "height": max(256, round(math.sqrt(area * ah / aw) / step) * step)}
+    return out
 
 
 def for_episode(s: dict, episode: dict) -> dict:

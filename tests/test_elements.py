@@ -142,3 +142,22 @@ def test_fix_and_continue_reframes_and_queues_angles(tmp_path, monkeypatch):
     shot = store.find_shot(store.get_episode(sid, eid), "S01_SH01")
     assert shot["framing"] == "medium" and shot["camera"] == "Eye-level medium two-shot, static"
     assert queued == [{"sid": sid, "cid": "maryam", "source": "qwen_refs", "add_angles": True}] and len(out["applied"]) == 2
+
+
+def test_vertical_projects_get_vertical_frames_and_video(tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "DATA_ROOT", str(tmp_path))
+    monkeypatch.setattr(settings, "SETTINGS_PATH", str(tmp_path / "settings.json"))
+    sid = store.create_series("Vertical")["id"]
+    first = store.create_episode(sid, "One")
+    assert "video" not in first                                         # a 16:9 project needs no override
+    store.save_style(sid, {"aspect": "9:16"})
+    ep = store.get_episode(sid, first["id"])
+    assert ep["video"] == {"width": 576, "height": 1024} and ep["image"] == {"width": 768, "height": 1344}
+    assert settings.for_episode(settings.load(), ep)["video"]["fps"] == 24
+    second = store.create_episode(sid, "Two")
+    assert second["sizes_from_aspect"] == "9:16"
+    store.update_episode(sid, second["id"], lambda e: e.update(video={"width": 1080, "height": 1920},
+                                                                sizes_from_aspect=None))
+    store.save_style(sid, {"aspect": "1:1"})                             # a hand-set size is kept
+    assert store.get_episode(sid, second["id"])["video"]["width"] == 1080
+    assert store.get_episode(sid, first["id"])["video"] == {"width": 768, "height": 768}

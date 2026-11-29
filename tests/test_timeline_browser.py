@@ -1294,24 +1294,32 @@ def test_reload_button_reloads_asks_before_discarding_changes_and_is_distinct_fr
         browser.close()
 
 
-def test_an_installed_app_shows_reload_in_the_bottom_bar_instead_of_install(edit_server):
+def test_install_lives_in_the_menu_and_an_installed_app_reloads_from_the_top_bar(edit_server):
     base, sid, eid, shots, music, submitted = edit_server
     with playwright.sync_playwright() as p:
         browser = p.chromium.launch(headless=True)
         context = browser.new_context(viewport={'width': 390, 'height': 844}, is_mobile=True, has_touch=True, service_workers='block')
         browsed = context.new_page(); browsed.goto(f'{base}/#/')
-        assert browsed.locator('#install-app').is_visible() and browsed.locator('#mobile-refresh').is_hidden(), 'in a normal browser tab'
+        nav = browsed.locator('.mobile-nav')
+        nav.wait_for()
+        assert nav.locator('a, button').count() == 4, 'one row: projects, assistant, search, activity'
+        assert nav.evaluate('n => n.getBoundingClientRect().height') < 80, 'the bottom bar never wraps to two rows'
+        assert browsed.locator('.mobile-nav [aria-current="page"]').inner_text().strip() == 'Projects'
+        browsed.locator('#menu-btn').tap()
+        browsed.locator('#install-app').wait_for(state='visible')
         installed = context.new_page()
         installed.add_init_script("Object.defineProperty(navigator, 'standalone', {get: () => true})")
         installed.goto(f'{base}/#/')
         installed.locator('.mobile-nav').wait_for()
         assert installed.evaluate('document.documentElement.classList.contains("standalone")')
-        assert installed.locator('#mobile-refresh').is_visible() and installed.locator('#install-app').is_hidden()
+        installed.locator('#menu-btn').tap()
+        assert installed.locator('#install-app').is_hidden(), 'nothing to install once installed'
+        installed.locator('#menu-backdrop').tap()
+        assert installed.locator('#refresh-btn').is_visible(), 'installed apps reload from the top bar'
         installed.evaluate('window.__marker = 1')
         with installed.expect_navigation(timeout=15000):
-            installed.locator('#mobile-refresh').tap()
+            installed.locator('#refresh-btn').tap()
         assert installed.evaluate('window.__marker') is None
-        assert installed.locator('#refresh-btn').is_visible(), 'the top bar button is there on phones too'
         browser.close()
 
 

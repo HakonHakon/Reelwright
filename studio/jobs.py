@@ -16,7 +16,7 @@ from collections import deque
 from contextlib import nullcontext
 
 from . import comfy as comfy_mod
-from . import blocking, claude_bridge, cloud, higgsfield, llm, media, planner, prompts, store, workflows, providers, lipsync_engine, lipsync, openart, openart_mcp, openart_images
+from . import blocking, claude_bridge, elements, cloud, higgsfield, llm, media, planner, prompts, store, workflows, providers, lipsync_engine, lipsync, openart, openart_mcp, openart_images
 from . import settings as settings_mod
 
 
@@ -1843,6 +1843,77 @@ def _anchor_end(s, sh) -> bool:
 CLOUD_ENGINES = {"minimax", "higgsfield", "higgsfield_claude", "openart", "openart_mcp"}
 
 
+VIDEO_MODES = ("auto", "image2video", "element2video")
+
+
+def video_mode(e, sh, b, engine, model) -> str:
+    """How a cloud take starts. image2video animates the shot's approved first frame; element2video hands the
+    model each character's reference photo and the location plate instead (OpenArt's own consistency mode).
+    'auto' animates an approved frame when the shot has one (it was already built and reviewed from the
+    references) and otherwise uses the references directly, when the model supports it."""
+    if engine != "openart_mcp" or not model:
+        return "image2video"
+    wanted = sh.get("video_mode") or "auto"
+    modes = openart_mcp.video_modes(model)
+    if wanted == "element2video":
+        if "element2video" not in modes:
+            raise ValueError(f"{sh['id']}: {model} has no reference-image (element) mode; choose another model "
+                             "or set the shot to start from its first frame.")
+        return "element2video"
+    if wanted == "image2video" or "element2video" not in modes:
+        return "image2video"
+    has_frame = bool(_selected_frame(sh)) or bool(sh.get("frame_from")) or is_chained(e, sh)
+    has_refs = any(elements.character_refs(c) for c, _ in prompts.characters_in(sh, b))
+    return "element2video" if has_refs and not has_frame else "image2video"
+
+
+def _element_plate(b, sh) -> str | None:
+    loc = b["locations"].get(sh.get("location_id") or "") or {}
+    plates = {k: v for k, v in (loc.get("plates") or {}).items() if v and os.path.exists(store.abs_media(v))}
+    return plates.get(sh.get("time_of_day") or "") or next(iter(plates.values()), None)
+
+
+def element_references(s, sid, sh, b, model, motion: str) -> tuple[list[tuple[str, str]], str]:
+    """([(media path, label)], prompt) for an element2video take: every character's reference views, then the
+    location plate if a slot is left, with the prompt mapping each image to its @name."""
+    plate = _element_plate(b, sh)
+    found, use_plate = _cloud_refs(s, sid, sh, b, openart_mcp.max_references(model), bool(plate))
+    refs = [(store.abs_media(rel), f"@{c.get('name') or c['id']} character reference")
+            for c, rels, _kind in found for rel in rels]
+    if use_plate:
+        refs.append((store.abs_media(plate), "Location reference"))
+    groups = [(c.get("name") or c["id"], len(rels), kind) for c, rels, kind in found]
+    return refs, _refs_prompt(motion, groups, use_plate, mention_entities=True)
+
+
+def _set_openart_pending(sid, eid, shot_id, pending: dict) -> None:
+    """Remember a submitted (paid) OpenArt generation on its shot until its video is saved, so an interrupted
+    job or a server restart collects it instead of paying for a new one."""
+    store.update_episode(sid, eid, lambda ep: store.find_shot(ep, shot_id)["takes"].__setitem__("openart_pending", pending))
+
+
+def take_identity_check(s, path, sh, b, seconds) -> dict | None:
+    """Faces in the middle of a finished take compared with the character references (None: nothing to check)."""
+    if not _character_refs(sh, b):
+        return None
+    still = os.path.splitext(path)[0] + "_qa.png"
+    try:
+        media.frame_at(s["ffmpeg"], path, still, max(0.0, float(seconds or 0) / 2))
+    except media.MediaError:
+        return None
+    return _identity_check(still, sh, b)
+
+
+def identity_flags(check: dict | None) -> list[str]:
+    if not check:
+        return []
+    flags = [issue.replace("detector: ", "identity: ") for issue in check.get("critical") or []]
+    for cid, score in (check.get("identity_similarity") or {}).items():
+        if check.get("identity_match") is False and score is not None:
+            flags.append(f"identity drift: {cid} looks like its reference only {score:.2f}")
+    return flags
+
+
 def job_takes(job, sid, eid, shot_ids=None, takes=None, force=False, engine_override="", model_override="",
               openart_approval=None):
     s, c = _ctx()
@@ -1897,8 +1968,11 @@ def job_takes(job, sid, eid, shot_ids=None, takes=None, force=False, engine_over
             c.free()
         last_engine = engine
 
-        first = _first_frame_for(job, s, sid, eid, e, sh)
-        if not first:
+        mode = "image2video"
+        if engine == "openart_mcp":
+            mode = video_mode(e, sh, b, engine, model_override if engine_override == engine else str(sh.get("video_model") or ""))
+        first = None if mode == "element2video" else _first_frame_for(job, s, sid, eid, e, sh)
+        if not first and mode != "element2video":
             done += n_takes
             continue
         if engine == "ltx_lipsync" and lipsync_engine.square_portrait(s):
@@ -1937,7 +2011,7 @@ def job_takes(job, sid, eid, shot_ids=None, takes=None, force=False, engine_over
                     "Ask Claude chat to render pending RealWright takes.")
             continue
         cloud_engine = engine in CLOUD_ENGINES
-        first_name = None if cloud_engine else c.upload(first, f"studio_{eid}_{sh['id']}_first.png")
+        first_name = None if cloud_engine or not first else c.upload(first, f"studio_{eid}_{sh['id']}_first.png")
         end_name = None
         if not cloud_engine and sh.get("end_frame"):
             end_name = c.upload(store.abs_media(sh["end_frame"]), f"studio_{eid}_{sh['id']}_end.png")
@@ -1955,25 +2029,53 @@ def job_takes(job, sid, eid, shot_ids=None, takes=None, force=False, engine_over
         if engine in ("openart", "openart_mcp"):
             model = model_override if engine_override == engine else str(sh.get("video_model") or "")
             approved_line = openart.authorize_generation(openart_approval, sh["id"], model, n_takes, engine)
+            if approved_line.get("mode", "image2video") != mode:
+                raise openart.OpenArtError(f"{sh['id']}: the video mode changed after approval "
+                                           f"({approved_line.get('mode', 'image2video')} → {mode}). Request a new quote.")
+            motion = prompts.openart_mentions(prompts.motion_prompt(sh, b, engine), sh, b)
+            references = []
+            if mode == "element2video":
+                references, motion = element_references(s, sid, sh, b, model, motion)
+                job.say(f"{sh['id']}: element video from {len(references)} reference image(s) "
+                        f"({', '.join(label for _p, label in references)}).")
             for _ in range(n_takes):
                 job.check()
+                pending = (store.find_shot(store.get_episode(sid, eid), sh["id"])["takes"].get("openart_pending") or {})
+                resume = pending.get("history_id") if pending.get("model") == model and pending.get("mode") == mode else ""
                 try:
-                    generator = openart_mcp.generate if engine == "openart_mcp" else openart.generate
-                    motion = prompts.openart_mentions(prompts.motion_prompt(sh, b, engine), sh, b)
-                    path, elapsed, model = generator(
-                        job, first, motion, model, seconds,
-                        b["style"].get("aspect") or "16:9", out_dir)
+                    if engine == "openart_mcp":
+                        path, elapsed, model = openart_mcp.generate(
+                            job, first, motion, model, seconds, b["style"].get("aspect") or "16:9", out_dir,
+                            mode=mode, references=references, resume_history_id=resume,
+                            on_submit=lambda hid, sid_=sh["id"], m=model: _set_openart_pending(
+                                sid, eid, sid_, {"history_id": hid, "model": m, "mode": mode, "created": store.now(),
+                                                 "seconds": seconds, "first_frame": store.rel(first) if first else "",
+                                                 "references": [store.rel(p) for p, _l in references]}))
+                    else:
+                        path, elapsed, model = openart.generate(job, first, motion, model, seconds,
+                                                                b["style"].get("aspect") or "16:9", out_dir)
                     info = media.probe(s["ffprobe"], path)
                     frames = max(1, round(info["duration"] * info["fps"]))
-                    item = {"file": store.rel(path), "engine": engine, "model": model,
+                    check = take_identity_check(s, path, sh, b, info["duration"])
+                    item = {"file": store.rel(path), "engine": engine, "model": model, "mode": mode,
                             "seed": None, "frames": frames, "seconds": round(info["duration"], 2),
-                            "render_s": round(elapsed), "flags": media.qc_video(path, seconds, info["duration"]),
-                            "first_frame": store.rel(first), "sig": store.bible_signature(b, sh),
+                            "render_s": round(elapsed),
+                            "flags": media.qc_video(path, seconds, info["duration"]) + identity_flags(check),
+                            "first_frame": store.rel(first) if first else "",
+                            "references": [store.rel(p) for p, _l in references],
+                            "identity": ({k: check.get(k) for k in ("identity_match", "identity_similarity", "critical")}
+                                         if check else None),
+                            "sig": store.bible_signature(b, sh),
                             "created": store.now(), "credit_estimate": approved_line["credits_per_generation"]}
-                    store.update_episode(sid, eid, lambda ep, sid_=sh["id"], item_=item:
-                                         store.find_shot(ep, sid_)["takes"]["items"].append(item_))
+
+                    def add(ep, sid_=sh["id"], item_=item):
+                        takes_ = store.find_shot(ep, sid_)["takes"]
+                        takes_["items"].append(item_)
+                        takes_.pop("openart_pending", None)
+                    store.update_episode(sid, eid, add)
                     openart.finish_generation(openart_approval, approved_line, sid, eid, sh["id"], "complete")
-                    job.say(f"{sh['id']}: video saved in Takes → Take library ({store.rel(path)}).")
+                    job.say(f"{sh['id']}: video saved in Takes → Take library ({store.rel(path)})"
+                            + (f"; ⚠ {'; '.join(identity_flags(check))}" if identity_flags(check) else "") + ".")
                 except BaseException:
                     openart.finish_generation(openart_approval, approved_line, sid, eid, sh["id"], "uncertain")
                     raise

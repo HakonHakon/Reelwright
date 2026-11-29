@@ -18,7 +18,7 @@ from fastapi.staticfiles import StaticFiles
 from PIL import Image
 
 from . import comfy as comfy_mod
-from . import assistant, beats, blocking, chatgpt_plan, claude_bridge, cloud, dialogue, higgsfield, jobs, llm, media, planner, prompts, store, providers, timeline, voices, openart, openart_mcp, openart_images
+from . import assistant, beats, elements, blocking, chatgpt_plan, claude_bridge, cloud, dialogue, higgsfield, jobs, llm, media, planner, prompts, store, providers, timeline, voices, openart, openart_mcp, openart_images
 from . import settings as settings_mod
 from . import shotparser_import
 
@@ -32,7 +32,7 @@ EDITABLE_SHOT_FIELDS = {
     "sound", "action_seconds", "duration_s", "duration_locked", "start_mode", "frame_source", "engine",
     "video_model", "image_prompt_extra", "motion_prompt_extra", "image_prompt_override", "motion_prompt_override", "notes",
     "cover", "cutaway", "cue_line", "frame_from", "post_sync", "face",
-    "first_frame", "screen_text", "source_analysis", "source_video_props",
+    "first_frame", "screen_text", "source_analysis", "source_video_props", "video_mode", "min_seconds",
 }
 
 
@@ -983,6 +983,7 @@ def char_create(sid: str, body: dict = Body(...)):
 @app.put("/api/s/{sid}/characters/{cid}")
 def char_put(sid: str, cid: str, body: dict = Body(...)):
     cur = store.get_character(sid, cid) or _404("character")
+    _guard(lambda: elements.guard_identity("character", cur, body))
     keep = {k: cur.get(k) for k in ("id", "refs", "sheet", "version")}
     merged = {**cur, **body, **keep, "draft": False}
     image_lora = merged.get("image_lora") or {}
@@ -1015,6 +1016,7 @@ async def char_upload(sid: str, cid: str, kind: str = Form("ref"), file: UploadF
         c["voice"]["designed"] = False
         c["voice"].pop("profile", None)
         return store.save_character(sid, c, bump=True)
+    _guard(lambda: elements.guard_identity("character", c, what="adding a reference photo"))
     p = await _save_upload(file, os.path.join(store.char_dir(sid, cid), "refs"))
     c["refs"] = (c.get("refs") or []) + [store.rel(p)]
     return store.save_character(sid, c, bump=False)
@@ -1024,6 +1026,7 @@ async def char_upload(sid: str, cid: str, kind: str = Form("ref"), file: UploadF
 def char_refs(sid: str, cid: str, body: dict = Body(...)):
     """{add: file} copies a sheet image into refs; {remove: file} drops it."""
     c = store.get_character(sid, cid) or _404("character")
+    _guard(lambda: elements.guard_identity("character", c, what="changing its references"))
     refs = c.get("refs") or []
     if body.get("add") and body["add"] not in refs:
         refs.append(body["add"])
@@ -1149,6 +1152,7 @@ def loc_create(sid: str, body: dict = Body(...)):
 @app.put("/api/s/{sid}/locations/{lid}")
 def loc_put(sid: str, lid: str, body: dict = Body(...)):
     cur = store.get_location(sid, lid) or _404("location")
+    _guard(lambda: elements.guard_identity("location", cur, body))
     keep = {k: cur.get(k) for k in ("id", "plates", "candidates", "version")}
     return store.save_location(sid, {**cur, **body, **keep, "draft": False}, bump=True)
 
@@ -1226,8 +1230,35 @@ def loc_describe_reference(sid: str, lid: str):
 @app.post("/api/s/{sid}/locations/{lid}/approve")
 def loc_approve(sid: str, lid: str, body: dict = Body(...)):
     loc = store.get_location(sid, lid) or _404("location")
+    _guard(lambda: elements.guard_identity("location", loc, what="approving a new plate"))
     loc.setdefault("plates", {})[body.get("variant") or "day"] = body["file"]
     return store.save_location(sid, loc, bump=False)
+
+
+def _guard(check):
+    try:
+        check()
+    except elements.Locked as exc:
+        raise HTTPException(409, str(exc)) from None
+
+
+@app.get("/api/s/{sid}/e/{eid}/elements")
+def ep_elements(sid: str, eid: str):
+    """Readiness of the characters, outfits and locations this episode's shots use."""
+    _ep(sid, eid)
+    return elements.episode_elements(sid, eid)
+
+
+@app.post("/api/s/{sid}/elements/lock")
+def element_lock(sid: str, body: dict = Body(...)):
+    """{kind: character|location, id, locked}: a locked element keeps its identity until it is unlocked."""
+    try:
+        return elements.set_locked(sid, str(body.get("kind") or ""), str(body.get("id") or ""),
+                                   bool(body.get("locked", True)))
+    except KeyError as exc:
+        raise HTTPException(404, f"Unknown {exc.args[0]}") from None
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from None
 
 
 # ── episodes ────────────────────────────────────────────────────────────
@@ -1518,6 +1549,8 @@ def ep_shots(sid: str, eid: str, body: list = Body(...)):
             providers.validate_model(inc.get("engine") or b["style"].get("default_engine") or "ltx", inc.get("video_model") or "")
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
+        if inc.get("video_mode", "auto") not in jobs.VIDEO_MODES:
+            raise HTTPException(400, f"{inc.get('id') or 'Shot'}: video mode must be one of {', '.join(jobs.VIDEO_MODES)}.")
         merged = {**current.get(inc.get("id") or inc.get("_copy_of"), {}), **inc}
         errors = blocking.validate(merged, b)
         if errors:
@@ -1952,8 +1985,14 @@ def _openart_take_lines(sid: str, eid: str, body: dict, require_frames: bool = T
         if not model:
             raise ValueError(f"Choose an OpenArt video model for {shot['id']} in Takes before requesting a quote.")
         providers.validate_model(engine, model)
+        mode = jobs.video_mode(episode, shot, bible, engine, model)
         chained = jobs.is_chained(episode, shot)
-        if chained:
+        if mode == "element2video":
+            if not any(elements.character_refs(c) for c, _ in prompts.characters_in(shot, bible)) \
+                    and not jobs._element_plate(bible, shot):
+                raise ValueError(f"{shot['id']} has no character photo or location plate to build an element video from.")
+            has_frame = True
+        elif chained:
             previous = jobs._prev_shot(episode, shot)
             take = jobs._selected_take(previous) if previous else None
             frame_path = store.abs_media(take["file"]) if take else ""
@@ -1978,18 +2017,19 @@ def _openart_take_lines(sid: str, eid: str, body: dict, require_frames: bool = T
         seconds = max(1, min(30, int(round(float(shot.get("duration_s") or 5)))))
         aspect = bible["style"].get("aspect") or "16:9"
         if engine == "openart_mcp":
-            params = openart_mcp.quote_params(model, seconds, aspect)
+            params = openart_mcp.quote_params(model, seconds, aspect, mode)
             seconds = int(params.get("duration", seconds))
-            quote_key = (engine, model, seconds, aspect)
+            quote_key = (engine, model, seconds, aspect, mode)
             quote = model_quotes.get(quote_key)
             if quote is None:
-                quote = model_quotes[quote_key] = openart_mcp.model_quote(model, params)
+                quote = model_quotes[quote_key] = openart_mcp.model_quote(model, params, mode)
         else:
             quote_key = (engine, model)
             quote = model_quotes.get(quote_key)
             if quote is None:
                 quote = model_quotes[quote_key] = openart.model_quote(model)
         lines.append({"engine": engine, "shot_id": shot["id"], "model": model,
+                      **({"mode": mode} if engine == "openart_mcp" else {}),
                       "credits_per_generation": quote["credits_per_generation"],
                       "balance": quote.get("balance"), "seconds": seconds, "aspect": aspect})
         if shot["id"] in todo_ids:

@@ -473,18 +473,92 @@ def _upload_frame(job, client: OpenArtMCP, path: str, purpose: str = "create-vid
     raise OpenArtMCPError("OpenArt MCP did not accept the first-frame upload in time.")
 
 
-def _schema_for(model: str) -> tuple[dict, dict]:
-    form = _payload(_mcp_client().call_tool("openart_model_form_get", {"model": model, "mode": "image2video"}))
+_REF_CACHE_TTL = 30 * 24 * 3600
+_ref_cache_lock = threading.Lock()
+
+
+def _ref_cache_path() -> str:
+    return os.path.join(settings.DATA_ROOT, "openart_ref_cache.json")
+
+
+def _ref_cache_read() -> dict:
+    try:
+        with open(_ref_cache_path(), encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def reference(job, client: "OpenArtMCP", path: str, purpose: str = "create-video", label: str = "") -> dict:
+    """An OpenArt visual reference for a local image, uploaded once per image content and reused afterwards
+    (character photos and plates go into every shot; re-uploading them each time was slow and redundant)."""
+    with open(path, "rb") as f:
+        key = hashlib.sha256(f.read()).hexdigest() + ":" + purpose
+    label = label or "Reelwright reference"
+    with _ref_cache_lock:
+        hit = _ref_cache_read().get(key)
+    if hit and time.time() - float(hit.get("created") or 0) < _REF_CACHE_TTL and isinstance(hit.get("reference"), dict):
+        return {**hit["reference"], "label": label}
+    ref = _upload_frame(job, client, path, purpose=purpose, label=label)
+    with _ref_cache_lock:
+        data = _ref_cache_read()
+        now = time.time()
+        data = {k: v for k, v in data.items() if now - float(v.get("created") or 0) < _REF_CACHE_TTL}
+        data[key] = {"reference": ref, "created": now, "file": os.path.basename(path)}
+        tmp = _ref_cache_path() + "." + uuid.uuid4().hex + ".tmp"
+        os.makedirs(os.path.dirname(tmp), exist_ok=True)
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(data, f)
+        os.replace(tmp, _ref_cache_path())
+    return ref
+
+
+VIDEO_MODES = ("image2video", "element2video")
+
+
+def _form_properties(schema: dict, needed: str) -> dict:
+    """Properties of a model form; some forms are an anyOf of variants, so take the one that has the input."""
+    if schema.get("properties"):
+        return schema["properties"]
+    for variant in schema.get("anyOf") or schema.get("oneOf") or []:
+        if isinstance(variant, dict) and needed in (variant.get("properties") or {}):
+            return variant["properties"]
+    return {}
+
+
+def _schema_for(model: str, mode: str = "image2video") -> tuple[dict, dict]:
+    if mode not in VIDEO_MODES:
+        raise OpenArtMCPError(f"Unknown OpenArt video mode: {mode}.")
+    needed = "startFrame" if mode == "image2video" else "visualReferences"
+    form = _payload(_mcp_client().call_tool("openart_model_form_get", {"model": model, "mode": mode}))
     schema = form.get("jsonSchema") or {}
-    props = schema.get("properties") or {}
-    if "startFrame" not in props:
-        raise OpenArtMCPError(f"{model} does not expose a first-frame input through OpenArt MCP.")
+    props = _form_properties(schema, needed)
+    if needed not in props:
+        raise OpenArtMCPError(f"{model} does not expose {'a first-frame' if mode == 'image2video' else 'a reference-image'} "
+                              "input through OpenArt MCP.")
     return props, schema
 
 
+def video_modes(model: str) -> list[str]:
+    """The Reelwright-usable video modes this model offers (image2video, element2video)."""
+    for item in video_models():
+        if item["id"] == model:
+            return [m.get("mode") if isinstance(m, dict) else m for m in item.get("modes") or []
+                    if (m.get("mode") if isinstance(m, dict) else m) in VIDEO_MODES]
+    return []
+
+
+def max_references(model: str) -> int:
+    props, _ = _schema_for(model, "element2video")
+    return max(1, int(props["visualReferences"].get("maxItems") or 4))
+
+
 def _config_params(props: dict, seconds: int, aspect: str) -> dict:
-    params = {}
-    if "duration" in props:
+    # Fixed settings (Veo's element mode, an 8 s duration) must be sent as the form states them.
+    params = {key: spec["const"] for key, spec in props.items()
+              if isinstance(spec, dict) and "const" in spec and key not in {"prompt", "startFrame", "visualReferences"}}
+    if "duration" in props and "const" not in props["duration"]:
         rule = props["duration"]
         choices = rule.get("enum") or []
         value = int(round(seconds))
@@ -514,9 +588,9 @@ def _config_params(props: dict, seconds: int, aspect: str) -> dict:
     return params
 
 
-def quote_params(model: str, seconds: int, aspect: str) -> dict:
+def quote_params(model: str, seconds: int, aspect: str, mode: str = "image2video") -> dict:
     """Build only billable settings for a free price quote; never send shot content."""
-    props, _ = _schema_for(model)
+    props, _ = _schema_for(model, mode)
     return _config_params(props, seconds, aspect)
 
 
@@ -524,6 +598,14 @@ def generation_params(model: str, prompt: str, first_frame: dict, seconds: int, 
     props, _ = _schema_for(model)
     params = _config_params(props, seconds, aspect)
     params.update({"prompt": prompt, "startFrame": first_frame})
+    return params
+
+
+def element_params(model: str, prompt: str, references: list[dict], seconds: int, aspect: str) -> dict:
+    props, _ = _schema_for(model, "element2video")
+    limit = int(props["visualReferences"].get("maxItems") or len(references) or 1)
+    params = _config_params(props, seconds, aspect)
+    params.update({"prompt": prompt, "visualReferences": references[:limit]})
     return params
 
 
@@ -615,8 +697,7 @@ def generate_images(job, prompt: str, model: str, mode: str, count: int, aspect:
     for index, path in enumerate([p for p in (refs or []) if os.path.isfile(p)][:8], 1):
         label = (ref_labels[index - 1] if ref_labels and index <= len(ref_labels)
                  else f"Reference image {index}")
-        reference = _upload_frame(job, client, path, purpose="create-image", label=str(label))
-        reference_urls.append(reference)
+        reference_urls.append(reference(job, client, path, purpose="create-image", label=str(label)))
     outputs = []
     for index in range(max(1, int(count))):
         job.check()
@@ -662,23 +743,42 @@ def generate_images(job, prompt: str, model: str, mode: str, count: int, aspect:
 
 
 def generate(job, first_frame: str, prompt: str, model: str, seconds: float, aspect: str,
-             out_dir: str) -> tuple[str, float, str]:
-    """Submit and collect one approved image-to-video generation through OpenArt MCP."""
+             out_dir: str, mode: str = "image2video", references: list[tuple[str, str]] | None = None,
+             on_submit=None, resume_history_id: str = "") -> tuple[str, float, str]:
+    """Submit and collect one approved generation through OpenArt MCP.
+
+    mode "image2video" starts from first_frame; "element2video" gives the model the labelled reference images
+    (references: [(local path, label)], e.g. each character's photo and the location plate) instead of a frame.
+    on_submit(history_id) is called as soon as OpenArt accepts the job, so a restart can resume it;
+    resume_history_id collects an already submitted generation instead of paying for a new one."""
     client = _mcp_client()
     if model not in {item["id"] for item in video_models()}:
         raise OpenArtMCPError("That OpenArt MCP model is no longer available. Refresh models and request new approval.")
-    first_frame_reference = _upload_frame(job, client, first_frame)
-    params = generation_params(model, prompt, first_frame_reference, int(round(seconds or 5)), aspect or "16:9")
     os.makedirs(out_dir, exist_ok=True)
     started = time.monotonic()
-    job.check()
-    job.activity(f"OpenArt MCP: submitting {model} video generation ({seconds}s)…")
-    submitted = _payload(client.call_tool("openart_generate_video", {
-        "model": model, "mode": "image2video", "params": params,
-    }))
-    history_id = submitted.get("historyId")
-    if not history_id:
-        raise OpenArtMCPError("OpenArt MCP did not return a generation id.")
+    if resume_history_id:
+        history_id = resume_history_id
+        job.activity(f"OpenArt MCP: resuming generation {history_id[:12]} (already paid for)…")
+        submitted = _payload(client.call_tool("openart_creation_get", {"historyId": history_id}))
+    else:
+        if mode == "element2video":
+            if not references:
+                raise OpenArtMCPError("An element video needs at least one reference image.")
+            refs = [reference(job, client, path, purpose="create-video", label=label) for path, label in references]
+            params = element_params(model, prompt, refs, int(round(seconds or 5)), aspect or "16:9")
+        else:
+            first_frame_reference = reference(job, client, first_frame, label="Reelwright approved first frame")
+            params = generation_params(model, prompt, first_frame_reference, int(round(seconds or 5)), aspect or "16:9")
+        job.check()
+        job.activity(f"OpenArt MCP: submitting {model} {mode} generation ({seconds}s)…")
+        submitted = _payload(client.call_tool("openart_generate_video", {
+            "model": model, "mode": mode, "params": params,
+        }))
+        history_id = submitted.get("historyId")
+        if not history_id:
+            raise OpenArtMCPError("OpenArt MCP did not return a generation id.")
+        if on_submit:
+            on_submit(str(history_id))
     job.activity(f"OpenArt MCP: generation {str(history_id)[:12]} submitted; waiting for video…")
     deadline = time.monotonic() + 30 * 60
     result = submitted

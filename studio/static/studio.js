@@ -791,6 +791,20 @@ const sourceSelect = (id, value, allowInherit = true) => {
 };
 
 // ── character ───────────────────────────────────────────────────────────
+// Lock toggle for an element's identity (see studio/elements.py); clicking re-renders the page.
+function lockChip(kind, item) {
+  return `<button class="small" data-element-lock="${kind}:${esc(item.id)}" data-locked="${item.locked ? 1 : 0}">${item.locked ? "🔒 Locked" : "🔓 Lock identity"}</button>`;
+}
+document.addEventListener("click", async (event) => {
+  const b = event.target.closest?.("[data-element-lock]");
+  if (!b) return;
+  const [kind, id] = b.dataset.elementLock.split(":");
+  const sid = (location.hash.match(/^#\/s\/([^/]+)/) || [])[1];
+  try { await POST(`/api/s/${sid}/elements/lock`, { kind, id, locked: b.dataset.locked !== "1" }); }
+  catch (error) { toast(String(error.message || error), true); return; }
+  if (typeof route === "function") route(); else location.reload();
+});
+
 async function viewCharacter(view, sid, cid) {
   const d = await getSeries(sid);
   const c = d.bible.characters[cid];
@@ -798,7 +812,8 @@ async function viewCharacter(view, sid, cid) {
   crumbs([[d.series.name, `#/s/${sid}`], [c.name, null]]);
   view.innerHTML = `
     <div class="page-head">${charThumb(c) ? `<img class="thumb square" src="${charThumb(c)}" data-zoom="${charThumb(c)}" style="width:72px;height:72px;border-radius:50%">` : ""}
-      <div><h1>${esc(c.name)}</h1><div class="row sub"><span class="chip">v${c.version}</span><span class="chip ${c.image_lora?.name ? "accent" : ""}">${c.image_lora?.name ? "LoRA set" : "no LoRA"}</span><span class="chip">${(c.refs || []).length} reference photos</span></div></div></div>
+      <div><h1>${esc(c.name)}</h1><div class="row sub"><span class="chip">v${c.version}</span><span class="chip ${c.image_lora?.name ? "accent" : ""}">${c.image_lora?.name ? "LoRA set" : "no LoRA"}</span><span class="chip">${(c.refs || []).length} reference photos</span>${lockChip("character", c)}</div></div></div>
+    ${c.locked ? `<div class="notice">Locked: its photos, appearance and outfits are this character's approved identity. Unlock to change them.</div>` : ""}
     ${c.draft ? `<div class="notice">Drafted from the story - review the description, pick a LoRA, then save.</div>` : ""}
     <div class="card form-grid">
       <h3 class="form-sec full">Identity</h3>
@@ -933,7 +948,8 @@ async function viewLocation(view, sid, lid) {
   crumbs([[d.series.name, `#/s/${sid}`], [l.name, null]]);
   const variants = Object.keys(l.variants || { day: "" });
   view.innerHTML = `
-    <div class="page-head"><div><h1>${esc(l.name)}</h1><div class="row sub"><span class="chip">v${l.version}</span><span class="chip">${Object.keys(l.plates || {}).length} approved plates</span></div></div></div>
+    <div class="page-head"><div><h1>${esc(l.name)}</h1><div class="row sub"><span class="chip">v${l.version}</span><span class="chip">${Object.keys(l.plates || {}).length} approved plates</span>${lockChip("location", l)}</div></div></div>
+    ${l.locked ? `<div class="notice">Locked: its description and approved plates are fixed. Unlock to change them.</div>` : ""}
     <div class="card form-grid">
       <div><label>Name</label><input id="f-name" value="${esc(l.name)}"></div>
       <div><label>Colour palette</label><input id="f-pal" value="${esc(l.palette)}"></div>

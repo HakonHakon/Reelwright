@@ -120,6 +120,15 @@ def last_frame(ffmpeg: str, video: str, dst: str) -> str:
     return dst
 
 
+def frame_at(ffmpeg: str, video: str, dst: str, seconds: float) -> str:
+    """One still at `seconds` into the video (used to check a take's faces against the character references)."""
+    os.makedirs(os.path.dirname(dst), exist_ok=True)
+    _run([ffmpeg, "-y", "-ss", f"{max(0.0, seconds):.2f}", "-i", video, "-frames:v", "1", "-update", "1", dst])
+    if not os.path.exists(dst):
+        raise MediaError(f"could not extract a frame of {video} at {seconds:.2f}s")
+    return dst
+
+
 # ── QC ──────────────────────────────────────────────────────────────────
 
 def qc_video(path: str, expected_seconds: float, actual_seconds: float) -> list[str]:

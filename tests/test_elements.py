@@ -1,0 +1,70 @@
+"""Elements: readiness of the references an episode uses, identity locks, and the OpenArt upload cache."""
+from fastapi.testclient import TestClient
+from PIL import Image
+
+from studio import elements, openart_mcp, planner, settings, store
+from studio.app import app
+
+
+def _png(path):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    Image.new("RGB", (8, 8), "red").save(path)
+    return path
+
+
+def setup(tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "DATA_ROOT", str(tmp_path))
+    monkeypatch.setattr(settings, "SETTINGS_PATH", str(tmp_path / "settings.json"))
+    sid = store.create_series("Chemistry")["id"]
+    maryam = store.save_character(sid, store.new_character("Maryam", appearance="dark hair"), bump=False)
+    store.save_character(sid, store.new_character("Hakon", appearance="glasses"), bump=False)
+    store.save_location(sid, store.new_location("Apartment", variants={"day": ""}), bump=False)
+    photo = _png(tmp_path / "series" / sid / "bible" / "characters" / "maryam" / "refs" / "a.png")
+    maryam["refs"] = [store.rel(str(photo))]
+    store.save_character(sid, maryam, bump=False)
+    eid = store.create_episode(sid, "Pilot")["id"]
+
+    def shots(ep):
+        ep["shots"] = [planner.new_shot(id="S01_SH01", scene_id="S01", location_id="apartment", time_of_day="day",
+                                        characters=[{"id": "maryam", "outfit": "default"},
+                                                    {"id": "hakon", "outfit": "default"}]),
+                       planner.new_shot(id="S01_SH02", scene_id="S01", location_id="rooftop",
+                                        characters=[{"id": "maryam", "outfit": "default"}])]
+    store.update_episode(sid, eid, shots)
+    return sid, eid
+
+
+def test_readiness_lists_missing_references(tmp_path, monkeypatch):
+    sid, eid = setup(tmp_path, monkeypatch)
+    data = elements.episode_elements(sid, eid)
+    rows = {r["id"]: r for r in data["elements"]}
+    assert rows["maryam"]["ready"] and rows["maryam"]["shots"] == 2
+    assert not rows["hakon"]["ready"] and "no approved photo" in rows["hakon"]["issues"][0]
+    assert not rows["apartment"]["ready"] and "no approved plate" in rows["apartment"]["issues"][0]
+    assert data["unknown"] == ["location rooftop"] and not data["ok"]
+
+
+def test_locked_identity_cannot_change_until_unlocked(tmp_path, monkeypatch):
+    sid, eid = setup(tmp_path, monkeypatch)
+    client = TestClient(app, client=("127.0.0.1", 43210))
+    assert client.post(f"/api/s/{sid}/elements/lock", json={"kind": "character", "id": "maryam", "locked": True}).json()["locked"]
+    response = client.put(f"/api/s/{sid}/characters/maryam", json={"appearance": "blonde hair"})
+    assert response.status_code == 409 and "locked" in response.json()["detail"]
+    assert client.put(f"/api/s/{sid}/characters/maryam", json={"acting_notes": "calm"}).status_code == 200
+    assert client.post(f"/api/s/{sid}/characters/maryam/refs", json={"remove": "x"}).status_code == 409
+    unlocked = client.put(f"/api/s/{sid}/characters/maryam", json={"appearance": "blonde hair", "locked": False})
+    assert unlocked.status_code == 200 and unlocked.json()["appearance"] == "blonde hair"
+    assert client.get(f"/api/s/{sid}/e/{eid}/elements").json()["total"] == 3
+
+
+def test_openart_reference_uploads_each_image_once(tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "DATA_ROOT", str(tmp_path))
+    image = _png(tmp_path / "ref.png")
+    calls = []
+    monkeypatch.setattr(openart_mcp, "_upload_frame",
+                        lambda job, client, path, purpose="", label="": calls.append(path) or {"url": "https://x/1", "label": label})
+    first = openart_mcp.reference(None, None, str(image), label="@Maryam character reference")
+    again = openart_mcp.reference(None, None, str(image), label="Image 2")
+    assert len(calls) == 1 and first["url"] == again["url"] and again["label"] == "Image 2"
+    openart_mcp.reference(None, None, str(image), purpose="create-image")      # another purpose is another asset
+    assert len(calls) == 2

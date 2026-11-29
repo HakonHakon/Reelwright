@@ -21,6 +21,35 @@ function planNotices(e) {
   return items.length ? `<div class="notice" role="status">${items.map(x => `<div>⚠ ${x}</div>`).join("")}</div>` : "";
 }
 
+// Elements: the characters and locations this episode uses, whether the image models have a reference for each,
+// and a lock that keeps an approved identity from changing.
+async function paintElements(host, ctx) {
+  if (!host) return;
+  let data;
+  try { data = await GET(`${ctx.base}/elements`); } catch { host.innerHTML = ""; return; }
+  if (!data.total && !data.unknown.length) { host.innerHTML = ""; return; }
+  const wasOpen = host.querySelector("details")?.open ?? !data.ok;
+  const row = (x) => {
+    const link = `#/s/${ctx.sid}/${x.kind === "character" ? "c" : "l"}/${encodeURIComponent(x.id)}`;
+    const meta = x.kind === "character" ? `${pl(x.refs, "photo")} · outfits: ${esc(x.outfits.join(", "))}` : `${pl(x.plates, "plate")}${x.times.length ? " · " + esc(x.times.join(", ")) : ""}`;
+    return `<div class="row small el-row">${x.thumb ? `<img src="${media(x.thumb)}" alt="" style="width:36px;height:36px;object-fit:cover;border-radius:6px">` : `<span style="width:36px;text-align:center">${x.kind === "character" ? "👤" : "🏠"}</span>`}
+      <span class="grow"><a href="${link}"><b>${esc(x.name)}</b></a> <span class="muted">${x.kind} · ${pl(x.shots, "shot")} · ${meta}</span>
+      ${x.issues.length ? `<br><span style="color:var(--warn,#b45309)">⚠ ${x.issues.map(esc).join("; ")}</span>` : ""}</span>
+      <span class="chip ${x.ready ? "good" : "accent"}">${x.ready ? "ready" : "needs work"}</span>
+      <button class="small" data-lock="${esc(x.kind)}:${esc(x.id)}" data-locked="${x.locked ? 1 : 0}" title="${x.locked ? "Unlock to change its photos, appearance or plates" : "Lock this identity so nothing changes it"}">${x.locked ? "🔒 Locked" : "🔓 Lock"}</button></div>`;
+  };
+  host.innerHTML = `<details class="card" ${wasOpen ? "open" : ""}><summary><b>Elements</b> <span class="chip ${data.ok ? "good" : "accent"}">${data.ready}/${data.total} ready</span>
+    <span class="muted small">Characters and locations are kept consistent by their reference images.</span></summary>
+    ${data.unknown.length ? `<div class="notice small">Shots name elements the bible lacks: ${esc(data.unknown.join(", "))}.</div>` : ""}
+    ${data.elements.map(row).join("")}</details>`;
+  host.querySelectorAll("[data-lock]").forEach((b) => b.onclick = async () => {
+    const [kind, id] = b.dataset.lock.split(":");
+    try { await POST(`/api/s/${ctx.sid}/elements/lock`, { kind, id, locked: b.dataset.locked !== "1" }); }
+    catch (error) { toast(String(error.message || error), true); }
+    paintElements(host, ctx);
+  });
+}
+
 async function viewEpisode(view, sid, eid, tab) {
   const [d, e] = await Promise.all([getSeries(sid), GET(`/api/s/${sid}/e/${eid}`)]);
   const ctx = { sid, eid, d, e, base: `/api/s/${sid}/e/${eid}`, chars: d.bible.characters, locs: d.bible.locations };
@@ -34,8 +63,10 @@ async function viewEpisode(view, sid, eid, tab) {
     <div class="page-head"><div class="grow"><h1>${esc(e.title)}</h1>
       <div class="row sub"><span class="chip">${e.shots.length} shots</span><span class="chip">runtime ${fmtSec(e._runtime)}</span><span class="chip">est. render ${fmtSec(e._estimate_s)} at ${e._settings.takes_per_shot} takes/shot</span><span class="chip ${nDone === 6 ? "good" : "accent"}">${nDone}/6 stages done</span></div></div></div>
     ${planNotices(e)}
+    <div id="ep-elements"></div>
     <nav class="tabs" aria-label="Episode stages">${TABS.map(([k, label, gate, short], i) => `<a href="#/s/${sid}/e/${eid}/${k}" class="${k === tab ? "on" : ""} ${done[k] ? "done" : ""}" ${k === tab ? 'aria-current="page"' : ""}><span class="n">${done[k] ? ic("check") : i + 1}</span><span class="tl">${label.replace(/^\d+\.\s*/, "")}</span><span class="ts">${short}</span>${gate && g[gate] ? `<span class="gate chip good">approved</span>` : ""}</a>`).join("")}</nav>
     <div class="progress"><div style="width:${Math.round((nDone / 6) * 100)}%"></div></div>`;
+    paintElements($("#ep-elements"), ctx);
     pageMenu($("#ep-head"), [["Clone episode…", () => cloneEpisode(sid, eid, e.title)], ["Delete episode…", async () => {
       if (await ask(`Delete episode ${ctx.e.title}? Files are kept in a .deleted folder.`, "Delete", true)) {
         await api("DELETE", ctx.base); location.hash = `#/s/${sid}`;
@@ -483,6 +514,7 @@ async function tabShots(el, ctx) {
             ${f("Start", sel("start_mode", i, sh.start_mode, ["new", "punch_in", "reuse", "chain"], ["New frame (master)", "Punch-in from scene master", "Reuse master angle", "Chain: last frame of prev take"]))}
             ${f("Frame source", sel("frame_source", i, sh.frame_source, frameSourceValues(sh.frame_source), frameSourceValues(sh.frame_source).map((v) => v ? sourceLabel(v) : "Inherit (" + sourceLabel(sh._source) + ")")))}
             ${f("Video engine", sel("engine", i, sh.engine, ["", ...VIDEO_ENGINES], ["Project default", ...VIDEO_ENGINES.map(x => ENGINE_NAMES[x])]))}
+            ${(sh.engine || "") === "openart_mcp" ? f("OpenArt video starts from", sel("video_mode", i, sh.video_mode || "auto", ["auto", "image2video", "element2video"], ["Auto: approved frame, else references", "The approved first frame", "Character & location references"])) : ""}
             ${f("Speaking face · InfiniteTalk", sel("face", i, typeof sh.face === "string" ? sh.face : "", ["", ...(sh.characters || []).map(ch => ch.id)], ["Auto (one speaker)", ...(sh.characters || []).map(ch => charName(ctx, ch.id))]))}
           </div>
           <details class="sr-blocking"><summary>First-frame blocking${sh.first_frame ? " · planned" : " · legacy prompt"}</summary>

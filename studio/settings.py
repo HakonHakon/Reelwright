@@ -126,7 +126,15 @@ DEFAULTS = {
         "width": 848,
         "height": 480,
         "fps": 16,
-        "steps": 4,
+        # 6 steps on one schedule: 0-2 high-noise WITHOUT the speed LoRA at cfg motion_cfg (it lays out the motion;
+        # the 4-step distill alone gives slow, small movement), 2-3 high-noise with it, 3-6 low-noise with it.
+        "steps": 6,
+        "motion_steps": 2,
+        "motion_cfg": 2.0,          # 3.5 smeared limbs and made Wan repaint clothes from the prompt (A/B, 2026-11-30)
+        "high_steps_end": 3,
+        "high_lora_scale": 1.0,     # character LoRAs on the high-noise side (lower lost the faces in A/B tests)
+        "interpolate": 2,           # RIFE doubles 16 fps to 32 fps in ComfyUI; ffmpeg's minterpolate warped fast limbs
+        "interp_model": "rife_v4.26.safetensors",
         "shift": 5.0,
         "max_seconds": 5,
         "chain": True,              # a longer shot is built from chained clips (each segment's faces checked)

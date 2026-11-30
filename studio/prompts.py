@@ -400,17 +400,76 @@ def image_prompt(shot: dict, bible: dict, composition: bool = False,
     return prompt
 
 
-def motion_prompt(shot: dict, bible: dict, engine: str = "ltx") -> str:
-    """Video prompt. LTX gets dialogue and sound; Wan gets a short silent action prompt."""
+# ── Camera vs action ────────────────────────────────────────────────────
+# Planners (and pasted shot lists) often leave camera "static" and write the move into the action ("He walks alone.
+# Slow dramatic tracking."). The video model then gets "camera: static" AND "tracking" and does neither well.
+
+TIMECODE = re.compile(r"^\s*\d{1,2}:\d{2}(?:[.,]\d+)?\s*[\u2013\u2014-]\s*\d{1,2}:\d{2}(?:[.,]\d+)?\s*[.:]?\s*")
+CAMERA_MOVE = re.compile(
+    r"\b(?:tracking|track(?:s|ing)? (?:with|alongside|behind)|push(?:es)?[- ]in|pull(?:s)?[- ](?:back|out)|dolly|dollies|"
+    r"pans?\b|panning|tilts? (?:up|down)|crane|handheld|orbit(?:s|ing)?|zoom(?:s|ing)? (?:in|out)|follow(?:s|ing)? (?:shot|camera)|"
+    r"camera (?:follows|tracks|moves|glides|circles|drifts|rises|pushes|pulls))", re.I)
+STATIC_CAMERA = {"", "static", "static camera", "locked", "locked-off", "locked off", "fixed", "still", "tripod"}
+STATIC_WORDS = re.compile(r"^\s*(?:static|locked(?:[- ]off)?|fixed|still|tripod)(?: camera| shot)?\b", re.I)
+
+
+def _sentences(text: str) -> list[str]:
+    return [x.strip() for x in re.split(r"(?<=[.!?])\s+", text.strip()) if x.strip()]
+
+
+def staged(shot: dict) -> dict:
+    """The shot with its camera move in `camera` and not contradicted: a camera move written into the action is moved
+    to the camera when the camera says static (or nothing); timecodes ("00:00-00:16.") are dropped from both."""
+    camera = TIMECODE.sub("", shot.get("camera") or "").strip()
+    action = TIMECODE.sub("", shot.get("action") or "").strip()
+    static = STATIC_WORDS.match(camera) or camera.lower().strip(" .") in STATIC_CAMERA
+    if static and not CAMERA_MOVE.search(camera):
+        moves = [x for x in _sentences(action) if CAMERA_MOVE.search(x) and len(x.split()) <= 12]
+        if moves:
+            rest = STATIC_WORDS.sub("", camera).strip(" ,.;")      # "static, eye level" keeps "eye level"
+            camera = ", ".join(x for x in (rest, " ".join(m.rstrip(".") for m in moves)) if x)
+            action = " ".join(x for x in _sentences(action) if x not in moves)
+    if camera == (shot.get("camera") or "") and action == (shot.get("action") or ""):
+        return shot
+    return {**shot, "camera": camera, "action": action}
+
+
+def segment_action(action: str, index: int, count: int) -> str:
+    """The part of a long action one chained segment plays. Every segment used to get the whole choreography, so each
+    one started it over from its first beat; now the beats are spread over the segments in order, and later segments
+    are told the movement is already under way."""
+    if count <= 1:
+        return action
+    parts = _sentences(action)
+    if len(parts) >= count:
+        lo, hi = round(index * len(parts) / count), round((index + 1) * len(parts) / count)
+        action = " ".join(parts[lo:hi])
+    if index:
+        action = "The movement is already under way and continues smoothly with the same rhythm and direction. " + action
+    return action
+
+
+def motion_prompt(shot: dict, bible: dict, engine: str = "ltx", segment: tuple[int, int] | None = None) -> str:
+    """Video prompt. LTX gets dialogue and sound; Wan gets a short silent action prompt. `segment` = (index, count)
+    for one piece of a chained Wan take."""
     if shot.get("motion_prompt_override"):
         return _resolve_source_tokens(shot["motion_prompt_override"], shot, bible)
+    shot = staged(shot)
+    if segment:
+        shot = {**shot, "action": segment_action(shot.get("action") or "", *segment)}
     style = bible["style"]
     loc = bible["locations"].get(shot.get("location_id") or "")
     chars = [_char_text(c, ch.get("outfit"), False) for c, ch in characters_in(shot, bible)]
     if engine == "wan":
         # a character's video LoRA (applied to Wan renders) answers to its trigger word, e.g. "s4m"
-        chars = [f"{_video_trigger(c)}, {t}" if _video_trigger(c) else t
-                 for (c, _), t in zip(characters_in(shot, bible), chars)]
+        # Image-to-video: the first frame already shows faces and clothes. Repeating the bible's appearance/outfit
+        # text made Wan (once its motion pass runs at a real CFG) repaint the wardrobe from the text mid-shot, so
+        # each person is only named, placed and given their LoRA trigger.
+        chars = []
+        for c, ch in characters_in(shot, bible):
+            where = POSITION_WORDS.get((ch.get("position") or "").lower(), "")
+            text = " ".join(x for x in (c.get("name") or c["id"], where) if x)
+            chars.append(f"{_video_trigger(c)}, {text}" if _video_trigger(c) else text)
         lines = [style.get("look", ""), "; ".join(chars), shot.get("action", ""),
                  f"Camera: {shot.get('camera', '')}" if shot.get("camera") else "",
                  shot.get("motion_prompt_extra", "")]
@@ -640,6 +699,7 @@ def location_plate_prompt(loc: dict, variant: str, bible: dict) -> str:
 
 def infinitetalk_sing_prompt(shot: dict, bible: dict) -> str:
     """InfiniteTalk driven by the song's isolated vocals: the face sings along with its window of the song."""
+    shot = staged(shot)
     return (f"{shot.get('framing', '')} shot, camera: {shot.get('camera') or 'static'}. {shot.get('action', '')} "
             "The person facing the camera sings along with the song, lips following the sung words, and keeps "
             "the lips closed in the pauses. Same place, same light, same face and clothes as the first frame. "
@@ -648,12 +708,13 @@ def infinitetalk_sing_prompt(shot: dict, bible: dict) -> str:
 
 def infinitetalk_prompt(shot: dict, bible: dict) -> str:
     """What the shot shows; the mouth comes from the audio, so no dialogue words (quoted words get painted as text)."""
+    shot = staged(shot)
     cast = characters_in(shot, bible)
     turns = []
     for character, _ in cast:
         name = character.get("name") or character["id"]
         if any(d.get("speaker") == character["id"] and (d.get("line") or "").strip()
-               for d in shot.get("dialogue") or []):
+               and not (d.get("voiceover") or shot.get("voiceover")) for d in shot.get("dialogue") or []):
             turns.append(name)
     if turns:
         mouth_direction = (f"The audible dialogue contains turns from {', '.join(turns)}. Each character speaks only "

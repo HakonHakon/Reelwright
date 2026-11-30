@@ -1932,6 +1932,7 @@ def _anchor_end(s, sh) -> bool:
     """Static close / punch-in shots: use the first frame as the end guide so LTX can't cut away."""
     if not (s.get("continuity") or {}).get("anchor_end", True):
         return False
+    sh = prompts.staged(sh)
     if any(w in (sh.get("camera") or "").lower() for w in MOVING_CAMERA):
         return False
     return sh.get("start_mode") == "punch_in" or (sh.get("framing") or "").lower() in prompts.CLOSE_FRAMINGS
@@ -2057,11 +2058,25 @@ LIKENESS_SAMPLES = (0.05, 0.5, 0.95)
 DRIFT_DROP = 0.25      # a face this much less like its references than at the start has turned into someone else
 
 
+def wan_interp(s, c) -> str | None:
+    """The RIFE model for doubling Wan's 16 fps in ComfyUI, when configured and installed (else None: the edit
+    falls back to ffmpeg)."""
+    name = s["wan"].get("interp_model") or ""
+    if int(s["wan"].get("interpolate", 1) or 1) < 2 or not name:
+        return None
+    try:
+        return name if name in c.options("FrameInterpolationModelLoader", "model_name") else None
+    except Exception:
+        return None
+
+
 def wan_chain(job, s, c, sh, b, first, seconds, seed, prefix, out_dir, eid):
     """A Wan take longer than one clip: segments of up to wan.max_seconds, each starting on the last frame of the
     one before. A segment that loses a face is re-rolled (local, free) so drift is not carried into the next one;
     the best attempt is kept. Returns (path, render seconds, frames)."""
     fps, seg_max = int(s["wan"]["fps"]), float(s["wan"]["max_seconds"])
+    interp = wan_interp(s, c)
+    out_fps = workflows.wan_output_fps(s, interp)
     n = max(1, math.ceil(seconds / seg_max - 0.15))
     lengths = [seconds / n] * n
     tries = 1 + int(s.get("likeness_rerolls", 2))
@@ -2074,8 +2089,9 @@ def wan_chain(job, s, c, sh, b, first, seconds, seed, prefix, out_dir, eid):
         for attempt in range(tries):
             job.check()
             name = c.upload(cur, f"studio_{eid}_{sh['id']}_seg{i}_{seed}.png")
-            wf = workflows.wan_i2v(s, prompts.motion_prompt(sh, b, "wan"), name, frames, seed + 7919 * i + 104729 * attempt,
-                                   prompts.video_loras(sh, b), f"{prefix}_seg")
+            wf = workflows.wan_i2v(s, prompts.motion_prompt(sh, b, "wan", segment=(i, n)), name, frames,
+                                   seed + 7919 * i + 104729 * attempt, prompts.video_loras(sh, b), f"{prefix}_seg",
+                                   interp_model=interp)
             res = c.run(wf, cancel=lambda: job.cancel_flag)
             if not res["videos"]:
                 raise RuntimeError("ComfyUI returned no video")
@@ -2109,7 +2125,7 @@ def wan_chain(job, s, c, sh, b, first, seconds, seed, prefix, out_dir, eid):
     normalised = []
     for k, part in enumerate(parts):            # one codec/timebase so the concat demuxer can copy
         dst = os.path.join(work, f"part{k}.mp4")
-        media._run([s["ffmpeg"], "-y", "-v", "error", "-i", part, "-an", "-r", str(fps), "-c:v", "libx264",
+        media._run([s["ffmpeg"], "-y", "-v", "error", "-i", part, "-an", "-r", str(out_fps), "-c:v", "libx264",
                     "-crf", "16", "-pix_fmt", "yuv420p", "-video_track_timescale", "16000", dst])
         normalised.append(dst)
     media.concat(s["ffmpeg"], normalised, path)
@@ -2243,6 +2259,13 @@ def job_takes(job, sid, eid, shot_ids=None, takes=None, force=False, engine_over
         e = store.get_episode(sid, eid)  # refresh: chained shots need the latest previous take
         sh = store.find_shot(e, sh["id"])
         engine = engine_override or sh.get("engine") or b["style"].get("default_engine") or "ltx"
+        if (not engine_override and engine in LIPSYNC_ENGINES
+                and not providers.needs_lipsync(sh, lip_sync_to_song=bool(song_file(e)))):
+            # Walking, dancing and voice-over shots planned before the routing fix still say InfiniteTalk; a
+            # talking-head model driven by silence gives stiff bodies and sliding feet, so they render with Wan.
+            job.say(f"{sh['id']}: no one speaks or sings on screen - rendering with {providers.MOTION_ENGINE} "
+                    f"instead of {engine} (lip-sync is only for faces that follow a voice)")
+            engine = providers.MOTION_ENGINE
         if last_engine and engine != last_engine and last_engine not in CLOUD_ENGINES:
             c.free()
         last_engine = engine
@@ -2457,7 +2480,7 @@ def job_takes(job, sid, eid, shot_ids=None, takes=None, force=False, engine_over
             elif engine == "wan":
                 frames = workflows.wan_frames(seconds, int(s["wan"]["fps"]))
                 wf = workflows.wan_i2v(s, prompts.motion_prompt(sh, b, "wan"), first_name, frames, seed,
-                                       prompts.video_loras(sh, b), prefix)
+                                       prompts.video_loras(sh, b), prefix, interp_model=wan_interp(s, c))
             else:
                 frames = workflows.ltx_frames(seconds, int(s["video"]["fps"]))
                 voice_name = None

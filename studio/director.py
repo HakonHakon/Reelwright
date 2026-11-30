@@ -22,7 +22,8 @@ MAX_ACTIONS = 30
 ACTION_TYPES = ["edit_shot", "delete_shot", "replan_scene", "edit_character", "edit_location",
                 "lock_element", "unlock_element"]
 SHOT_FIELDS = ["action", "camera", "framing", "duration_s", "engine", "video_model", "video_mode", "location_id",
-               "time_of_day", "characters", "image_prompt_extra", "motion_prompt_extra", "sound", "notes", "start_mode"]
+               "time_of_day", "characters", "image_prompt_extra", "motion_prompt_extra", "sound", "notes", "start_mode",
+               "sings", "voiceover"]
 CHARACTER_FIELDS = ["appearance", "acting_notes", "default_outfit", "outfit"]
 LOCATION_FIELDS = ["description", "palette", "ambience"]
 START_MODES = ["new", "punch_in", "reuse", "chain"]
@@ -70,6 +71,12 @@ def system_prompt() -> str:
         "editing the other.\n"
         "- Elements marked locked are approved identities: never propose edit_character or edit_location for them; "
         "if the user wants a change, propose unlock_element first and say why.\n"
+        "- Video engines: InfiniteTalk and LTX lip-sync animate a talking or singing face and barely move the body; use "
+        "them only where a visible face speaks a line or sings the song (field sings=true). Walking, running, dancing and "
+        "other body movement go to wan (Wan 2.2), which the Studio also picks itself when no one speaks or sings on "
+        "screen. Narration over a moving shot is a voice-over (edit_shot voiceover=true), not on-screen speech. Put "
+        "camera moves in camera (e.g. 'slow tracking alongside'), never 'static' with the move written in action. A "
+        "dance or walk longer than 5 seconds is rendered in 5-second pieces: write its beats in order, one sentence each.\n"
         "- Keep hard moments non-graphic (shadows, sound, reactions).\n"
         "- You cannot render or spend credits. When frames or takes need rendering, say which shots and tell the user "
         "to render them on the Frames or Takes page.\n"
@@ -104,6 +111,7 @@ def context(sid: str, eid: str) -> str:
                 "characters": [c.get("id") for c in sh.get("characters") or []], "location": sh.get("location_id"),
                 "time": sh.get("time_of_day"), "seconds": sh.get("duration_s"), "action": (sh.get("action") or "")[:400],
                 "dialogue": [f"{d.get('speaker')}: {d.get('line')}" for d in sh.get("dialogue") or []],
+                "sings": sh.get("sings"), "voiceover": bool(sh.get("voiceover")),
                 "engine": sh.get("engine"), "video_model": sh.get("video_model"), "video_mode": sh.get("video_mode") or "auto",
                 "start_mode": sh.get("start_mode"), "has_frame": frame.get("selected") is not None,
                 "takes": len(takes.get("items") or []), "take_flags": flags[:6]}
@@ -149,6 +157,10 @@ def _shot_value(field: str, value: str, sh: dict, b: dict):
         if not 0.5 <= n <= 30:
             raise Invalid("duration must be between 0.5 and 30 seconds")
         return round(n, 2)
+    if field in ("sings", "voiceover"):
+        if v.lower() not in ("true", "false", "yes", "no", "1", "0"):
+            raise Invalid(f"{field} must be true or false")
+        return v.lower() in ("true", "yes", "1")
     if field == "framing" and v not in planner.FRAMINGS:
         raise Invalid(f"unknown framing {v!r}")
     if field == "start_mode" and v not in START_MODES:

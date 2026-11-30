@@ -634,7 +634,7 @@ def test_wan_character_lora_pair_and_trigger():
         "sam": {"id": "sam", "name": "Sam", "appearance": "a boy", "outfits": {"default": "red suit"},
                 "video_lora": {"name": "sam_s4m_wan22_high_noise.safetensors", "strength": 1.0, "trigger": "s4m"}}}}
     sh = {"characters": [{"id": "sam", "position": "center"}], "action": "waves"}
-    assert prompts.motion_prompt(sh, b, "wan").startswith("film. s4m, Sam (")
+    assert prompts.motion_prompt(sh, b, "wan").startswith("film. s4m, Sam")
     assert "s4m" not in prompts.motion_prompt(sh, b, "ltx")
     s = settings.load()
     wf = workflows.wan_i2v(s, "p", "first.png", 81, 1, prompts.video_loras(sh, b))

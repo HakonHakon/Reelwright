@@ -371,13 +371,24 @@ def ltx_i2v(s: dict, prompt: str, first_frame: str, frames: int, seed: int,
     return wf
 
 
-# ── Video: Wan 2.2 14B image-to-video, 4-step lightning (silent) ────────
+# ── Video: Wan 2.2 14B image-to-video (silent) ─────────────────────────
 
 def wan_i2v(s: dict, prompt: str, first_frame: str, frames: int, seed: int,
-            character_loras: list[dict] | None = None, prefix: str = "studio/take") -> dict:
+            character_loras: list[dict] | None = None, prefix: str = "studio/take",
+            interp_model: str | None = None) -> dict:
+    """Wan 2.2 high/low-noise pair with the lightx2v speed LoRAs.
+
+    The high-noise expert lays out the motion. Running it only with the 4-step distill (cfg 1) gives slow, small,
+    "slow-motion" movement, so the first `motion_steps` steps run the high-noise expert WITHOUT the speed LoRA at a
+    real CFG (the negative prompt then counts), the rest of the high-noise steps with it, and the low-noise expert
+    finishes the detail. Character LoRAs are scaled down on the high-noise side (high_lora_scale) so an identity
+    LoRA trained on stills does not stiffen the motion; the low-noise side keeps full strength for the face.
+    With interp_model, the 16 fps output is doubled with RIFE so the edit never has to invent frames itself."""
     w = s["wan"]
     steps = int(w["steps"])
-    split = max(1, steps // 2)
+    motion_steps = max(0, min(int(w.get("motion_steps", 0)), steps - 2))
+    high_end = max(motion_steps + 1, int(w.get("high_steps_end", max(1, steps // 2))))
+    high_end = min(high_end, steps - 1)
     wf = {
         "1": {"class_type": "UNETLoader", "inputs": {"unet_name": w["high"], "weight_dtype": "default"}},
         "2": {"class_type": "UNETLoader", "inputs": {"unet_name": w["low"], "weight_dtype": "default"}},
@@ -391,27 +402,52 @@ def wan_i2v(s: dict, prompt: str, first_frame: str, frames: int, seed: int,
             "width": int(w["width"]), "height": int(w["height"]), "length": int(frames), "batch_size": 1}},
     }
     extra = character_loras or []
+    scale = float(w.get("high_lora_scale", 1.0))
+    extra_high = [{**l, "strength": round(float(l.get("strength", 1.0)) * scale, 3)} for l in extra]
     # Wan 2.2 LoRAs come as a pair: "..._high_noise" for the high-noise model, "..._low_noise" for the low one.
     extra_low = [{**l, "name": l["name"].replace("high_noise", "low_noise")} if l.get("name") else l for l in extra]
-    high = _loras(wf, ["1", 0], [{"name": w["high_lightning"], "strength": 1.0}] + extra, 30)
+    high_base = _loras(wf, ["1", 0], extra_high, 30)                          # characters only (motion pass)
+    high = _loras(wf, high_base, [{"name": w["high_lightning"], "strength": 1.0}], 40)
     low = _loras(wf, ["2", 0], [{"name": w["low_lightning"], "strength": 1.0}] + extra_low, 50)
-    wf["5"] = {"class_type": "ModelSamplingSD3", "inputs": {"shift": float(w["shift"]), "model": high}}
-    wf["6"] = {"class_type": "ModelSamplingSD3", "inputs": {"shift": float(w["shift"]), "model": low}}
-    common = {"cfg": 1.0, "sampler_name": "euler", "scheduler": "simple", "steps": steps,
-              "positive": ["12", 0], "negative": ["12", 1]}
+    shift = float(w["shift"])
+    wf["4"] = {"class_type": "ModelSamplingSD3", "inputs": {"shift": shift, "model": high_base}}
+    wf["5"] = {"class_type": "ModelSamplingSD3", "inputs": {"shift": shift, "model": high}}
+    wf["6"] = {"class_type": "ModelSamplingSD3", "inputs": {"shift": shift, "model": low}}
+    common = {"sampler_name": "euler", "scheduler": "simple", "steps": steps,
+              "positive": ["12", 0], "negative": ["12", 1], "noise_seed": int(seed)}
+    latent = ["12", 2]
+    if motion_steps:
+        wf["19"] = {"class_type": "KSamplerAdvanced", "inputs": {
+            **common, "cfg": float(w.get("motion_cfg", 3.5)), "model": ["4", 0], "add_noise": "enable",
+            "latent_image": latent, "start_at_step": 0, "end_at_step": motion_steps,
+            "return_with_leftover_noise": "enable"}}
+        latent = ["19", 0]
     wf["20"] = {"class_type": "KSamplerAdvanced", "inputs": {
-        **common, "model": ["5", 0], "add_noise": "enable", "noise_seed": int(seed),
-        "latent_image": ["12", 2], "start_at_step": 0, "end_at_step": split,
+        **common, "cfg": 1.0, "model": ["5", 0], "add_noise": "disable" if motion_steps else "enable",
+        "latent_image": latent, "start_at_step": motion_steps, "end_at_step": high_end,
         "return_with_leftover_noise": "enable"}}
     wf["21"] = {"class_type": "KSamplerAdvanced", "inputs": {
-        **common, "model": ["6", 0], "add_noise": "disable", "noise_seed": int(seed),
-        "latent_image": ["20", 0], "start_at_step": split, "end_at_step": 10000,
+        **common, "cfg": 1.0, "model": ["6", 0], "add_noise": "disable",
+        "latent_image": ["20", 0], "start_at_step": high_end, "end_at_step": 10000,
         "return_with_leftover_noise": "disable"}}
     wf["22"] = {"class_type": "VAEDecode", "inputs": {"samples": ["21", 0], "vae": ["10", 0]}}
-    wf["23"] = {"class_type": "CreateVideo", "inputs": {"images": ["22", 0], "fps": float(w["fps"])}}
+    images, fps = ["22", 0], float(w["fps"])
+    mult = int(w.get("interpolate", 1) or 1)
+    if interp_model and mult > 1:
+        wf["25"] = {"class_type": "FrameInterpolationModelLoader", "inputs": {"model_name": interp_model}}
+        wf["26"] = {"class_type": "FrameInterpolate", "inputs": {
+            "interp_model": ["25", 0], "images": images, "multiplier": mult}}
+        images, fps = ["26", 0], fps * mult
+    wf["23"] = {"class_type": "CreateVideo", "inputs": {"images": images, "fps": fps}}
     wf["24"] = {"class_type": "SaveVideo", "inputs": {"video": ["23", 0], "filename_prefix": prefix,
                                                       "format": "auto", "codec": "auto"}}
     return wf
+
+
+def wan_output_fps(s: dict, interp_model: str | None) -> int:
+    """Frame rate of a Wan take as saved: the model's 16 fps, doubled when RIFE runs."""
+    mult = int(s["wan"].get("interpolate", 1) or 1)
+    return int(s["wan"]["fps"]) * (mult if interp_model and mult > 1 else 1)
 
 
 # ── Frame counts ────────────────────────────────────────────────────────

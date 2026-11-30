@@ -82,7 +82,18 @@ def test_engine_choice_per_shot():
     assert providers.choose_engine(silent, "infinitetalk")[0] == "wan"
     assert providers.choose_engine(vo, "infinitetalk")[0] == "wan"
     assert providers.choose_engine(talk, "infinitetalk")[0] == "infinitetalk"
-    assert providers.choose_engine(silent, "infinitetalk", lip_sync_to_song=True)[0] == "infinitetalk"
+    # a song video: only a performer who sings lip-syncs; walking/dancing shots get the motion model
+    assert providers.choose_engine(silent, "infinitetalk", lip_sync_to_song=True)[0] == "wan"
+    walk = {"characters": [{"id": "m"}], "action": "He walks alone down the street"}
+    sing = {"characters": [{"id": "m"}], "action": "She sings the chorus to the moon"}
+    assert providers.choose_engine(walk, "infinitetalk", lip_sync_to_song=True)[0] == "wan"
+    assert providers.choose_engine(sing, "infinitetalk", lip_sync_to_song=True)[0] == "infinitetalk"
+    assert providers.choose_engine({**sing, "sings": False}, "infinitetalk", lip_sync_to_song=True)[0] == "wan"
+    assert providers.choose_engine({**walk, "sings": True}, "infinitetalk", lip_sync_to_song=True)[0] == "infinitetalk"
+    # narration by the person we see walking is a voice-over: no lip-sync
+    narrated = {**walk, "dialogue": [{"speaker": "m", "line": "Every night I walked home.", "voiceover": True}]}
+    assert providers.choose_engine(narrated, "infinitetalk")[0] == "wan"
+    assert providers.choose_engine({**talk, "voiceover": True}, "infinitetalk")[0] == "wan"
     assert providers.choose_engine(silent, "openart_mcp", "kling-3-omni")[:2] == ("openart_mcp", "kling-3-omni")
     assert providers.choose_engine(talk, "openart_mcp", "kling-3-omni")[:2] == ("infinitetalk", "")
 

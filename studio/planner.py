@@ -432,11 +432,12 @@ def _shot_schema(b: dict, scene: dict) -> dict:
         "type": "object",
         "properties": {"shots": {"type": "array", "items": {"type": "object", "properties": {
             "framing": {"type": "string", "enum": FRAMINGS},
-            "camera": {"type": "string", "description": "camera angle and movement, e.g. slow push-in, eye level"},
+            "camera": {"type": "string", "description": "camera angle and ALL camera movement, e.g. 'eye level, slow tracking alongside', 'slow push-in', 'static'. A moving subject (walk, run, dance) usually gets a tracking or follow move. Never write camera moves in action"},
             "characters": {"type": "array", "items": {"type": "object", "properties": {
                 "id": _ids_schema(cids), "position": {"type": "string", "enum": POSITIONS}},
                 "required": ["id", "position"]}},
-            "action": {"type": "string", "description": "one main visible action; include linked @character and @location mentions inline in the action; do not append Cast:/Location: metadata; do not use camera-facing portrait posing as a default"},
+            "sings": {"type": "boolean", "description": "music videos only: true when a performer on screen sings or mouths this shot's part of the song, face large and toward camera. False for walking, dancing, b-roll and reaction shots"},
+            "action": {"type": "string", "description": "one main visible action, with the body movement concrete (direction, pace, rhythm, e.g. 'walks slowly toward camera, shoulders hunched, heavy steps'); no camera moves here; include linked @character and @location mentions inline in the action; do not append Cast:/Location: metadata; do not use camera-facing portrait posing as a default"},
             "performances": {"type": "array", "description": "one explicit physical pose, body orientation and eyeline for every character in this shot's cast", "items": {
                 "type": "object", "properties": {
                     "character": _ids_schema(cids),
@@ -446,7 +447,8 @@ def _shot_schema(b: dict, scene: dict) -> dict:
                 "required": ["character", "pose", "facing", "gaze_target"]}},
             "dialogue": {"type": "array", "items": {"type": "object", "properties": {
                 "speaker": _ids_schema(cids), "line": {"type": "string"},
-                "emotion": {"type": "string", "description": "acting direction for the voice, 3-8 words, e.g. thrilled, shouting with joy"}}, "required": ["speaker", "line"]}},
+                "emotion": {"type": "string", "description": "acting direction for the voice, 3-8 words, e.g. thrilled, shouting with joy"},
+                "voiceover": {"type": "boolean", "description": "true for narration or inner voice heard over the picture: no one on screen moves their lips, even if the narrator is the person we see"}}, "required": ["speaker", "line"]}},
             "sound": {"type": "string"},
             "action_seconds": {"type": "number", "description": "seconds of action besides speech, 1-6"},
             "continuous_with_previous": {"type": "boolean"},
@@ -478,6 +480,17 @@ SHOT_CONTINUITY_RULES = (
     "place makes sense. Keep props and condition continuous across the cut (a jacket put on stays on, rain-soaked "
     "stays soaked). A transition scene is usually 1-3 shots: a wide or tracking shot of the character moving "
     "through the space, with sound carrying the mood."
+)
+
+ENGINE_RULES = (
+    " How the shots get rendered (plan for it): a shot where a visible face speaks a line, or a performer sings the "
+    "song (sings=true), goes to a lip-sync model that animates a talking or singing face and barely moves the body, "
+    "so keep those shots medium to close, the face large and toward camera, the body mostly still. Every other shot "
+    "(walking, running, dancing, gestures, b-roll) goes to a motion model that moves bodies well but cannot move lips "
+    "to a voice. So never put on-screen dialogue on a walking, running or dancing shot: make narration over movement "
+    "a voice-over line (voiceover=true), or cut to a closer still shot for the spoken line. One continuous movement "
+    "per shot, about 5 seconds; a longer movement is rendered in 5-second pieces, so describe its beats in order, one "
+    "sentence each. Camera moves go only in camera, never in action."
 )
 
 
@@ -521,7 +534,7 @@ def plan_shots(s: dict, b: dict, scene: dict, prev: dict | None = None, nxt: dic
          "exact time range. Do not add establishing coverage, reaction shots, exits, entrances, travel, props or "
          "movements absent from the source. Preserve abrupt cuts and shot order. Never let details from other "
          "timestamps leak into this shot. " if reference_mode else "") +
-        ("" if reference_mode else SHOT_CONTINUITY_RULES)
+        ("" if reference_mode else SHOT_CONTINUITY_RULES) + ENGINE_RULES
     )
     user = (f"{_bible_brief(b)}\n\nSCENE {scene['id']} at {scene.get('location_id')} ({scene.get('time_of_day', '')}):\n"
             f"Summary: {scene.get('summary', '')}\nCharacters: {scene.get('characters')}\n"
@@ -551,6 +564,7 @@ def plan_shots(s: dict, b: dict, scene: dict, prev: dict | None = None, nxt: dic
             characters=sh.get("characters", []), action=action,
             dialogue=[d for d in sh.get("dialogue", []) if d.get("line", "").strip()],
             sound=sh.get("sound", ""), action_seconds=float(sh.get("action_seconds") or 2),
+            **({"sings": bool(sh["sings"])} if "sings" in sh else {}),
             # A chained shot never gets its own reference-built frame (it starts from the previous take's last
             # frame), so identity drifts with every link. The planner only records the hint; chaining stays a
             # deliberate choice in the shot list.

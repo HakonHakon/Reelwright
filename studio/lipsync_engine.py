@@ -9,7 +9,7 @@ import json
 import math
 import os
 
-from . import media, store
+from . import media, providers, store
 from . import settings as settings_mod
 
 NEGATIVE = ("scene cut, jump cut, camera cut, transition, new scene, different location, different person, face changes, "
@@ -95,6 +95,8 @@ def frames_for(seconds, fps):
 
 
 def prompt(shot, bible):
+    from . import prompts
+    shot = prompts.staged(shot)
     chars = [(store.find_character(bible["characters"], ch.get("id")), ch) for ch in shot.get("characters", [])]
     chars = [(c, ch) for c, ch in chars if c]
     first = lambda c: (c.get("name") or c["id"]).split()[0]
@@ -126,7 +128,8 @@ def shot_audio(cfg, episode, shot, row, seconds, path):
     out so nobody on screen mouths them)."""
     on_screen = {ch.get("id") for ch in shot.get("characters", [])}
     voiced = line_takes(episode)
-    lines = [x for x in row["lines"] if x[0] in on_screen]
+    over = {(d.get("line") or "").strip() for d in shot.get("dialogue") or [] if providers.is_voiceover(shot, d)}
+    lines = [x for x in row["lines"] if x[0] in on_screen and x[1].strip() not in over]
     if not lines:
         media._run([cfg["ffmpeg"], "-y", "-v", "error", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo",
                     "-t", f"{seconds:.3f}", path])

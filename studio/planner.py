@@ -731,6 +731,25 @@ def split_motion_shots(shots: list[dict], max_seconds: float = MOTION_SHOT_MAX_S
     return out
 
 
+def assign_motion_presets(shots: list[dict], log=print) -> int:
+    """Give each body-movement shot (no on-screen speech, no singing) the motion-library clip that fits its action,
+    so it renders with Wan Animate following a real movement. Shots that already have one keep it."""
+    from . import motion_library, providers
+    rows = motion_library.items()
+    n = 0
+    for sh in shots:
+        if (sh.get("motion_preset") or sh.get("motion_ref") or not sh.get("characters")
+                or providers.on_screen_speech(sh) or providers.shot_sings(sh)):
+            continue
+        row = motion_library.match(sh, rows)
+        if row:
+            sh["motion_preset"] = row["id"]
+            n += 1
+    if n:
+        log(f"  motion library: {n} shot(s) follow a library move (Wan Animate)")
+    return n
+
+
 def plan_episode(s: dict, sid: str, story: str, log=print, reference_mode: bool = False) -> tuple[list, list, dict]:
     """(scenes, shots, check): check compares the plan with the runtime / shot count the brief asks for."""
     b = store.bible(sid)
@@ -765,6 +784,8 @@ def plan_episode(s: dict, sid: str, story: str, log=print, reference_mode: bool 
         if len(shots) > before:
             log(f"  split long movement shots into cuts of about {MOTION_SHOT_TARGET_SECONDS:.0f}s: "
                 f"{before} -> {len(shots)} shots (same runtime)")
+    if not reference_mode:
+        assign_motion_presets(shots, log)
     return scenes, shots, check
 
 

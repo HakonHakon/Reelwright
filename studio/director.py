@@ -13,7 +13,7 @@ import re
 import time
 import uuid
 
-from . import elements, llm, planner, providers, store
+from . import elements, llm, motion_library, planner, providers, store
 
 MAX_HISTORY = 40
 MAX_REPLY = 2000
@@ -23,7 +23,7 @@ ACTION_TYPES = ["edit_shot", "delete_shot", "replan_scene", "edit_character", "e
                 "lock_element", "unlock_element"]
 SHOT_FIELDS = ["action", "camera", "framing", "duration_s", "engine", "video_model", "video_mode", "location_id",
                "time_of_day", "characters", "image_prompt_extra", "motion_prompt_extra", "sound", "notes", "start_mode",
-               "sings", "voiceover"]
+               "sings", "voiceover", "motion_preset"]
 CHARACTER_FIELDS = ["appearance", "acting_notes", "default_outfit", "outfit"]
 LOCATION_FIELDS = ["description", "palette", "ambience"]
 START_MODES = ["new", "punch_in", "reuse", "chain"]
@@ -78,6 +78,11 @@ def system_prompt() -> str:
         "camera moves in camera (e.g. 'slow tracking alongside'), never 'static' with the move written in action. Keep "
         "a dance or walk shot to 3-6 seconds; a longer movement plays better as several cuts (one long Wan take drifts "
         "after about 8 seconds), so propose splitting it into shots of about 5 seconds, its beats in order.\n"
+        "- Motion library (motion_library in PROJECT): reusable movement clips (walks, talking gestures, sitting, turns, "
+        "waves, dances...). Set a shot's motion_preset to a clip id when the shot's body movement should follow it; "
+        "the shot then renders with Wan 2.2 Animate, its first frame performing that movement. Match the clip's people "
+        "count to the shot's cast and its framing (full_body for wide shots, medium for waist-up). Not for shots where "
+        "a face speaks or sings on screen (those use lip-sync). Set motion_preset to an empty value to remove it.\n"
         "- Keep hard moments non-graphic (shadows, sound, reactions).\n"
         "- You cannot render or spend credits. When frames or takes need rendering, say which shots and tell the user "
         "to render them on the Frames or Takes page.\n"
@@ -113,6 +118,7 @@ def context(sid: str, eid: str) -> str:
                 "time": sh.get("time_of_day"), "seconds": sh.get("duration_s"), "action": (sh.get("action") or "")[:400],
                 "dialogue": [f"{d.get('speaker')}: {d.get('line')}" for d in sh.get("dialogue") or []],
                 "sings": sh.get("sings"), "voiceover": bool(sh.get("voiceover")),
+                "motion_preset": sh.get("motion_preset") or "", "has_motion_upload": bool(sh.get("motion_ref")),
                 "engine": sh.get("engine"), "video_model": sh.get("video_model"), "video_mode": sh.get("video_mode") or "auto",
                 "start_mode": sh.get("start_mode"), "has_frame": frame.get("selected") is not None,
                 "takes": len(takes.get("items") or []), "take_flags": flags[:6]}
@@ -123,6 +129,7 @@ def context(sid: str, eid: str) -> str:
         "plan_check": e.get("plan_check"), "runtime_seconds": planner.runtime_seconds(e.get("shots") or []),
         "characters": [char(c) for c in b["characters"].values()],
         "locations": [loc(l) for l in b["locations"].values()],
+        "motion_library": motion_library.brief(),
         "scenes": [{"id": sc.get("id"), "location": sc.get("location_id"), "summary": (sc.get("summary") or "")[:240]}
                    for sc in e.get("scenes") or []],
         "shots": [shot(sh) for sh in sorted(e.get("shots") or [], key=lambda x: x.get("order", 0))],
@@ -158,6 +165,11 @@ def _shot_value(field: str, value: str, sh: dict, b: dict):
         if not 0.5 <= n <= 30:
             raise Invalid("duration must be between 0.5 and 30 seconds")
         return round(n, 2)
+    if field == "motion_preset":
+        from . import motion_library
+        if v and not motion_library.get(v):
+            raise Invalid(f"unknown motion library clip {v!r}")
+        return v
     if field in ("sings", "voiceover"):
         if v.lower() not in ("true", "false", "yes", "no", "1", "0"):
             raise Invalid(f"{field} must be true or false")

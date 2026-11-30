@@ -1395,6 +1395,7 @@ async function tabTakes(el, ctx) {
   const shots = ctx.e.shots;
   const spf = ctx.e.stats?.spf || {};
   const models = await GET("/api/models");
+  ctx.motionLib = await GET("/api/motion_library").catch(() => []);
   el.innerHTML = `
     ${(() => { const n = ctx.e.shots.filter((s) => s.takes?.openart_pending?.history_id).length; return n ? `<div class="notice row"><span class="grow">⚠ ${pl(n, "paid OpenArt video")} from an interrupted render ${n === 1 ? "was" : "were"} never downloaded. Collecting ${n === 1 ? "it" : "them"} spends no credits.</span><button class="primary" id="oa-resume">Collect</button></div>` : ""; })()}
     ${ctx.e.reference_rebuild?.source ? `<div class="card"><div class="row"><b class="grow">Reference film</b><button class="primary" id="reference-render">Resume reference render</button><button id="reference-activity">Show queue</button></div><p class="muted small">Recreate the reference performance with this project's characters. Completed shots are kept; dialogue and timing follow the original. ${ctx.e.reference_rebuild.shots_done || 0}/${ctx.e.shots.length} shots saved · ${esc(ctx.e.reference_rebuild.status || "ready")}</p></div>` : !ctx.e.gates.frames ? `<div class="notice">First frames aren't approved yet. Shots without a selected frame are skipped.</div>` : ""}
@@ -1433,6 +1434,13 @@ async function tabTakes(el, ctx) {
   $("#chk-all", el).onchange = (ev) => { boxes().forEach((b) => { b.checked = ev.target.checked; }); refreshChecks(); };
   el.addEventListener("change", async (ev) => {
     if (ev.target.matches("input[data-chk]")) { refreshChecks(); estimateTakeCosts(); }
+    const preset = ev.target.dataset.motionPreset;
+    if (preset) {
+      const fd = new FormData(); fd.append("preset", ev.target.value);
+      try { await FORM(`${ctx.base}/shots/${preset}/motion_ref`, fd); toast(ev.target.value ? "Motion set: this shot renders with Wan 2.2 Animate." : "Motion removed."); reload(); }
+      catch (err) { toast(String(err.message || err), true); }
+      return;
+    }
     const up = ev.target.dataset.upmotion;
     if (up && ev.target.files[0]) {
       const fd = new FormData(); fd.append("file", ev.target.files[0]);
@@ -1595,6 +1603,15 @@ async function tabTakes(el, ctx) {
     if (ds.more && ds.shot) submitTakeBatch({ shot_ids: [ds.shot], takes: n(), force: true, ...modelChoice() });
     if (ds.face != null && ds.shot) startJob(`${ctx.base}/shots/${ds.shot}/face_correction`, { index: +ds.face, model: $(`#face-${ds.shot}`).value });
     if (ds.next && ds.shot) { await POST(`${ctx.base}/shots/${ds.shot}/next_from_last`); toast("Next shot's first frame set from this take."); reload(); }
+    if (ds.motionStarter) { startJob("/api/motion_library/starter", {}); toast("Rendering about 19 basic moves locally (Activity panel)."); }
+    if (ds.motionSave != null && ds.shot) {
+      const name = prompt("Name for this move in the motion library:", `${ds.shot} take ${+ds.motionSave + 1}`);
+      if (name) {
+        const tags = prompt("Tags (comma separated, e.g. walk, dance, talk, gesture, sit, turn):", "") ?? "";
+        await POST("/api/motion_library/from_take", { sid: ctx.sid, eid: ctx.eid, shot_id: ds.shot, index: +ds.motionSave, name, tags });
+        toast("Saved to the motion library."); reload();
+      }
+    }
     if (ds.motionClear) { const fd = new FormData(); fd.append("clear", "1"); await FORM(`${ctx.base}/shots/${ds.motionClear}/motion_ref`, fd); toast("Motion reference removed."); reload(); }
     if (ds.trim && ds.shot) { await POST(`${ctx.base}/shots/${ds.shot}/take`, { trim_in: parseFloat($(`#ti-${ds.shot}`).value) || 0, trim_out: parseFloat($(`#to-${ds.shot}`).value) || 0 }); App.dirty = false; toast("Trim saved."); }
   };
@@ -1665,11 +1682,17 @@ function takeCard(ctx, sh) {
         <select id="face-${sh.id}" style="margin:0 8px 6px;width:calc(100% - 16px)" aria-label="Face correction model"><option value="qwen_identity" ${ctx.e._settings.face_model === "qwen_identity" ? "selected" : ""}>Qwen Image Edit · every frame</option><option value="minimax_identity" ${ctx.e._settings.face_model === "minimax_identity" ? "selected" : ""}>Match character references · MiniMax H3</option><option value="keep" ${ctx.e._settings.face_model === "keep" ? "selected" : ""}>KEEP (main face, temporal)</option><option value="codeformer" ${ctx.e._settings.face_model === "codeformer" ? "selected" : ""}>CodeFormer (all faces)</option></select>
         <button data-next="1" data-shot="${sh.id}" title="Extract the last frame of the selected take as the next shot's first frame">Last frame → next shot's first frame</button></div></details></div>
     <details><summary>motion prompt</summary><pre class="prompt">${esc(sh._motion_prompt)}</pre></details>
-    <div class="row small motion-ref" style="margin:4px 0">Motion reference <span class="muted">(Wan Animate copies its movement)</span>:
+    <div class="row small motion-ref" style="margin:4px 0">Motion <span class="muted">(Wan Animate copies it)</span>:
+      <select data-motion-preset="${esc(sh.id)}" aria-label="Motion library move for ${esc(sh.id)}" ${sh.motion_ref ? "disabled title=\"An uploaded video is used\"" : ""}>
+        <option value="">${(sh.reference && sh.reference.start_s != null) ? "source video's window" : "none (plain Wan)"}</option>
+        ${(ctx.motionLib || []).map((m) => `<option value="${esc(m.id)}" ${sh.motion_preset === m.id ? "selected" : ""}>${esc(m.name)} · ${m.people > 1 ? m.people + " people" : "1 person"}, ${esc(m.framing.replace("_", " "))}</option>`).join("")}
+        ${sh.motion_preset && !(ctx.motionLib || []).some((m) => m.id === sh.motion_preset) ? `<option value="${esc(sh.motion_preset)}" selected>${esc(sh.motion_preset)} (missing)</option>` : ""}
+      </select>
+      ${sh.motion_preset && !sh.motion_ref ? (() => { const m = (ctx.motionLib || []).find((x) => x.id === sh.motion_preset); return m ? `<a href="${media(m.file)}" target="_blank">preview</a>` : ""; })() : ""}
       ${sh.motion_ref ? `<a href="${media(sh.motion_ref)}" target="_blank">${esc(sh.motion_ref.split("/").pop())}</a>${sh.motion_ref_start ? ` from ${sh.motion_ref_start}s` : ""}
-        <button class="link" data-motion-clear="${esc(sh.id)}">remove</button>`
-        : (sh.reference && sh.reference.start_s != null) ? `<span class="muted">the source video's window</span>` : `<span class="muted">none</span>`}
-      <label class="btn file-pick" style="margin:0">Upload video<input type="file" accept="video/*,.mp4,.mov,.webm,.m4v" data-upmotion="${esc(sh.id)}" aria-label="Upload a motion reference video for ${esc(sh.id)}"></label></div>
+        <button class="link" data-motion-clear="${esc(sh.id)}">remove upload</button>` : ""}
+      <label class="btn file-pick" style="margin:0">Upload video<input type="file" accept="video/*,.mp4,.mov,.webm,.m4v" data-upmotion="${esc(sh.id)}" aria-label="Upload a motion reference video for ${esc(sh.id)}"></label>
+      ${(ctx.motionLib || []).length ? "" : `<button class="link" data-motion-starter="1">Build the starter library</button>`}</div>
     <div class="cands"><div class="cands-in">${items.map((t, k) => `<div class="cand ${sh.takes.selected === k || (sh.takes.selected == null && k === 0) ? "sel" : ""}">
       <div class="frame"><video playsinline preload="none" controls ${t.first_frame || f?.file ? `poster="${media(t.first_frame || f.file)}"` : ''} src="${media(t.file)}"></video></div>
       <div class="meta"><span class="code">${esc(sh.id)}/T${k + 1}</span>${sh.takes.selected === k || (sh.takes.selected == null && k === 0) ? `<span class="pick">picked</span>` : ""}<span>${esc(t.model || t.engine)}${t.face_correction ? " · " + esc(t.face_correction) + " corrected" : ""}, ${t.seconds}s, ${t.render_s}s render</span> ${(t.flags || []).map((x) => `<span class="chip warn">${esc(x)}</span>`).join(" ")}</div>
@@ -1678,6 +1701,7 @@ function takeCard(ctx, sh) {
         <button data-timeline-replace="${k}" data-shot="${sh.id}">Replace selected clip</button>
         <button data-timeline-overlay="${k}" data-shot="${sh.id}" title="Picture-in-picture / B-roll on top of the main track">Add as overlay</button>
         <button data-face="${k}" data-shot="${sh.id}">Correct faces</button>
+        <button data-motion-save="${k}" data-shot="${sh.id}" title="Keep this take's movement as a reusable motion reference">Save to motion library</button>
         <button class="danger" data-rm="${k}" data-shot="${sh.id}">✕</button></div></div>`).join("") || (pending.length ? "" : `<p class="muted" style="padding:20px">No takes yet.</p>`)}</div></div>
     ${pending.length ? `<div class="claude-queue">${pending.map(claudeQueueRow).join("")}
       <p class="muted small">Queued takes render when you ask Claude chat to "render pending RealWright takes".</p></div>` : ""}

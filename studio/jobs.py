@@ -18,7 +18,7 @@ from collections import deque
 from contextlib import nullcontext
 
 from . import comfy as comfy_mod
-from . import blocking, claude_bridge, elements, cloud, higgsfield, llm, media, planner, prompts, store, workflows, providers, lipsync_engine, lipsync, openart, openart_mcp, openart_images
+from . import blocking, claude_bridge, elements, motion_library, cloud, higgsfield, llm, media, planner, prompts, store, workflows, providers, lipsync_engine, lipsync, openart, openart_mcp, openart_images
 from . import settings as settings_mod
 
 
@@ -2058,13 +2058,21 @@ LIKENESS_SAMPLES = (0.05, 0.5, 0.95)
 DRIFT_DROP = 0.25      # a face this much less like its references than at the start has turned into someone else
 
 
+def has_motion_source(sh) -> bool:
+    return bool(sh.get("motion_ref") or (sh.get("motion_preset") and motion_library.get(sh["motion_preset"]))
+                or (sh.get("reference") or {}).get("start_s") is not None)
+
+
 def motion_driver(s, sid, eid, e, sh, seconds, out_dir) -> str | None:
     """The driving clip for Wan Animate at Wan's size and 16 fps, `seconds` long (its last frame held if the source is
-    shorter): the shot's uploaded motion reference from motion_ref_start, else (a reconstructed episode) the shot's
-    own window of the source video. None when the shot has neither."""
+    shorter): the shot's uploaded motion reference from motion_ref_start, else its motion-library clip, else (a
+    reconstructed episode) the shot's own window of the source video. None when the shot has none of these."""
     src, start = "", 0.0
+    preset = motion_library.get(sh.get("motion_preset") or "") if sh.get("motion_preset") else None
     if sh.get("motion_ref") and os.path.exists(store.abs_media(sh["motion_ref"])):
         src, start = store.abs_media(sh["motion_ref"]), float(sh.get("motion_ref_start") or 0)
+    elif preset and os.path.exists(store.abs_media(preset["file"])):
+        src = store.abs_media(preset["file"])
     else:
         ref = sh.get("reference") or {}
         source = ((e.get("reference_rebuild") or {}).get("source") or (e.get("source_video_analysis") or {}).get("source"))
@@ -2081,6 +2089,55 @@ def motion_driver(s, sid, eid, e, sh, seconds, out_dir) -> str | None:
                        f"setsar=1,tpad=stop_mode=clone:stop_duration={seconds + 1:.2f}",
                 "-frames:v", str(frames), "-c:v", "libx264", "-crf", "16", "-pix_fmt", "yuv420p", dst])
     return dst
+
+
+def job_motion_starter(job, only=None):
+    """Render the motion library's starter set locally: Z-Image draws neutral studio figures (one and two people,
+    full body and waist up), Wan 2.2 animates each basic move from them. Moves already in the library are skipped."""
+    s, c = _ctx()
+    have = {x["id"] for x in motion_library.items()}
+    todo = [m for m in motion_library.STARTER if m[0] not in have and (not only or m[0] in only)]
+    rev = [r for r in motion_library.REVERSED if r[0] not in have and (not only or r[0] in only)]
+    if not todo and not rev:
+        job.say("The starter moves are already in the library.")
+        return
+    _gpu_prepare(job, s, c)
+    work = os.path.join(motion_library.root(), "_work")
+    os.makedirs(work, exist_ok=True)
+    cfg = copy.deepcopy(s)
+    cfg["wan"].update(width=480, height=848)               # portrait; landscape projects get it letterboxed
+    bases = {}
+    job.progress = [0, len(todo) + len(rev)]
+    for key in sorted({m[5] for m in todo}):
+        job.check()
+        job.say(f"Drawing the neutral figure '{key}'...")
+        res = c.run(workflows.zimage_image(s, motion_library.BASES[key], 7100 + len(bases), 576, 1024,
+                                           prefix="studio/motion_base"), cancel=lambda: job.cancel_flag)
+        bases[key] = _save_outputs(c, res["images"][:1], work, f"base_{key}")[0]
+    done = 0
+    for mid, name, tags, framing, people, base, motion in todo:
+        job.check()
+        job.say(f"[{done + 1}/{len(todo) + len(rev)}] {name}...")
+        wf = workflows.wan_i2v(cfg, motion + " Plain bright studio, steady locked-off camera, the people stay fully in "
+                               "frame, natural real-time speed.", c.upload(bases[base], f"motion_base_{base}.png"),
+                               workflows.wan_frames(5.0, int(cfg["wan"]["fps"])), 4100 + done, None, "studio/motion")
+        res = c.run(wf, cancel=lambda: job.cancel_flag)
+        clip = _save_outputs(c, res["videos"][:1], work, mid)[0]
+        motion_library.add(clip, name, tags, framing, people, "starter", motion, mid, 5.0, move=True)
+        done += 1
+        job.progress = [done, len(todo) + len(rev)]
+    for mid, name, tags, framing, people, src_id in rev:
+        src_row = motion_library.get(src_id)
+        if not src_row:
+            continue
+        out = os.path.join(work, f"{mid}.mp4")
+        media._run([s["ffmpeg"], "-y", "-v", "error", "-i", store.abs_media(src_row["file"]), "-vf", "reverse", "-an",
+                    "-c:v", "libx264", "-crf", "16", "-pix_fmt", "yuv420p", out])
+        motion_library.add(out, name, tags, framing, people, "starter", f"{src_row['name']}, played backwards", mid,
+                           src_row.get("seconds") or 5.0, move=True)
+        done += 1
+        job.progress = [done, len(todo) + len(rev)]
+    job.say(f"Motion library: {len(motion_library.items())} moves.")
 
 
 def wan_interp(s, c) -> str | None:
@@ -2349,10 +2406,14 @@ def job_takes(job, sid, eid, shot_ids=None, takes=None, force=False, engine_over
             job.say(f"{sh['id']}: no one speaks or sings on screen - rendering with {providers.MOTION_ENGINE} "
                     f"instead of {engine} (lip-sync is only for faces that follow a voice)")
             engine = providers.MOTION_ENGINE
-        if engine == "wan_animate" and not (sh.get("motion_ref") or (sh.get("reference") or {}).get("start_s") is not None):
-            job.say(f"{sh['id']}: Wan Animate needs a motion reference video (Takes page: Motion reference); "
-                    "rendering with Wan instead")
+        if engine == "wan_animate" and not has_motion_source(sh):
+            job.say(f"{sh['id']}: Wan Animate needs a motion reference (Takes page: pick a library move or upload a "
+                    "video); rendering with Wan instead")
             engine = providers.MOTION_ENGINE
+        elif (not engine_override and engine == providers.MOTION_ENGINE and has_motion_source(sh)
+              and not providers.engine_problem(s, "wan_animate")):
+            job.say(f"{sh['id']}: has a motion reference - rendering with Wan 2.2 Animate")
+            engine = "wan_animate"
         if last_engine and engine != last_engine and last_engine not in CLOUD_ENGINES:
             c.free()
         last_engine = engine

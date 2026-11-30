@@ -19,7 +19,7 @@ from fastapi.staticfiles import StaticFiles
 from PIL import Image
 
 from . import comfy as comfy_mod
-from . import assistant, beats, director, elements, blocking, chatgpt_plan, claude_bridge, cloud, dialogue, higgsfield, jobs, llm, media, planner, prompts, store, providers, timeline, voices, openart, openart_mcp, openart_images
+from . import assistant, beats, director, elements, blocking, motion_library, chatgpt_plan, claude_bridge, cloud, dialogue, higgsfield, jobs, llm, media, planner, prompts, store, providers, timeline, voices, openart, openart_mcp, openart_images
 from . import settings as settings_mod
 from . import shotparser_import
 
@@ -34,7 +34,7 @@ EDITABLE_SHOT_FIELDS = {
     "video_model", "image_prompt_extra", "motion_prompt_extra", "image_prompt_override", "motion_prompt_override", "notes",
     "cover", "cutaway", "cue_line", "frame_from", "post_sync", "face",
     "first_frame", "screen_text", "source_analysis", "source_video_props", "video_mode", "min_seconds",
-    "sings", "voiceover", "motion_ref_start",
+    "sings", "voiceover", "motion_ref_start", "motion_preset",
 }
 
 
@@ -1869,11 +1869,18 @@ async def shot_upload_frame(sid: str, eid: str, shot_id: str, file: UploadFile =
 
 @app.post("/api/s/{sid}/e/{eid}/shots/{shot_id}/motion_ref")
 async def shot_motion_ref(sid: str, eid: str, shot_id: str, file: UploadFile = File(None), start: float = Form(0.0),
-                          clear: str = Form("")):
+                          clear: str = Form(""), preset: str | None = Form(None)):
     """A driving video for the Wan Animate engine: the shot's first frame performs this clip's movement (from
-    `start` seconds). `clear` removes it."""
+    `start` seconds). `clear` removes the uploaded clip; `preset` picks a motion-library clip ("" removes it)."""
     e = _ep(sid, eid)
     store.find_shot(e, shot_id)
+    if preset is not None and file is None and not clear:
+        if preset and not motion_library.get(preset):
+            raise HTTPException(400, "That motion is no longer in the library.")
+
+        def set_preset(ep):
+            store.find_shot(ep, shot_id)["motion_preset"] = preset
+        return _decorate(sid, store.update_episode(sid, eid, set_preset))
     rel = ""
     if file is not None and not clear:
         if not (file.content_type or "").startswith("video/") and not re.search(r"\.(mp4|mov|webm|mkv|m4v)$", file.filename or "", re.I):
@@ -1889,6 +1896,67 @@ async def shot_motion_ref(sid: str, eid: str, shot_id: str, file: UploadFile = F
         sh = store.find_shot(ep, shot_id)
         sh["motion_ref"], sh["motion_ref_start"] = rel, max(0.0, float(start or 0)) if rel else 0.0
     return _decorate(sid, store.update_episode(sid, eid, apply))
+
+
+# ── motion library (driving clips for Wan Animate, shared by all projects) ─
+
+@app.get("/api/motion_library")
+def motion_library_list():
+    return motion_library.items()
+
+
+@app.post("/api/motion_library")
+async def motion_library_add(file: UploadFile = File(...), name: str = Form(""), tags: str = Form(""),
+                             framing: str = Form("full_body"), people: int = Form(1), description: str = Form("")):
+    if not (file.content_type or "").startswith("video/") and not re.search(r"\.(mp4|mov|webm|mkv|m4v)$", file.filename or "", re.I):
+        raise HTTPException(400, "Choose a video file (MP4, MOV or WebM).")
+    raw = await _save_upload(file, os.path.join(motion_library.root(), "_uploads"))
+    try:
+        info = media.probe(_s()["ffprobe"], raw)
+    except media.MediaError as exc:
+        raise HTTPException(400, "Could not read this video.") from exc
+    return motion_library.add(raw, name or os.path.splitext(file.filename or "motion")[0], tags, framing, people,
+                              "upload", description, seconds=info["duration"], move=True)
+
+
+@app.post("/api/motion_library/from_take")
+def motion_library_from_take(body: dict = Body(...)):
+    sid, eid, shot_id = str(body.get("sid") or ""), str(body.get("eid") or ""), str(body.get("shot_id") or "")
+    e = _ep(sid, eid)
+    sh = store.find_shot(e, shot_id)
+    items = sh["takes"].get("items") or []
+    try:
+        take = items[int(body.get("index", sh["takes"].get("selected") or 0))]
+    except (ValueError, TypeError, IndexError):
+        raise HTTPException(400, "No such take.") from None
+    src = store.abs_media(take["file"])
+    info = media.probe(_s()["ffprobe"], src)
+    framing = body.get("framing") or motion_library.shot_framing(sh)
+    return motion_library.add(src, body.get("name") or f"{shot_id} take", body.get("tags") or motion_library.shot_tags(sh),
+                              framing if framing != "close" else "medium",
+                              int(body.get("people") or max(1, len(sh.get("characters") or []))), "take",
+                              (sh.get("action") or "")[:300], seconds=info["duration"])
+
+
+@app.post("/api/motion_library/starter")
+def motion_library_starter(body: dict = Body(default={})):
+    return _submit("motion", "Motion library: starter moves", jobs.job_motion_starter, only=body.get("only") or None)
+
+
+@app.post("/api/motion_library/{item_id}")
+def motion_library_update(item_id: str, body: dict = Body(...)):
+    try:
+        return motion_library.update(item_id, **{k: v for k, v in body.items()
+                                                  if k in ("name", "tags", "framing", "people", "description")})
+    except KeyError:
+        raise HTTPException(404, "No such motion") from None
+
+
+@app.delete("/api/motion_library/{item_id}")
+def motion_library_delete(item_id: str):
+    if not motion_library.remove(item_id):
+        raise HTTPException(404, "No such motion")
+    return {"deleted": item_id}
 
 
 @app.post("/api/s/{sid}/e/{eid}/bulk_upload")

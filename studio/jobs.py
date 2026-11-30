@@ -2057,6 +2057,65 @@ LIKENESS_SAMPLES = (0.05, 0.5, 0.95)
 DRIFT_DROP = 0.25      # a face this much less like its references than at the start has turned into someone else
 
 
+def wan_chain(job, s, c, sh, b, first, seconds, seed, prefix, out_dir, eid):
+    """A Wan take longer than one clip: segments of up to wan.max_seconds, each starting on the last frame of the
+    one before. A segment that loses a face is re-rolled (local, free) so drift is not carried into the next one;
+    the best attempt is kept. Returns (path, render seconds, frames)."""
+    fps, seg_max = int(s["wan"]["fps"]), float(s["wan"]["max_seconds"])
+    n = max(1, math.ceil(seconds / seg_max - 0.15))
+    lengths = [seconds / n] * n
+    tries = 1 + int(s.get("likeness_rerolls", 2))
+    work = os.path.join(out_dir, f"{sh['id']}_chain_{seed}")
+    os.makedirs(work, exist_ok=True)
+    cur, parts, render_s, frames_total = first, [], 0.0, 0
+    for i, length in enumerate(lengths):
+        frames = workflows.wan_frames(length, fps)
+        best = None
+        for attempt in range(tries):
+            job.check()
+            name = c.upload(cur, f"studio_{eid}_{sh['id']}_seg{i}_{seed}.png")
+            wf = workflows.wan_i2v(s, prompts.motion_prompt(sh, b, "wan"), name, frames, seed + 7919 * i + 104729 * attempt,
+                                   prompts.video_loras(sh, b), f"{prefix}_seg")
+            res = c.run(wf, cancel=lambda: job.cancel_flag)
+            if not res["videos"]:
+                raise RuntimeError("ComfyUI returned no video")
+            seg = _save_outputs(c, res["videos"][:1], work, f"seg{i}_a{attempt}")[0]
+            render_s += res["seconds"]
+            info = media.probe(s["ffprobe"], seg)
+            likeness = take_likeness(s, seg, sh, b, info["duration"])
+            drift = likeness_drift(likeness, b)
+            if media.scene_cuts(s["ffmpeg"], seg):
+                drift.append("model-made cut")
+            score = likeness_score({"likeness": likeness}) - (1 if drift else 0)
+            if best is None or score > best[0]:
+                best = (score, seg)
+            job.say(f"  segment {i + 1}/{n} attempt {attempt + 1}: "
+                    + (", ".join(f"{k} {'/'.join('-' if v is None else f'{v:.2f}' for v in vs)}" for k, vs in likeness.items()) or "no faces")
+                    + (f" - {'; '.join(drift)}" if drift else ""))
+            if not drift:
+                break
+        seg = best[1]
+        if parts:                                   # its first frame repeats the previous segment's last frame
+            trimmed = os.path.splitext(seg)[0] + "_trim.mp4"
+            media._run([s["ffmpeg"], "-y", "-v", "error", "-i", seg, "-vf", "trim=start_frame=1,setpts=PTS-STARTPTS",
+                        "-an", "-c:v", "libx264", "-crf", "16", "-pix_fmt", "yuv420p", trimmed])
+            seg = trimmed
+        parts.append(seg)
+        frames_total += frames
+        if i < n - 1:
+            cur = media.last_frame(s["ffmpeg"], best[1], os.path.join(work, f"seg{i}_last.png"))
+    os.makedirs(out_dir, exist_ok=True)
+    path = os.path.join(out_dir, f"{sh['id']}_t_chain_{seed}.mp4")
+    normalised = []
+    for k, part in enumerate(parts):            # one codec/timebase so the concat demuxer can copy
+        dst = os.path.join(work, f"part{k}.mp4")
+        media._run([s["ffmpeg"], "-y", "-v", "error", "-i", part, "-an", "-r", str(fps), "-c:v", "libx264",
+                    "-crf", "16", "-pix_fmt", "yuv420p", "-video_track_timescale", "16000", dst])
+        normalised.append(dst)
+    media.concat(s["ffmpeg"], normalised, path)
+    return path, render_s, frames_total
+
+
 def take_likeness(s, path, sh, b, seconds) -> dict:
     """{character id: [start, middle, end]}: best face similarity to all of that character's references at 5%, 50%
     and 95% of a take; None where no face was visible at all."""
@@ -2240,6 +2299,9 @@ def job_takes(job, sid, eid, shot_ids=None, takes=None, force=False, engine_over
             job.say(f"{sh['id']}: end anchored to the first frame (hold the framing)")
         max_s = 30.0 if engine in ("openart", "openart_mcp") else 15.0 if engine == "higgsfield" else float(s[engine]["max_seconds"])
         seconds = min(float(sh.get("duration_s") or 3), max_s)
+        # Wan clips stop at max_seconds; with wan.chain on, a longer shot is built from chained segments
+        wan_seconds = (min(float(sh.get("duration_s") or 3), float(s["wan"].get("chain_max_seconds", 20)))
+                       if engine == "wan" and s["wan"].get("chain") else seconds)
         if engine in ("ltx_lipsync", "infinitetalk"):
             row = next(r for r in lipsync_engine.layout(e, max_s) if r["id"] == sh["id"])
             seconds = row["len"]
@@ -2387,6 +2449,11 @@ def job_takes(job, sid, eid, shot_ids=None, takes=None, force=False, engine_over
                 lipsync_engine.shot_audio(s, e, sh, row, length, voice)
                 wf = lipsync_engine.workflow(s, first_name, c.upload(voice, f"studio_{eid}_{sh['id']}_voice.wav"),
                                              lipsync_engine.prompt(sh, b), length, seed, prefix)
+            elif engine == "wan" and wan_seconds > seconds + 0.5:
+                job.say(f"{sh['id']}: take {t + 1}/{n_takes} (wan, {wan_seconds:.1f}s in chained segments)...")
+                path, render_s, frames = wan_chain(job, s, c, sh, b, first, wan_seconds, seed, prefix, out_dir, eid)
+                res = {"videos": [path], "seconds": render_s}
+                wf = None
             elif engine == "wan":
                 frames = workflows.wan_frames(seconds, int(s["wan"]["fps"]))
                 wf = workflows.wan_i2v(s, prompts.motion_prompt(sh, b, "wan"), first_name, frames, seed,
@@ -2401,11 +2468,12 @@ def job_takes(job, sid, eid, shot_ids=None, takes=None, force=False, engine_over
                         voice_name = c.upload(vpath, f"studio_voice_{os.path.basename(vpath)}")
                 wf = workflows.ltx_i2v(s, prompts.motion_prompt(sh, b, "ltx"), first_name, frames, seed,
                                        end_name, voice_name, prefix)
-            job.say(f"{sh['id']}: take {t + 1}/{n_takes} ({engine}, {frames} frames, {seconds:.1f}s)...")
-            res = c.run(wf, cancel=lambda: job.cancel_flag)
-            if not res["videos"]:
-                raise RuntimeError("ComfyUI returned no video")
-            path = _save_outputs(c, res["videos"][:1], out_dir, f"{sh['id']}_t")[0]
+            if wf is not None:
+                job.say(f"{sh['id']}: take {t + 1}/{n_takes} ({engine}, {frames} frames, {seconds:.1f}s)...")
+                res = c.run(wf, cancel=lambda: job.cancel_flag)
+                if not res["videos"]:
+                    raise RuntimeError("ComfyUI returned no video")
+                path = _save_outputs(c, res["videos"][:1], out_dir, f"{sh['id']}_t")[0]
             raw_take = None
             if engine == "infinitetalk" and row["lines"]:
                 # InfiniteTalk returns picture only: the voice drove the mouth but is not in the file, so the cut
@@ -2424,7 +2492,7 @@ def job_takes(job, sid, eid, shot_ids=None, takes=None, force=False, engine_over
                 except lipsync.NoFace:
                     job.say("  no face found for the lip-sync pass; keeping the take as rendered")
             info = media.probe(s["ffprobe"], path)
-            flags = media.qc_video(path, seconds, info["duration"])
+            flags = media.qc_video(path, seconds if wf is not None else wan_seconds, info["duration"])
             spf = res["seconds"] / max(1, frames)
             job.say(f"  done in {res['seconds']:.0f}s ({spf:.2f} s/frame){' - flags: ' + ', '.join(flags) if flags else ''}")
             item = {"file": store.rel(path), "engine": engine, "model": {"minimax_local": "MiniMax-H3", "ltx_lipsync": "LTX-2.3 lip-sync"}.get(engine, engine), "seed": seed, "frames": frames,

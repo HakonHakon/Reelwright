@@ -46,3 +46,44 @@ def test_a_cut_inside_a_take_is_found(tmp_path):
     cuts = media.scene_cuts("ffmpeg", cut)
     assert len(cuts) == 1 and 0.9 <= cuts[0] <= 1.1
     assert "cut to a new shot at 1.0s" in jobs.identity_flags({"cuts": cuts})[0]
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg not installed")
+def test_a_long_wan_shot_is_chained_and_a_drifting_segment_re_rolled(tmp_path, monkeypatch):
+    from studio import settings
+    s = settings.load()
+    s["ffmpeg"], s["ffprobe"] = "ffmpeg", "ffprobe"
+    clip = str(tmp_path / "clip.mp4")
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=160x120:rate=16:duration=5",
+                    "-pix_fmt", "yuv420p", clip], check=True)
+    first = str(tmp_path / "first.png")
+    media.last_frame("ffmpeg", clip, first)
+    runs, scores = [], iter([[0.5, 0.4, 0.1], [0.5, 0.5, 0.5], [0.5, 0.5, 0.5], [0.5, 0.5, 0.5], [0.5, 0.5, 0.5]])
+
+    class Client:
+        def upload(self, path, name):
+            return name
+
+        def run(self, wf, cancel=None):
+            runs.append(wf)
+            return {"videos": [{"filename": "x.mp4"}], "seconds": 10}
+
+    def save(c, items, dest, stem):
+        dst = f"{dest}/{stem}.mp4"
+        shutil.copy(clip, dst)
+        return [dst]
+
+    class Job:
+        def check(self): pass
+        def say(self, text): pass
+
+    monkeypatch.setattr(jobs, "_save_outputs", save)
+    monkeypatch.setattr(jobs.workflows, "wan_i2v", lambda *a, **k: {"seed": a[4]})
+    monkeypatch.setattr(jobs.prompts, "motion_prompt", lambda *a, **k: "dance")
+    monkeypatch.setattr(jobs.prompts, "video_loras", lambda *a, **k: [])
+    monkeypatch.setattr(jobs, "take_likeness", lambda *a: {"maryam": next(scores)})
+    path, render_s, frames = jobs.wan_chain(Job(), s, Client(), {"id": "SH1"}, BIBLE, first, 15.0, 1, "p",
+                                            str(tmp_path / "takes"), "ep")
+    assert len(runs) == 4                                  # three segments, the first rolled twice
+    duration = media.probe("ffprobe", path)["duration"]
+    assert 14.5 <= duration <= 15.1 and render_s == 40

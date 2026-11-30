@@ -129,6 +129,8 @@ DEFAULTS = {
         "steps": 4,
         "shift": 5.0,
         "max_seconds": 5,
+        "chain": True,              # a longer shot is built from chained clips (each segment's faces checked)
+        "chain_max_seconds": 20,
         "negative": "blurry, static, deformed, extra fingers, watermark, subtitles, text",
     },
     "ltx_lipsync": {

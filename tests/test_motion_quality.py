@@ -69,3 +69,21 @@ def test_wan_prompt_names_people_without_repainting_their_clothes():
               "video_lora": {"name": "m_high_noise.safetensors", "trigger": "m4ry4m"}}}}
     p = prompts.motion_prompt({"characters": [{"id": "m", "position": "left"}], "action": "She dances."}, b, "wan")
     assert "m4ry4m, Maryam on the left of the frame" in p and "sweater" not in p and "blonde" not in p
+
+
+def test_long_movement_shot_becomes_cuts_with_the_beats_in_order():
+    from studio import planner
+    dance = planner.new_shot(id="S01_SH03", scene_id="S01", order=0, duration_s=16.0, duration_locked=True,
+                             camera="static", characters=[{"id": "m"}],
+                             action="00:16–00:32. She steps in. She taps twice. She spins. She bows. Slow tracking.")
+    talk = planner.new_shot(id="S01_SH04", scene_id="S01", order=1, duration_s=12.0, characters=[{"id": "m"}],
+                            dialogue=[{"speaker": "m", "line": "Hi there"}])
+    short = planner.new_shot(id="S01_SH05", scene_id="S01", order=2, duration_s=6.0, characters=[{"id": "m"}])
+    out = planner.split_motion_shots([dance, talk, short])
+    assert [s["id"] for s in out] == ["S01_SH03", "S01_SH03_2", "S01_SH03_3", "S01_SH04", "S01_SH05"]
+    assert [s["order"] for s in out] == [0, 1, 2, 3, 4]
+    pieces = out[:3]
+    assert abs(sum(s["duration_s"] for s in pieces) - 16.0) < 0.05
+    assert all(s["camera"] == "Slow tracking" and s["start_mode"] == "new" for s in pieces)
+    assert " ".join(s["action"] for s in pieces) == "She steps in. She taps twice. She spins. She bows."
+    assert pieces[1]["split_from"] == "S01_SH03" and pieces[1]["frame"]["candidates"] == []

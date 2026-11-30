@@ -1,5 +1,6 @@
 """Story -> bible draft, scenes and shots. The LLM is schema-constrained to bible ids."""
 
+import copy
 import math
 import re
 
@@ -489,8 +490,8 @@ ENGINE_RULES = (
     "(walking, running, dancing, gestures, b-roll) goes to a motion model that moves bodies well but cannot move lips "
     "to a voice. So never put on-screen dialogue on a walking, running or dancing shot: make narration over movement "
     "a voice-over line (voiceover=true), or cut to a closer still shot for the spoken line. One continuous movement "
-    "per shot, about 5 seconds; a longer movement is rendered in 5-second pieces, so describe its beats in order, one "
-    "sentence each. Camera moves go only in camera, never in action."
+    "per shot, 3-6 seconds: a dance or walk longer than 8 seconds is split into separate cuts of about 5 seconds, "
+    "so describe its beats in order, one sentence each. Camera moves go only in camera, never in action."
 )
 
 
@@ -686,6 +687,50 @@ def compute_duration(shot: dict, b: dict, max_seconds: float) -> float:
     return round(min(max(total, floor), max_seconds), 1)
 
 
+MOTION_SHOT_MAX_SECONDS = 8.0     # longer body movement is split into cuts (Wan chains degrade after ~8 s)
+MOTION_SHOT_TARGET_SECONDS = 5.0
+
+
+def split_motion_shots(shots: list[dict], max_seconds: float = MOTION_SHOT_MAX_SECONDS,
+                       target_seconds: float = MOTION_SHOT_TARGET_SECONDS) -> list[dict]:
+    """A long shot without on-screen speech or singing (a dance, a walk) becomes several cuts of about 5 s, each
+    with its part of the action in order and its own first frame. One long motion take is rendered as chained
+    pieces, and faces, light and even the room drift a little at every hand-over; a cut resets all of that.
+    Lip-sync shots are left alone. Returns the new list (the split shots keep the original's order)."""
+    from . import prompts, providers
+    out = []
+    for sh in shots:
+        d = float(sh.get("duration_s") or 0)
+        if (d <= max_seconds or not sh.get("characters") or providers.on_screen_speech(sh) or providers.shot_sings(sh)
+                or sh.get("cutaway")):
+            out.append(sh)
+            continue
+        k = max(2, math.ceil(d / target_seconds - 0.2))
+        staged = prompts.staged(sh)
+        parts = [x for x in re.split(r"(?<=[.!?])\s+", staged.get("action") or "") if x.strip()]
+        for i in range(k):
+            if len(parts) >= k:
+                action = " ".join(parts[round(i * len(parts) / k):round((i + 1) * len(parts) / k)])
+            else:
+                action = staged.get("action") or ""
+                if i:
+                    action = "Continuing the same movement: " + action
+            piece = copy.deepcopy(sh)
+            piece.update(id=sh["id"] if i == 0 or not sh.get("id") else f"{sh['id']}_{i + 1}", action=action,
+                         camera=staged.get("camera", ""), duration_s=round(d / k, 2),
+                         action_seconds=round(d / k - 0.5, 2), start_mode="new",
+                         flows_from_previous=bool(i) or sh.get("flows_from_previous", False),
+                         frame={"candidates": [], "selected": None, "locked": False, "bible_sig": ""},
+                         takes={"items": [], "selected": None, "locked": False, "trim_in": 0.0, "trim_out": 0.0},
+                         split_from=sh.get("id") or "")
+            if i:
+                piece.pop("first_frame", None)       # blocking describes the opening moment of the original only
+            out.append(piece)
+    for n, sh in enumerate(out):
+        sh["order"] = n
+    return out
+
+
 def plan_episode(s: dict, sid: str, story: str, log=print, reference_mode: bool = False) -> tuple[list, list, dict]:
     """(scenes, shots, check): check compares the plan with the runtime / shot count the brief asks for."""
     b = store.bible(sid)
@@ -714,6 +759,12 @@ def plan_episode(s: dict, sid: str, story: str, log=print, reference_mode: bool 
         fit_durations(shots, scenes, b, s["ltx"]["max_seconds"])
     check = plan_check(budget, shots)
     log(("✓ " if check["ok"] else "⚠ ") + check["message"])
+    if not reference_mode and not budget["shots"]:       # a shot count stated in the brief is a hard limit
+        before = len(shots)
+        shots = split_motion_shots(shots)
+        if len(shots) > before:
+            log(f"  split long movement shots into cuts of about {MOTION_SHOT_TARGET_SECONDS:.0f}s: "
+                f"{before} -> {len(shots)} shots (same runtime)")
     return scenes, shots, check
 
 

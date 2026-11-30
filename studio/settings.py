@@ -138,8 +138,8 @@ DEFAULTS = {
         "shift": 5.0,
         "max_seconds": 5,
         "chain": True,              # a longer shot is built from chained clips (each segment's faces checked)
-        "chain_max_seconds": 20,
-        "chain_segment_seconds": 4.0,   # shorter links drift less; each starts on a frame chosen for its faces
+        "chain_max_seconds": 10,        # at most 2 pieces: past ~8 s light, room and faces drift; plan cuts instead
+        "chain_segment_seconds": 5.0,   # each piece starts on a frame of the one before chosen for its faces
         "handover_window": 0.3,         # ...from the last 30% of the segment before
         "negative": "blurry, static, deformed, extra fingers, watermark, subtitles, text",
     },

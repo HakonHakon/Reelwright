@@ -2053,9 +2053,34 @@ def take_identity_check(s, path, sh, b, seconds) -> dict | None:
     return check
 
 
-LIKENESS_ENGINES = {"wan", "ltx", "minimax_local", "ltx_lipsync", "infinitetalk"}   # local: a re-roll costs only time
+LIKENESS_ENGINES = {"wan", "wan_animate", "ltx", "minimax_local", "ltx_lipsync", "infinitetalk"}   # local: a re-roll costs only time
 LIKENESS_SAMPLES = (0.05, 0.5, 0.95)
 DRIFT_DROP = 0.25      # a face this much less like its references than at the start has turned into someone else
+
+
+def motion_driver(s, sid, eid, e, sh, seconds, out_dir) -> str | None:
+    """The driving clip for Wan Animate at Wan's size and 16 fps, `seconds` long (its last frame held if the source is
+    shorter): the shot's uploaded motion reference from motion_ref_start, else (a reconstructed episode) the shot's
+    own window of the source video. None when the shot has neither."""
+    src, start = "", 0.0
+    if sh.get("motion_ref") and os.path.exists(store.abs_media(sh["motion_ref"])):
+        src, start = store.abs_media(sh["motion_ref"]), float(sh.get("motion_ref_start") or 0)
+    else:
+        ref = sh.get("reference") or {}
+        source = ((e.get("reference_rebuild") or {}).get("source") or (e.get("source_video_analysis") or {}).get("source"))
+        if source and ref.get("start_s") is not None and os.path.exists(store.abs_media(source)):
+            src, start = store.abs_media(source), float(ref["start_s"])
+    if not src:
+        return None
+    W, H, fps = int(s["wan"]["width"]), int(s["wan"]["height"]), int(s["wan"]["fps"])
+    frames = workflows.wan_frames(seconds, fps)
+    os.makedirs(out_dir, exist_ok=True)
+    dst = os.path.join(out_dir, f"{sh['id']}_driver_{int(time.time())}.mp4")
+    media._run([s["ffmpeg"], "-y", "-v", "error", "-ss", f"{start:.3f}", "-i", src, "-an",
+                "-vf", f"fps={fps},scale={W}:{H}:force_original_aspect_ratio=decrease,pad={W}:{H}:(ow-iw)/2:(oh-ih)/2,"
+                       f"setsar=1,tpad=stop_mode=clone:stop_duration={seconds + 1:.2f}",
+                "-frames:v", str(frames), "-c:v", "libx264", "-crf", "16", "-pix_fmt", "yuv420p", dst])
+    return dst
 
 
 def wan_interp(s, c) -> str | None:
@@ -2324,6 +2349,10 @@ def job_takes(job, sid, eid, shot_ids=None, takes=None, force=False, engine_over
             job.say(f"{sh['id']}: no one speaks or sings on screen - rendering with {providers.MOTION_ENGINE} "
                     f"instead of {engine} (lip-sync is only for faces that follow a voice)")
             engine = providers.MOTION_ENGINE
+        if engine == "wan_animate" and not (sh.get("motion_ref") or (sh.get("reference") or {}).get("start_s") is not None):
+            job.say(f"{sh['id']}: Wan Animate needs a motion reference video (Takes page: Motion reference); "
+                    "rendering with Wan instead")
+            engine = providers.MOTION_ENGINE
         if last_engine and engine != last_engine and last_engine not in CLOUD_ENGINES:
             c.free()
         last_engine = engine
@@ -2530,6 +2559,12 @@ def job_takes(job, sid, eid, shot_ids=None, takes=None, force=False, engine_over
                 lipsync_engine.shot_audio(s, e, sh, row, length, voice)
                 wf = lipsync_engine.workflow(s, first_name, c.upload(voice, f"studio_{eid}_{sh['id']}_voice.wav"),
                                              lipsync_engine.prompt(sh, b), length, seed, prefix)
+            elif engine == "wan_animate":
+                frames = workflows.wan_frames(seconds, int(s["wan"]["fps"]))
+                driver = motion_driver(s, sid, eid, e, sh, seconds, out_dir)
+                wf = workflows.wan_animate(s, prompts.motion_prompt(sh, b, "wan"), first_name,
+                                           c.upload(driver, f"studio_{eid}_{sh['id']}_driver.mp4"), frames, seed,
+                                           prefix, interp_model=wan_interp(s, c))
             elif engine == "wan" and wan_seconds > seconds + 0.5:
                 job.say(f"{sh['id']}: take {t + 1}/{n_takes} (wan, {wan_seconds:.1f}s in chained segments)...")
                 path, render_s, frames = wan_chain(job, s, c, sh, b, first, wan_seconds, seed, prefix, out_dir, eid)

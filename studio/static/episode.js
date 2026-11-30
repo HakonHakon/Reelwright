@@ -1431,7 +1431,16 @@ async function tabTakes(el, ctx) {
     const del = $("#delete-checked", el); del.disabled = !count; del.textContent = count ? `Delete checked (${count})` : "Delete checked";
   };
   $("#chk-all", el).onchange = (ev) => { boxes().forEach((b) => { b.checked = ev.target.checked; }); refreshChecks(); };
-  el.addEventListener("change", (ev) => { if (ev.target.matches("input[data-chk]")) { refreshChecks(); estimateTakeCosts(); } });
+  el.addEventListener("change", async (ev) => {
+    if (ev.target.matches("input[data-chk]")) { refreshChecks(); estimateTakeCosts(); }
+    const up = ev.target.dataset.upmotion;
+    if (up && ev.target.files[0]) {
+      const fd = new FormData(); fd.append("file", ev.target.files[0]);
+      try { await FORM(`${ctx.base}/shots/${up}/motion_ref`, fd); toast("Motion reference set. Render this shot with Wan 2.2 Animate."); reload(); }
+      catch (err) { toast(String(err.message || err), true); }
+      ev.target.value = "";
+    }
+  });
   // Delete takes of the ticked shots, or of all shots. Locked shots are skipped. Only the lists change: the files stay on disk.
   const deleteTakes = async (ids) => {
     const items = {}; let takes = 0, locked = 0;
@@ -1586,6 +1595,7 @@ async function tabTakes(el, ctx) {
     if (ds.more && ds.shot) submitTakeBatch({ shot_ids: [ds.shot], takes: n(), force: true, ...modelChoice() });
     if (ds.face != null && ds.shot) startJob(`${ctx.base}/shots/${ds.shot}/face_correction`, { index: +ds.face, model: $(`#face-${ds.shot}`).value });
     if (ds.next && ds.shot) { await POST(`${ctx.base}/shots/${ds.shot}/next_from_last`); toast("Next shot's first frame set from this take."); reload(); }
+    if (ds.motionClear) { const fd = new FormData(); fd.append("clear", "1"); await FORM(`${ctx.base}/shots/${ds.motionClear}/motion_ref`, fd); toast("Motion reference removed."); reload(); }
     if (ds.trim && ds.shot) { await POST(`${ctx.base}/shots/${ds.shot}/take`, { trim_in: parseFloat($(`#ti-${ds.shot}`).value) || 0, trim_out: parseFloat($(`#to-${ds.shot}`).value) || 0 }); App.dirty = false; toast("Trim saved."); }
   };
   // Takes queued for Claude chat finish outside any Studio job, so poll while some are waiting. Poll quickly
@@ -1655,6 +1665,11 @@ function takeCard(ctx, sh) {
         <select id="face-${sh.id}" style="margin:0 8px 6px;width:calc(100% - 16px)" aria-label="Face correction model"><option value="qwen_identity" ${ctx.e._settings.face_model === "qwen_identity" ? "selected" : ""}>Qwen Image Edit · every frame</option><option value="minimax_identity" ${ctx.e._settings.face_model === "minimax_identity" ? "selected" : ""}>Match character references · MiniMax H3</option><option value="keep" ${ctx.e._settings.face_model === "keep" ? "selected" : ""}>KEEP (main face, temporal)</option><option value="codeformer" ${ctx.e._settings.face_model === "codeformer" ? "selected" : ""}>CodeFormer (all faces)</option></select>
         <button data-next="1" data-shot="${sh.id}" title="Extract the last frame of the selected take as the next shot's first frame">Last frame → next shot's first frame</button></div></details></div>
     <details><summary>motion prompt</summary><pre class="prompt">${esc(sh._motion_prompt)}</pre></details>
+    <div class="row small motion-ref" style="margin:4px 0">Motion reference <span class="muted">(Wan Animate copies its movement)</span>:
+      ${sh.motion_ref ? `<a href="${media(sh.motion_ref)}" target="_blank">${esc(sh.motion_ref.split("/").pop())}</a>${sh.motion_ref_start ? ` from ${sh.motion_ref_start}s` : ""}
+        <button class="link" data-motion-clear="${esc(sh.id)}">remove</button>`
+        : (sh.reference && sh.reference.start_s != null) ? `<span class="muted">the source video's window</span>` : `<span class="muted">none</span>`}
+      <label class="btn file-pick" style="margin:0">Upload video<input type="file" accept="video/*,.mp4,.mov,.webm,.m4v" data-upmotion="${esc(sh.id)}" aria-label="Upload a motion reference video for ${esc(sh.id)}"></label></div>
     <div class="cands"><div class="cands-in">${items.map((t, k) => `<div class="cand ${sh.takes.selected === k || (sh.takes.selected == null && k === 0) ? "sel" : ""}">
       <div class="frame"><video playsinline preload="none" controls ${t.first_frame || f?.file ? `poster="${media(t.first_frame || f.file)}"` : ''} src="${media(t.file)}"></video></div>
       <div class="meta"><span class="code">${esc(sh.id)}/T${k + 1}</span>${sh.takes.selected === k || (sh.takes.selected == null && k === 0) ? `<span class="pick">picked</span>` : ""}<span>${esc(t.model || t.engine)}${t.face_correction ? " · " + esc(t.face_correction) + " corrected" : ""}, ${t.seconds}s, ${t.render_s}s render</span> ${(t.flags || []).map((x) => `<span class="chip warn">${esc(x)}</span>`).join(" ")}</div>

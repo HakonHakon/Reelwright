@@ -143,6 +143,14 @@ DEFAULTS = {
         "handover_window": 0.3,         # ...from the last 30% of the segment before
         "negative": "blurry, static, deformed, extra fingers, watermark, subtitles, text",
     },
+    "wan_animate": {                  # Wan 2.2 Animate: the first frame performs a driving video's movement (SDPose)
+        "unet": "wan2.2_animate_14B_int8_convrot.safetensors",
+        "lora": "lightx2v_I2V_14B_480p_cfg_step_distill_rank64_bf16.safetensors",
+        "clip_vision": "clip_vision_h.safetensors",
+        "pose_model": "sdpose_wholebody_fp16.safetensors",
+        "person_detector": "rt_detr_v4-x-hgnet_fp16.safetensors",
+        "max_people": 2, "steps": 6, "cfg": 1.0, "shift": 5.0, "chunk": 77, "motion_frames": 5, "max_seconds": 20,
+    },
     "ltx_lipsync": {
         "template": "workflows/ltx2.3_ia2v_api.json",
         "max_seconds": 10.5,

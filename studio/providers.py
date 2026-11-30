@@ -14,6 +14,7 @@ VIDEO_MODELS = [
     {"engine": "ltx_lipsync", "id": "ltx_lipsync", "name": "LTX-2.3 lip-sync · local, mouths follow the voiced lines"},
     {"engine": "infinitetalk", "id": "infinitetalk", "name": "InfiniteTalk · local, the speaker's mouth follows the voiced lines"},
     {"engine": "wan", "id": "wan", "name": "Wan 2.2 · local, silent"},
+    {"engine": "wan_animate", "id": "wan_animate", "name": "Wan 2.2 Animate · local, copies a reference video's movement (dance)"},
     {"engine": "minimax", "id": "MiniMax-Hailuo-2.3", "name": "MiniMax Hailuo 2.3 · cloud"},
     {"engine": "minimax", "id": "MiniMax-Hailuo-2.3-Fast", "name": "MiniMax Hailuo 2.3 Fast · cloud"},
     {"engine": "minimax", "id": "MiniMax-Hailuo-02", "name": "MiniMax Hailuo 02 · cloud"},
@@ -106,6 +107,18 @@ def engine_problem(s, engine):
         except openart_mcp.OpenArtMCPError as exc:
             return str(exc)
         return ""
+    if engine == "wan_animate":
+        from . import comfy
+        a = s["wan_animate"]
+        try:
+            c = comfy.Comfy(s["comfy_host"], timeout=5)
+            missing = [x for x, (node, field) in ((a["unet"], ("UNETLoader", "unet_name")),
+                                                 (a["person_detector"], ("UNETLoader", "unet_name")),
+                                                 (a["pose_model"], ("CheckpointLoaderSimple", "ckpt_name")))
+                       if x not in c.options(node, field)]
+        except Exception:
+            return ""                    # ComfyUI not reachable: the render job reports what is missing
+        return (f"Wan 2.2 Animate is not installed in ComfyUI (missing {', '.join(missing)})." if missing else "")
     if engine == "ltx_lipsync":
         from . import lipsync_engine
         if not os.path.isfile(lipsync_engine.template(s)):

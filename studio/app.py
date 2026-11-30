@@ -34,6 +34,7 @@ EDITABLE_SHOT_FIELDS = {
     "video_model", "image_prompt_extra", "motion_prompt_extra", "image_prompt_override", "motion_prompt_override", "notes",
     "cover", "cutaway", "cue_line", "frame_from", "post_sync", "face",
     "first_frame", "screen_text", "source_analysis", "source_video_props", "video_mode", "min_seconds",
+    "sings", "voiceover", "motion_ref_start",
 }
 
 
@@ -216,6 +217,11 @@ def _required_model_options(s):
         require("CLIPLoader", "clip_name", s["wan"]["text_encoder"])
         require("VAELoader", "vae_name", s["wan"]["vae"])
         require("LoraLoaderModelOnly", "lora_name", s["wan"]["high_lightning"], s["wan"]["low_lightning"])
+    if "wan_animate" in engines:
+        a = s["wan_animate"]
+        require("UNETLoader", "unet_name", a["unet"], a["person_detector"])
+        require("CheckpointLoaderSimple", "ckpt_name", a["pose_model"])
+        require("LoraLoaderModelOnly", "lora_name", a["lora"])
     if "minimax_local" in engines:
         h = s["minimax_local"]
         require("UNETLoader", "unet_name", h["unet"])
@@ -1858,6 +1864,30 @@ async def shot_upload_frame(sid: str, eid: str, shot_id: str, file: UploadFile =
                                               "sig": store.bible_signature(b, sh), "original": store.rel(raw),
                                               "check": None})
             sh["frame"]["selected"] = len(sh["frame"]["candidates"]) - 1
+    return _decorate(sid, store.update_episode(sid, eid, apply))
+
+
+@app.post("/api/s/{sid}/e/{eid}/shots/{shot_id}/motion_ref")
+async def shot_motion_ref(sid: str, eid: str, shot_id: str, file: UploadFile = File(None), start: float = Form(0.0),
+                          clear: str = Form("")):
+    """A driving video for the Wan Animate engine: the shot's first frame performs this clip's movement (from
+    `start` seconds). `clear` removes it."""
+    e = _ep(sid, eid)
+    store.find_shot(e, shot_id)
+    rel = ""
+    if file is not None and not clear:
+        if not (file.content_type or "").startswith("video/") and not re.search(r"\.(mp4|mov|webm|mkv|m4v)$", file.filename or "", re.I):
+            raise HTTPException(400, "Choose a video file (MP4, MOV or WebM) as the motion reference.")
+        raw = await _save_upload(file, os.path.join(store.ep_dir(sid, eid), "motion"), f"{shot_id}_{file.filename or 'motion.mp4'}")
+        try:
+            media.probe(_s()["ffprobe"], raw)
+        except media.MediaError as exc:
+            raise HTTPException(400, "Could not read this video.") from exc
+        rel = store.rel(raw)
+
+    def apply(ep):
+        sh = store.find_shot(ep, shot_id)
+        sh["motion_ref"], sh["motion_ref_start"] = rel, max(0.0, float(start or 0)) if rel else 0.0
     return _decorate(sid, store.update_episode(sid, eid, apply))
 
 

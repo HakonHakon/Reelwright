@@ -444,6 +444,80 @@ def wan_i2v(s: dict, prompt: str, first_frame: str, frames: int, seed: int,
     return wf
 
 
+# ── Video: Wan 2.2 Animate (motion from a reference video) ─────────────
+
+def wan_animate(s: dict, prompt: str, first_frame: str, driver_video: str, frames: int, seed: int,
+                prefix: str = "studio/take", interp_model: str | None = None) -> dict:
+    """The approved first frame (cast, clothes, room) performs the movement of a driving video: SDPose draws the
+    driver's skeleton each frame and Wan 2.2 Animate renders the first frame's people in those poses. Long takes are
+    chunks of `chunk` frames, each continuing from the last frames of the one before (Comfy's native extension), so
+    the motion keeps its momentum and the faces keep coming from the reference, not from the previous chunk."""
+    a, w = s["wan_animate"], s["wan"]
+    W, H = int(w["width"]), int(w["height"])
+    LEN, MOTION = int(a["chunk"]), int(a["motion_frames"])
+    wf = {
+        "unet": {"class_type": "UNETLoader", "inputs": {"unet_name": a["unet"], "weight_dtype": "default"}},
+        "lora": {"class_type": "LoraLoaderModelOnly", "inputs": {"model": ["unet", 0], "lora_name": a["lora"],
+                                                                 "strength_model": float(a.get("lora_strength", 1.0))}},
+        "shift": {"class_type": "ModelSamplingSD3", "inputs": {"model": ["lora", 0], "shift": float(a["shift"])}},
+        "clip": {"class_type": "CLIPLoader", "inputs": {"clip_name": w["text_encoder"], "type": "wan", "device": "default"}},
+        "pos": {"class_type": "CLIPTextEncode", "inputs": {"clip": ["clip", 0], "text": prompt}},
+        "neg": {"class_type": "CLIPTextEncode", "inputs": {"clip": ["clip", 0], "text": w["negative"]}},
+        "vae": {"class_type": "VAELoader", "inputs": {"vae_name": w["vae"]}},
+        "ref": {"class_type": "LoadImage", "inputs": {"image": first_frame}},
+        "cvl": {"class_type": "CLIPVisionLoader", "inputs": {"clip_name": a["clip_vision"]}},
+        "cve": {"class_type": "CLIPVisionEncode", "inputs": {"clip_vision": ["cvl", 0], "image": ["ref", 0], "crop": "none"}},
+        "drv": {"class_type": "LoadVideo", "inputs": {"file": driver_video}},
+        "drvc": {"class_type": "GetVideoComponents", "inputs": {"video": ["drv", 0]}},
+        "sdp": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": a["pose_model"]}},
+        "det": {"class_type": "UNETLoader", "inputs": {"unet_name": a["person_detector"], "weight_dtype": "default"}},
+        "box": {"class_type": "RTDETR_detect", "inputs": {"model": ["det", 0], "image": ["drvc", 0], "threshold": 0.5,
+                                                          "class_name": "person", "max_detections": int(a.get("max_people", 2))}},
+        "kp": {"class_type": "SDPoseKeypointExtractor", "inputs": {"model": ["sdp", 0], "vae": ["sdp", 2],
+                                                                   "image": ["drvc", 0], "batch_size": 16, "bboxes": ["box", 0]}},
+        "pose": {"class_type": "SDPoseDrawKeypoints", "inputs": {"keypoints": ["kp", 0], "draw_body": True, "draw_hands": True,
+                                                                 "draw_face": False, "draw_feet": True, "stick_width": 4,
+                                                                 "face_point_size": 2, "score_threshold": 0.3, "draw_head": True}},
+    }
+    chunks = 1 + max(0, -(-(frames - LEN) // (LEN - MOTION)))
+    prev, offset, joined = None, None, None
+    for k in range(chunks):
+        node = {"positive": ["pos", 0], "negative": ["neg", 0], "vae": ["vae", 0], "width": W, "height": H,
+                "length": LEN, "batch_size": 1, "clip_vision_output": ["cve", 0], "reference_image": ["ref", 0],
+                "pose_video": ["pose", 0], "continue_motion_max_frames": MOTION,
+                "video_frame_offset": offset if offset else 0}
+        if prev:
+            node["continue_motion"] = [prev, 0]
+        wf[f"an{k}"] = {"class_type": "WanAnimateToVideo", "inputs": node}
+        wf[f"ks{k}"] = {"class_type": "KSampler", "inputs": {
+            "model": ["shift", 0], "positive": [f"an{k}", 0], "negative": [f"an{k}", 1], "latent_image": [f"an{k}", 2],
+            "seed": int(seed) + k, "steps": int(a["steps"]), "cfg": float(a.get("cfg", 1.0)), "sampler_name": "euler",
+            "scheduler": "simple", "denoise": 1.0}}
+        wf[f"tl{k}"] = {"class_type": "TrimVideoLatent", "inputs": {"samples": [f"ks{k}", 0], "trim_amount": [f"an{k}", 3]}}
+        wf[f"dec{k}"] = {"class_type": "VAEDecode", "inputs": {"samples": [f"tl{k}", 0], "vae": ["vae", 0]}}
+        wf[f"new{k}"] = {"class_type": "ImageFromBatch", "inputs": {"image": [f"dec{k}", 0], "batch_index": [f"an{k}", 4],
+                                                                   "length": 4096}}
+        joined = f"new{k}" if joined is None else _image_batch(wf, joined, f"new{k}", k)
+        prev, offset = f"dec{k}", [f"an{k}", 5]
+    wf["cut"] = {"class_type": "ImageFromBatch", "inputs": {"image": [joined, 0], "batch_index": 0, "length": int(frames)}}
+    images, fps = ["cut", 0], float(w["fps"])
+    mult = int(w.get("interpolate", 1) or 1)
+    if interp_model and mult > 1:
+        wf["rifel"] = {"class_type": "FrameInterpolationModelLoader", "inputs": {"model_name": interp_model}}
+        wf["rife"] = {"class_type": "FrameInterpolate", "inputs": {"interp_model": ["rifel", 0], "images": images,
+                                                                   "multiplier": mult}}
+        images, fps = ["rife", 0], fps * mult
+    wf["vid"] = {"class_type": "CreateVideo", "inputs": {"images": images, "fps": fps}}
+    wf["save"] = {"class_type": "SaveVideo", "inputs": {"video": ["vid", 0], "filename_prefix": prefix,
+                                                        "format": "auto", "codec": "auto"}}
+    return wf
+
+
+def _image_batch(wf: dict, a: str, b: str, k: int) -> str:
+    wf[f"cat{k}"] = {"class_type": "ImageBatch", "inputs": {"image1": [a, 0], "image2": [b, 0]}}
+    return f"cat{k}"
+
+
 def wan_output_fps(s: dict, interp_model: str | None) -> int:
     """Frame rate of a Wan take as saved: the model's 16 fps, doubled when RIFE runs."""
     mult = int(s["wan"].get("interpolate", 1) or 1)

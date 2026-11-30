@@ -14,7 +14,7 @@ const store = {
   set(k, v) { try { localStorage.setItem(k, v); } catch { /* private mode */ } },
 };
 
-const App = { status: null, loras: [], route: [], refreshers: [], lastJobs: {}, refreshPending: false, sd: {}, series: [] };
+const App = { status: null, loras: [], route: [], refreshers: [], lastJobs: {}, jobLogOpen: {}, jobsHtml: "", refreshPending: false, sd: {}, series: [] };
 document.title = APP_NAME;
 $("#app-name").textContent = APP_NAME;
 
@@ -339,19 +339,37 @@ async function pollJobs() {
     $("#jobs-title").textContent = active.length ? `Activity · ${active.length} running` : "Activity";
     $("#jobs-badge").hidden = !active.length; $("#jobs-badge").textContent = active.length;
     $("#jobs-btn").classList.toggle("busy", active.length > 0);
-    $("#jobs-list").innerHTML = jobs.slice(0, 14).map((j) => {
+    const list = $("#jobs-list");
+    // The list is rebuilt every poll; keep where the reader is. Remember the panel's scroll, each log's scroll
+    // (a log scrolled to its end keeps following new lines) and any log the reader opened or closed.
+    const listTop = list.scrollTop, logs = {};
+    list.querySelectorAll(".job[data-job]").forEach((el) => {
+      const pre = el.querySelector("pre");
+      if (pre) logs[el.dataset.job] = { top: pre.scrollTop, end: pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 4 };
+    });
+    const html = jobs.slice(0, 14).map((j) => {
       const progress = Array.isArray(j.progress) ? j.progress : [0, 0];
       const subprogress = typeof j.phase_progress === "number" ? j.phase_progress : 0;
       const pct = progress[1] ? Math.round((100 * (progress[0] + subprogress)) / progress[1]) : (j.status === "done" ? 100 : 0);
       const indeterminate = j.status === "running" && !!j.phase && j.phase_progress == null;
       const cls = { done: "good", error: "bad", running: "accent", cancelled: "warn", interrupted: "warn" }[j.status] || "";
-      return `<div class="job ${j.status}"><div class="row"><b class="grow">${esc(j.title)}</b><span class="chip ${cls}">${j.status}${j.status === "running" && progress[1] ? " " + pct + "%" : ""}</span>
+      const open = App.jobLogOpen[j.id] ?? (j.status === "running" || j.status === "error" || j.status === "interrupted");
+      return `<div class="job ${j.status}" data-job="${esc(j.id)}"><div class="row"><b class="grow">${esc(j.title)}</b><span class="chip ${cls}">${j.status}${j.status === "running" && progress[1] ? " " + pct + "%" : ""}</span>
         ${!j.external && (j.status === "running" || j.status === "queued") ? `<button class="link" data-cancel="${j.id}">cancel</button>` : ""}</div>
         <div class="bar ${indeterminate ? "indeterminate" : ""}"><div style="width:${pct}%"></div>${indeterminate ? `<i class="activity"></i>` : ""}</div>
         ${j.phase ? `<div class="job-phase">${esc(j.phase)}</div>` : ""}
         ${j.error ? `<div style="color:var(--bad)">${esc(j.error)}</div>` : ""}
-        <details ${j.status === "running" || j.status === "error" || j.status === "interrupted" ? "open" : ""}><summary>log</summary><pre>${esc(j.log.join("\n"))}</pre></details></div>`;
+        <details ${open ? "open" : ""}><summary>log</summary><pre>${esc(j.log.join("\n"))}</pre></details></div>`;
     }).join("") || `<div class="empty"><b>No activity yet</b>Renders and planning jobs show up here.</div>`;
+    if (html !== App.jobsHtml) {
+      App.jobsHtml = html;
+      list.innerHTML = html;
+      list.querySelectorAll(".job[data-job]").forEach((el) => {
+        const pre = el.querySelector("pre"), was = logs[el.dataset.job];
+        if (pre) pre.scrollTop = !was || was.end ? pre.scrollHeight : was.top;
+      });
+      list.scrollTop = listTop;
+    }
     let finished = false;
     for (const j of jobs) {
       const prev = App.lastJobs[j.id];
@@ -373,6 +391,8 @@ async function pollJobs() {
   } catch { /* ignore */ }
 }
 $("#jobs-list").addEventListener("click", async (e) => {
+  const summary = e.target.closest("summary"), job = e.target.closest(".job[data-job]");
+  if (summary && job) App.jobLogOpen[job.dataset.job] = !summary.parentElement.open;   // the reader's choice sticks
   const id = e.target.dataset.cancel;
   if (id) { await POST(`/api/jobs/${id}/cancel`); pollJobs(); }
 });

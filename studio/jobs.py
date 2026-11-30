@@ -2070,26 +2070,79 @@ def wan_interp(s, c) -> str | None:
         return None
 
 
+def _face_refs(sh, b) -> dict:
+    return {cid: rs for cid, rs in ((c["id"], [store.abs_media(r) for r in elements.character_refs(c)])
+                                    for c, _ in prompts.characters_in(sh, b)) if rs}
+
+
+def _frame_likeness(path: str, refs: dict) -> float:
+    """Worst character's best face similarity in one still (0 when someone's face is not found)."""
+    from . import detect
+    try:
+        faces = detect.analyze(path, refs)["faces"]
+    except Exception:
+        return 0.0
+    return min((max((f["sims"].get(cid, 0) for f in faces), default=0) for cid in refs), default=0.0)
+
+
+def chain_handover(s, seg: str, refs: dict, work: str, tag: str) -> tuple[str, str, float]:
+    """Where the next chained segment starts. Wan only sees one start image, so a last frame with a turned or
+    blurred face hands a worse face to the next segment and identity drifts with every link. Among the last
+    `handover_window` of the segment, pick the frame whose faces look most like the references, cut the segment
+    there, and start the next one from it. Returns (segment, start frame, likeness)."""
+    info = media.probe(s["ffprobe"], seg)
+    fps = info["fps"] or 16.0
+    total = max(1, round(info["video_duration"] * fps))
+    window = float(s["wan"].get("handover_window", 0.3))
+    picks = sorted({total - 1 - round(k * window * total / 4) for k in range(5)})
+    best = None
+    for k in reversed(picks):                    # latest first: a tie keeps the later frame
+        if k < 1:
+            continue
+        still = os.path.join(work, f"{tag}_f{k}.png")
+        media._run([s["ffmpeg"], "-y", "-v", "error", "-i", seg, "-vf", f"select=eq(n\\,{k})", "-fps_mode", "passthrough",
+                    "-frames:v", "1", still])
+        if not os.path.exists(still):
+            continue
+        score = _frame_likeness(still, refs) if refs else 0.0
+        # prefer later frames on ties: a frame cut earlier shortens the segment and costs render time
+        if best is None or score > best[1] + 0.03:
+            best = (k, score, still)
+    if best is None:
+        last = media.last_frame(s["ffmpeg"], seg, os.path.join(work, f"{tag}_last.png"))
+        return seg, last, 0.0
+    k, score, still = best
+    if k < total - 1:
+        cut = os.path.splitext(seg)[0] + "_cut.mp4"
+        media._run([s["ffmpeg"], "-y", "-v", "error", "-i", seg, "-vf", f"trim=end_frame={k + 1},setpts=PTS-STARTPTS",
+                    "-an", "-c:v", "libx264", "-crf", "16", "-pix_fmt", "yuv420p", cut])
+        seg = cut
+    return seg, still, score
+
+
 def wan_chain(job, s, c, sh, b, first, seconds, seed, prefix, out_dir, eid):
-    """A Wan take longer than one clip: segments of up to wan.max_seconds, each starting on the last frame of the
-    one before. A segment that loses a face is re-rolled (local, free) so drift is not carried into the next one;
-    the best attempt is kept. Returns (path, render seconds, frames)."""
-    fps, seg_max = int(s["wan"]["fps"]), float(s["wan"]["max_seconds"])
+    """A Wan take longer than one clip: segments of up to wan.chain_segment_seconds, each starting on a frame of the
+    one before (the best-likeness frame near its end, see chain_handover). A segment that loses a face is re-rolled
+    (local, free) so drift is not carried into the next one; the best attempt is kept. Segments are added until
+    the shot is covered. Returns (path, render seconds, frames)."""
+    fps = int(s["wan"]["fps"])
+    seg_max = min(float(s["wan"]["max_seconds"]), float(s["wan"].get("chain_segment_seconds") or s["wan"]["max_seconds"]))
     interp = wan_interp(s, c)
     out_fps = workflows.wan_output_fps(s, interp)
     n = max(1, math.ceil(seconds / seg_max - 0.15))
-    lengths = [seconds / n] * n
     tries = 1 + int(s.get("likeness_rerolls", 2))
+    refs = _face_refs(sh, b)
     work = os.path.join(out_dir, f"{sh['id']}_chain_{seed}")
     os.makedirs(work, exist_ok=True)
-    cur, parts, render_s, frames_total = first, [], 0.0, 0
-    for i, length in enumerate(lengths):
+    cur, parts, render_s, frames_total, covered, i = first, [], 0.0, 0, 0.0, 0
+    while seconds - covered > 0.4 and i < 2 * n + 2:
+        length = max(1.0, min(seconds / n, seconds - covered + 0.3))
         frames = workflows.wan_frames(length, fps)
         best = None
         for attempt in range(tries):
             job.check()
             name = c.upload(cur, f"studio_{eid}_{sh['id']}_seg{i}_{seed}.png")
-            wf = workflows.wan_i2v(s, prompts.motion_prompt(sh, b, "wan", segment=(i, n)), name, frames,
+            wf = workflows.wan_i2v(s, prompts.motion_prompt(sh, b, "wan", segment=(min(i, n - 1), n)), name, frames,
                                    seed + 7919 * i + 104729 * attempt, prompts.video_loras(sh, b), f"{prefix}_seg",
                                    interp_model=interp)
             res = c.run(wf, cancel=lambda: job.cancel_flag)
@@ -2111,15 +2164,20 @@ def wan_chain(job, s, c, sh, b, first, seconds, seed, prefix, out_dir, eid):
             if not drift:
                 break
         seg = best[1]
-        if parts:                                   # its first frame repeats the previous segment's last frame
+        last_needed = seconds - covered - media.probe(s["ffprobe"], seg)["video_duration"] <= 0.4
+        if not last_needed:
+            seg, cur, hand = chain_handover(s, seg, refs, work, f"seg{i}")
+            job.say(f"  hand-over frame for segment {i + 2}: likeness {hand:.2f}")
+        seg_s = media.probe(s["ffprobe"], seg)["video_duration"]
+        if parts:                                   # its first frame repeats the previous segment's hand-over frame
             trimmed = os.path.splitext(seg)[0] + "_trim.mp4"
             media._run([s["ffmpeg"], "-y", "-v", "error", "-i", seg, "-vf", "trim=start_frame=1,setpts=PTS-STARTPTS",
                         "-an", "-c:v", "libx264", "-crf", "16", "-pix_fmt", "yuv420p", trimmed])
             seg = trimmed
         parts.append(seg)
         frames_total += frames
-        if i < n - 1:
-            cur = media.last_frame(s["ffmpeg"], best[1], os.path.join(work, f"seg{i}_last.png"))
+        covered += seg_s
+        i += 1
     os.makedirs(out_dir, exist_ok=True)
     path = os.path.join(out_dir, f"{sh['id']}_t_chain_{seed}.mp4")
     normalised = []

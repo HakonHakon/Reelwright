@@ -82,8 +82,28 @@ def test_a_long_wan_shot_is_chained_and_a_drifting_segment_re_rolled(tmp_path, m
     monkeypatch.setattr(jobs.prompts, "motion_prompt", lambda *a, **k: "dance")
     monkeypatch.setattr(jobs.prompts, "video_loras", lambda *a, **k: [])
     monkeypatch.setattr(jobs, "take_likeness", lambda *a: {"maryam": next(scores)})
+    s["wan"]["chain_segment_seconds"] = 5.0
     path, render_s, frames = jobs.wan_chain(Job(), s, Client(), {"id": "SH1"}, BIBLE, first, 15.0, 1, "p",
                                             str(tmp_path / "takes"), "ep")
     assert len(runs) == 4                                  # three segments, the first rolled twice
     duration = media.probe("ffprobe", path)["duration"]
     assert 14.5 <= duration <= 15.1 and render_s == 40
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg not installed")
+def test_chain_hands_over_on_the_frame_whose_faces_match_best(tmp_path, monkeypatch):
+    from studio import settings
+    s = settings.load()
+    s["ffmpeg"], s["ffprobe"] = "ffmpeg", "ffprobe"
+    clip = str(tmp_path / "seg.mp4")
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=160x120:rate=16:duration=5",
+                    "-pix_fmt", "yuv420p", clip], check=True)
+    # 80 frames; candidates are the last 30%: 79, 73, 67, 61, 55. Frame 67 shows the faces best.
+    monkeypatch.setattr(jobs, "_frame_likeness", lambda path, refs: 0.7 if path.endswith("_f67.png") else 0.4)
+    seg, start, score = jobs.chain_handover(s, clip, {"maryam": ["ref.png"]}, str(tmp_path), "seg0")
+    assert score == 0.7 and start.endswith("_f67.png")
+    assert round(media.probe("ffprobe", seg)["video_duration"] * 16) == 68     # cut right after the hand-over frame
+    # nothing clearly better than the last frame: keep the whole segment
+    monkeypatch.setattr(jobs, "_frame_likeness", lambda path, refs: 0.5)
+    seg, start, _ = jobs.chain_handover(s, clip, {"maryam": ["ref.png"]}, str(tmp_path), "seg1")
+    assert seg == clip and start.endswith("_f79.png")

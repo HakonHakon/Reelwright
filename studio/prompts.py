@@ -470,8 +470,11 @@ def motion_prompt(shot: dict, bible: dict, engine: str = "ltx", segment: tuple[i
             where = POSITION_WORDS.get((ch.get("position") or "").lower(), "")
             text = " ".join(x for x in (c.get("name") or c["id"], where) if x)
             chars.append(f"{_video_trigger(c)}, {text}" if _video_trigger(c) else text)
+        camera = (shot.get("camera") or "").strip()
+        # Long dance takes drifted wider and wider; unless the shot asks for a move, hold the distance.
+        hold = "" if CAMERA_MOVE.search(camera) else "The camera keeps the same distance and framing; the people stay the same size in frame"
         lines = [style.get("look", ""), "; ".join(chars), shot.get("action", ""),
-                 f"Camera: {shot.get('camera', '')}" if shot.get("camera") else "",
+                 f"Camera: {camera}" if camera else "", hold,
                  shot.get("motion_prompt_extra", "")]
         return _resolve_source_tokens(". ".join(l.strip().rstrip(".") for l in lines if l and l.strip()) + ".", shot, bible)
 

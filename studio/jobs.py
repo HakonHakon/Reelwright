@@ -2091,6 +2091,27 @@ def motion_driver(s, sid, eid, e, sh, seconds, out_dir) -> str | None:
     return dst
 
 
+def washed_out(s, path: str) -> float | None:
+    """Time (s) where a take dissolves into a bright haze (the picture loses most of its contrast against its own
+    first frame: a known Wan failure on bright scenes), or None."""
+    from PIL import Image, ImageStat
+    import tempfile
+    with tempfile.TemporaryDirectory(prefix="rw_wash_") as tmp:
+        try:
+            media._run([s["ffmpeg"], "-y", "-v", "error", "-i", path, "-vf", "fps=2,scale=160:-1,format=gray",
+                        os.path.join(tmp, "f%04d.png")])
+        except media.MediaError:
+            return None
+        frames = sorted(os.listdir(tmp))
+        stds = [ImageStat.Stat(Image.open(os.path.join(tmp, f))).stddev[0] for f in frames]
+    if len(stds) < 3 or stds[0] < 8:
+        return None
+    for i, v in enumerate(stds[1:], 1):
+        if v < stds[0] * 0.55:
+            return i / 2.0
+    return None
+
+
 def job_motion_starter(job, only=None):
     """Render the motion library's starter set locally: Z-Image draws neutral studio figures (one and two people,
     full body and waist up), Wan 2.2 animates each basic move from them. Moves already in the library are skipped."""
@@ -2121,8 +2142,16 @@ def job_motion_starter(job, only=None):
         wf = workflows.wan_i2v(cfg, motion + " Plain bright studio, steady locked-off camera, the people stay fully in "
                                "frame, natural real-time speed.", c.upload(bases[base], f"motion_base_{base}.png"),
                                workflows.wan_frames(5.0, int(cfg["wan"]["fps"])), 4100 + done, None, "studio/motion")
-        res = c.run(wf, cancel=lambda: job.cancel_flag)
-        clip = _save_outputs(c, res["videos"][:1], work, mid)[0]
+        for attempt in range(3):                       # a hazy, washed-out render is re-rolled (local, free)
+            wf["20"]["inputs"]["noise_seed"] = wf["21"]["inputs"]["noise_seed"] = 4100 + done + 7919 * attempt
+            if "19" in wf:
+                wf["19"]["inputs"]["noise_seed"] = 4100 + done + 7919 * attempt
+            res = c.run(wf, cancel=lambda: job.cancel_flag)
+            clip = _save_outputs(c, res["videos"][:1], work, f"{mid}_a{attempt}")[0]
+            haze = washed_out(s, clip)
+            if haze is None:
+                break
+            job.say(f"  washed out at {haze:.1f}s - re-rolling")
         motion_library.add(clip, name, tags, framing, people, "starter", motion, mid, 5.0, move=True)
         done += 1
         job.progress = [done, len(todo) + len(rev)]
@@ -2681,6 +2710,10 @@ def job_takes(job, sid, eid, shot_ids=None, takes=None, force=False, engine_over
             if engine in LIKENESS_ENGINES:
                 item["likeness"] = take_likeness(s, path, sh, b, info["duration"])
                 drift = likeness_drift(item["likeness"], b)
+                if engine in ("wan", "wan_animate"):
+                    haze = washed_out(s, path)
+                    if haze is not None:
+                        drift.append(f"washed out from {haze:.1f}s")
                 cuts = media.scene_cuts(s["ffmpeg"], path)
                 if cuts:
                     drift.append(f"the model cut to a new shot at {', '.join(f'{x:.1f}s' for x in cuts[:3])}")

@@ -6,9 +6,10 @@ the work can be picked up again from git alone.
 ## What is live
 
 The studio on port 8020 (`reelwright.service`) runs from the working tree of `~/RealAI/Reelwright`. That checkout is
-on branch `claude/project-thread-h4dnzr` and holds **uncommitted** work from several threads. In practice it is
-`claude/project-thread-rfpwm7`, plus the dialogue-voicing change (uncommitted, see below) and video-to-plan (copied
-in from `claude/project-thread-1u00i7` and restarted 2026-12-01 13:20). Never run `git add -A` or switch branches in
+on branch `claude/project-thread-h4dnzr` and holds **uncommitted** work from several threads. Since 2026-12-01 13:30 it
+matches `claude/project-thread-gju8t7` (rfpwm7 + 1u00i7 + dialogue voicing + two-speaker lip-sync), except for an
+uncommitted Takes-editor change in `studio/static/episode.js` and `index.html` (the editor stays folded until the Takes
+stage is approved) that no branch holds yet. Never run `git add -A` or switch branches in
 that checkout. Make commits in a separate worktree, then copy them across.
 
 ## How the branches stack
@@ -20,7 +21,11 @@ origin/main (304547a, PR #7 merged)
       └─ claude/project-thread-7izfij  (+2)  Director frame prompts, Light field
          ├─ claude/project-thread-rfpwm7  (+1)  frame Prompt viewer
          └─ claude/project-thread-1u00i7  (+3)  Assistant video-to-plan, these notes
+            └─ claude/project-thread-gju8t7  (+3)  rfpwm7 cherry-picked, dialogue voicing, two-speaker lip-sync
 ```
+
+`claude/project-thread-gju8t7` already contains rfpwm7 (cherry-picked, studio.css conflict resolved), so merging it
+alone brings in everything above it.
 
 Nothing above `origin/main` is merged yet, and no pull request is open for any of it. `origin/claude/project-thread-h4dnzr` is
 already merged into main (PR #7). Its three newer local commits reach the remote only through the branches stacked on top. Merge
@@ -43,10 +48,23 @@ in stack order: 4wyl4d, then 7izfij, then rfpwm7 and 1u00i7. The last two both b
 - b336ede: Wan takes that wash out into a bright haze are flagged and re-rolled.
 - 30517c9: facial expressions are forced per character in frames and takes (`studio/expressions.py`). Wan shift changed from 5 to 8, which fixes the walk.
 
-### Dialogue voicing before lip-sync (uncommitted)
-- `jobs._voice_missing_lines`: unvoiced dialogue is voiced before a lip-sync take renders, so the take is not
-  silent. Tests are in `tests/test_lipsync_voicing.py`. This exists only in the live checkout's working tree. It still
-  needs committing on a branch.
+### claude/project-thread-gju8t7: voicing and two-speaker lip-sync
+- 66046cd: rfpwm7's frame Prompt viewer, cherry-picked so this branch matches the live checkout.
+- a09db96: `jobs._voice_missing_lines` voices unvoiced dialogue before a lip-sync take renders, so the take is not silent
+  (tests in `tests/test_lipsync_voicing.py`). Was uncommitted in the live checkout until now.
+- Two-speaker lip-sync: with two people in frame, both mouths moved. A shot where one of two visible people speaks ran
+  InfiniteTalk in single-speaker mode, and that mode drives every face with the one track. Now every InfiniteTalk shot
+  with two or more visible faces runs in `two_speakers` mode (`lipsync_engine.talk_plan`). Each speaker gets their own
+  lines with silence in the other's turns. Listeners share one silent stream, so their mouths stay closed. The region masks
+  (`lipsync_engine.speaker_masks`) are drawn around the faces YuNet finds in the first frame. Faces are matched to people
+  by reference likeness, or by planned position if likeness is unclear. The masks never overlap, are centre-cropped like
+  the node's start image, and fall back to vertical strips only when faces are missing. The take log names who is voiced
+  and who is silent. With three or more speakers, only the two who talk most get a stream. InfiniteTalk takes are also
+  cut to the shot's frame count instead of running to the end of the last 81-frame chunk. Tests are in
+  `tests/test_two_speaker_lipsync.py`.
+- The ComfyUI node relies on the local patch in `/mnt/ai/ComfyUI/comfy_extras/nodes_wan.py` (`multi_audio_type = "para"`,
+  so the two streams stay time-aligned). Upstream uses "add", which plays speaker 2's stream after speaker 1's. Re-apply
+  the patch after a ComfyUI update.
 
 ### claude/project-thread-7izfij: Director frame prompts
 - 0cd580c: Director frames draw only the shot's cast, with no spoken captions. Close-ups stay close. Each scene gets its own light through the new shot field `light` (`planner.scene_light`). Prompt helpers are `prompts.still_action`, `only_cast_rule` and `CLOSE_CROP`.

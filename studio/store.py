@@ -150,11 +150,13 @@ def save_series_order(ids: list[str]) -> list[str]:
     return ids
 
 
-def create_series(name: str) -> dict:
+def create_series(name: str, production_type: str = "series") -> dict:
+    if production_type not in {"series", "movie"}:
+        raise ValueError("Production type must be 'series' or 'movie'.")
     with _lock:
         existing = {s["id"] for s in list_series()}
         sid = _unique(slug(name, "series"), existing)
-        s = {"id": sid, "name": name or sid, "created": now()}
+        s = {"id": sid, "name": name or sid, "created": now(), "production_type": production_type}
         _write(os.path.join(series_dir(sid), "series.json"), s)
         _write(os.path.join(bible_dir(sid), "style.json"),
                {**DEFAULT_STYLE, **_settings.load().get("style_defaults", {})})

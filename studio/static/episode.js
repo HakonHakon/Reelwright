@@ -65,6 +65,7 @@ const DIRECTOR_FIELDS = { action: "What happens", camera: "Camera", framing: "Fr
   image_prompt_extra: "Frame notes", motion_prompt_extra: "Motion notes", sound: "Sound", notes: "Notes", start_mode: "Starts from",
   appearance: "Appearance", acting_notes: "Acting notes", default_outfit: "Default outfit", outfit: "Outfit" };
 const DIRECTOR_EXAMPLES = ["Make shot 3 a close-up", "Maryam wears the red dress from scene 2 on", "We are 6 seconds too long"];
+const MOVIE_DIRECTOR_EXAMPLES = ["The current frame is too dark; make the lighting warmer", "The take changes the character's face; keep the approved look", "I want a quieter, slower camera move"];
 function directorTarget(ctx, a) {
   const shots = ctx.e.shots, t = String(a.target || "");
   if (a.type === "edit_shot" || a.type === "delete_shot") {
@@ -111,6 +112,7 @@ async function paintDirector(host, ctx) {
   let messages = [];
   try { messages = (await GET(`${ctx.base}/director`)).messages; } catch (error) { toast(String(error.message || error), true); }
   const pending = messages.flatMap((m) => (m.actions || []).filter((a) => a.status === "proposed"));
+  const examples = ctx.d.series.production_type === "movie" ? MOVIE_DIRECTOR_EXAMPLES : DIRECTOR_EXAMPLES;
   const reply = (m) => {
     const groups = new Map();
     for (const a of m.actions || []) {
@@ -127,11 +129,11 @@ async function paintDirector(host, ctx) {
   };
   const thread = messages.map((m) => m.role === "user" ? `<div class="dir-msg user"><p>${esc(m.content).replace(/\n/g, "<br>")}</p></div>` : reply(m)).join("");
   host.innerHTML = `<aside class="director-sheet" role="dialog" aria-label="Director" aria-modal="false">
-    <header class="dir-head"><div><h2>Director</h2><p>Proposes changes to this episode. Nothing changes until you apply it, and it never spends credits.</p></div>
+    <header class="dir-head"><div><h2>Director</h2><p>${ctx.d.series.production_type === "movie" ? "Directs the feature film in reviewable steps and asks when a creative choice needs your input. Proposed changes wait for your approval." : "Proposes changes to this episode. Nothing changes until you apply it, and it never spends credits."}</p></div>
       ${messages.length ? `<button type="button" class="link" id="dir-clear">Clear</button>` : ""}
       <button type="button" class="icon-btn" id="dir-close" aria-label="Close the Director">${ic("x")}</button></header>
-    <div class="dir-thread" id="dir-thread">${thread || `<div class="dir-empty"><b>Ask for a change in your own words</b>
-        <div class="dir-examples">${DIRECTOR_EXAMPLES.map((x) => `<button type="button" class="dir-example">${esc(x)}</button>`).join("")}</div></div>`}
+    <div class="dir-thread" id="dir-thread">${thread || `<div class="dir-empty"><b>${ctx.d.series.production_type === "movie" ? "Direct the whole feature film, one review at a time" : "Ask for a change in your own words"}</b>
+        <div class="dir-examples">${examples.map((x) => `<button type="button" class="dir-example">${esc(x)}</button>`).join("")}</div></div>`}
       ${Director.busy ? `<div class="dir-msg bot dir-thinking"><p>Thinking about it…</p></div>` : ""}</div>
     ${pending.length > 1 ? `<div class="dir-applybar"><span>${pending.length} changes waiting</span><button type="button" class="primary" id="dir-apply-all">Apply all ${pending.length}</button></div>` : ""}
     <form class="dir-compose" id="dir-form"><label class="sr-only" for="dir-input">Message the Director</label>
@@ -173,6 +175,18 @@ async function paintDirector(host, ctx) {
   $("#dir-form", host).onsubmit = send;
   input.onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing && !matchMedia("(pointer: coarse)").matches) send(e); };
   if (!messages.length && !Director.busy) input.focus({ preventScroll: true });
+}
+
+async function openMovieDirectorForShot(ctx, shotId, asset) {
+  Director.open = true;
+  Director.draft = `For movie shot ${shotId}, the ${asset} needs this change: `;
+  await paintDirector(document.querySelector("#director-panel"), ctx);
+  const toggle = document.querySelector("#director-toggle");
+  if (toggle) { toggle.classList.add("on"); toggle.setAttribute("aria-expanded", "true"); }
+  requestAnimationFrame(() => {
+    const input = document.querySelector("#dir-input");
+    if (input) { input.focus(); input.setSelectionRange(input.value.length, input.value.length); }
+  });
 }
 
 async function viewEpisode(view, sid, eid, tab) {
@@ -952,6 +966,8 @@ function framesStatus(ctx) {
 async function tabFrames(el, ctx) {
   await loadExpressions(); wireExpressions(el, ctx);
   const shots = ctx.e.shots;
+  const isMovie = ctx.d.series.production_type === "movie";
+  const movieFrameCurrent = isMovie ? shots.find((shot) => shot.start_mode !== "chain" && (!shot.frame?.locked || shot._stale)) : null;
   let activeShotId = shots[0]?.id || "";
   let composerDirty = false;
   const needs = shots.filter((s) => s.start_mode !== "chain" && s.frame.selected == null).length;
@@ -1098,16 +1114,18 @@ async function tabFrames(el, ctx) {
       </div>`;
   };
   el.innerHTML = `
+    ${isMovie && ctx.e.movie_director?.recovery ? `<div class="notice" role="status">A movie ${esc(ctx.e.movie_director.recovery.kind === "frames" ? "frame" : ctx.e.movie_director.recovery.kind === "takes" ? "take" : "planning")} job stopped (${esc(ctx.e.movie_director.recovery.status)}): ${esc(ctx.e.movie_director.recovery.message)} Saved outputs are kept; review them or retry the current shot.</div>` : ""}
     <div id="ms-composer"></div>
-    ${!ctx.e.gates.shots ? `<div class="notice">The shot list isn't approved yet. You can still render frames, but edits to shots later will mark them stale.</div>` : ""}
+    ${!ctx.e.gates.shots ? `<div class="notice">${ctx.d.series.production_type === "movie" ? "Approve the feature film shot list before rendering its first frames." : "The shot list isn't approved yet. You can still render frames, but edits to shots later will mark them stale."}</div>` : ""}
+    ${isMovie && ctx.e.gates.shots ? `<div class="notice">${ctx.e.movie_director?.active_job ? `Director is generating ${ctx.e.movie_director.active_job.kind === "takes" ? "a take" : "a first frame"} for <b>${esc(ctx.e.movie_director.active_job.shot_id || "the plan")}</b>${ctx.e.movie_director.active_job.phase ? ` — ${esc(ctx.e.movie_director.active_job.phase)}` : ""}.` : movieFrameCurrent ? `Director's next frame: <b>${esc(movieFrameCurrent.id)}</b> — ${movieFrameCurrent.frame?.selected != null ? "review the selected candidate, then Lock it to approve and continue" : (movieFrameCurrent.frame?.candidates || []).length ? "review the candidates and pick the frame that matches this shot" : "generate candidates, inspect the visual check, and pick the frame that matches this shot"}.` : "Every required feature-film frame is approved. Approve the frame stage, then continue to Takes."} ${movieFrameCurrent ? "Frames are generated one shot at a time." : ""} <button type="button" data-movie-director="${ctx.e.movie_director?.paused ? "resume" : "pause"}">${ctx.e.movie_director?.paused ? "Resume directing" : "Pause directing"}</button></div>` : ""}
     <details class="ms-library"><summary>All frames &amp; advanced tools</summary><div class="toolbar">
       <div class="tb-group">
-        <button class="${needs ? "primary" : ""}" id="render-missing" ${needs ? "" : "disabled title=\"Every shot already has a frame\""}>Render missing frames</button>
+        <button class="${needs ? "primary" : ""}" id="render-missing" ${isMovie ? "disabled title=\"Feature-film frames are generated one shot at a time\"" : needs ? "" : "disabled title=\"Every shot already has a frame\""}>Render missing frames</button>
         <select id="src-override" aria-label="Frame source"><option value="">Per-shot source</option><option value="flux_lora">Force Flux + LoRA</option><option value="zimage">Force Z-Image</option><option value="qwen_refs">Force Z-Image + Qwen identity</option><option value="qwen_2511">Force Qwen 2511 from photos</option>${imageOptions("Force ")}</select>
         <label class="row small" style="margin:0;gap:6px">Check with ${textPicker("check-model", "vision", "Model that checks rendered frames")}</label>
       </div>
       <div class="tb-group">
-        <button id="render-all">Re-render unlocked</button><button id="vision">Vision check</button>
+        <button id="render-all" ${isMovie ? "disabled title=\"Feature-film frames are reviewed one shot at a time\"" : ""}>Re-render unlocked</button><button id="vision" ${isMovie ? "disabled title=\"Each frame is checked when its candidates are generated\"" : ""}>Vision check</button>
         <label class="btn file-pick" title="Files named by shot id, e.g. S01_SH02.png">Bulk upload…<input type="file" id="bulk" multiple accept="image/*" aria-label="Bulk upload frames named by shot id"></label>
       </div>
       <span class="grow"></span>
@@ -1143,7 +1161,7 @@ async function tabFrames(el, ctx) {
     repaintCards($("#frames-list", el), ctx, ids, frameCard);
     renderComposer();
     const s = framesStatus(ctx), b = $("#render-missing", el);
-    $(".status-line", el).innerHTML = s.html; b.disabled = !s.needs; b.className = s.needs ? "primary" : ""; b.title = s.needs ? "" : "Every shot already has a frame";
+    $(".status-line", el).innerHTML = s.html; b.disabled = isMovie || !s.needs; b.className = s.needs ? "primary" : ""; b.title = isMovie ? "Feature-film frames are generated one shot at a time" : s.needs ? "" : "Every shot already has a frame";
   };
   const checker = () => $("#check-model")?.value || "";
   const submitFrames = async (body, fixedNote = "") => {
@@ -1233,7 +1251,16 @@ async function tabFrames(el, ctx) {
       return;
     }
     if (foldClick(ev, el, ctx, "frames", $("#frames-list", el), frameCard)) return;
-    const t = ev.target.closest("[data-pick], [data-zoom], [data-gate], [data-lock], [data-clearend], [data-render], [data-qwenface], [data-refine], [data-asend], [data-sentprompt]") || ev.target, ds = t.dataset;
+    const t = ev.target.closest("[data-pick], [data-zoom], [data-gate], [data-lock], [data-clearend], [data-render], [data-qwenface], [data-refine], [data-asend], [data-sentprompt], [data-movie-director]") || ev.target, ds = t.dataset;
+    if (ds.movieDirector) {
+      const state = await POST(`${ctx.base}/movie-director/control`, { action: ds.movieDirector });
+      if (ds.movieDirector === "resume" && !state.active_job && !state.recovery && movieFrameCurrent
+        && !(movieFrameCurrent.frame?.candidates || []).length) {
+        await submitFrames({ shot_ids: [movieFrameCurrent.id], force: true, source: "", check_model: checker() });
+      }
+      reload(); return;
+    }
+    if (ds.directReview && ds.shot) { await openMovieDirectorForShot(ctx, ds.shot, ds.directReview === "frame" ? "first-frame image" : "video take"); return; }
     if (ds.sentprompt != null && ds.shot) { const s = shots.find((x) => x.id === ds.shot); if (s) showSentPrompt(s, +ds.sentprompt); return; }
     if (composerDirty && t.matches("[data-pick], [data-rm], [data-gate], [data-lock], [data-clearend], [data-render], [data-qwenface], [data-refine], [data-asend]")) await saveComposer();
     if (ds.zoom) zoom(ds.zoom);
@@ -1243,7 +1270,22 @@ async function tabFrames(el, ctx) {
     if (ds.rm != null && ds.shot) { await POST(`${ctx.base}/shots/${ds.shot}/frame`, { remove: +ds.rm }); reload(); }
     if (ds.qwenface != null && ds.shot) startJob(`${ctx.base}/shots/${ds.shot}/frame_correction`, { index: +ds.qwenface });
     if (ds.refine && ds.shot) startJob(`${ctx.base}/shots/${ds.shot}/refine`, { index: +ds.idx, engine: ds.refine, denoise: parseFloat($(`#dn-${ds.shot}`)?.value || "0.3") });
-    if (ds.lock && ds.shot) { await POST(`${ctx.base}/shots/${ds.shot}/frame`, { lock: ds.lock === "1" }); reload(); }
+    if (ds.lock && ds.shot) {
+      await POST(`${ctx.base}/shots/${ds.shot}/frame`, { lock: ds.lock === "1" });
+      if (isMovie && ds.lock === "1" && !ctx.e.movie_director?.paused) {
+        const index = shots.findIndex((shot) => shot.id === ds.shot);
+        const next = shots.slice(index + 1).find((shot) => shot.start_mode !== "chain" && (!shot.frame?.locked || shot._stale));
+        if (next && !(next.frame?.candidates || []).length) {
+          toast(`Frame approved for ${ds.shot}. Generating the next frame, ${next.id}.`);
+          await submitFrames({ shot_ids: [next.id], force: true, source: "", check_model: checker() });
+          reload();
+          return;
+        }
+        if (next) toast(`Frame approved for ${ds.shot}. Review the existing candidates for ${next.id}.`);
+        else toast("All feature-film frames are approved. Approve the frame stage to continue to Takes.");
+      }
+      reload();
+    }
     if (ds.render && ds.shot) submitFrames({ shot_ids: [ds.shot], force: true, source: $(`#src-${ds.shot}`).value, check_model: checker() });
     if (ds.clearend && ds.shot) { await POST(`${ctx.base}/shots/${ds.shot}/frame`, { clear_end: true }); reload(); }
     if (ds.asend && ds.shot) { await POST(`${ctx.base}/shots/${ds.shot}/frame`, { set_end: ds.asend }); toast("Set as end frame."); reload(); }
@@ -1342,7 +1384,7 @@ function frameCard(ctx, sh) {
       ${chained ? "" : `<select id="src-${sh.id}"><option value="">${sourceLabel(sh._source)}</option><option value="flux_lora">Flux + LoRA</option><option value="zimage">Z-Image</option><option value="qwen_refs">Z-Image + Qwen identity</option><option value="qwen_2511">Qwen 2511 from photos</option>${imageOptions()}</select>
       <button data-render="1" data-shot="${sh.id}">Render ${isOpenArtImageFrameSource(sh._source || sh.frame_source) ? 1 : ctx.e._settings.candidates_per_shot} more</button>
       <label class="btn file-pick" style="margin:0;color:var(--ink)">Upload photo<input type="file" accept="image/*,.heic,.heif" data-upframe="${sh.id}" aria-label="Upload photo for ${esc(sh.id)}"></label>`}
-      <button data-lock="${sh.frame.locked ? 0 : 1}" data-shot="${sh.id}">${sh.frame.locked ? "Unlock" : "Lock"}</button></div>
+      ${ctx.d.series.production_type === "movie" ? `<button data-direct-review="frame" data-shot="${sh.id}">Tell Director</button>` : ""}<button data-lock="${sh.frame.locked ? 0 : 1}" data-shot="${sh.id}">${sh.frame.locked ? "Unlock" : "Lock"}</button></div>
     <div class="muted small shot-desc" title="Click to show all">${esc(sh.action)}${(sh.dialogue || []).length ? " · " + sh.dialogue.map((d) => esc(charName(ctx, d.speaker) + ": " + d.line)).join(" / ") : ""}</div>
     ${chained ? `<p class="muted">Chained: this shot starts from the last frame of ${esc("the previous shot's")} selected take (made at the Takes stage).</p>` : ""}
     ${expressionRow(ctx, sh, true)}
@@ -1501,11 +1543,16 @@ const EDITOR_OPEN_KEY = "reelwright.takesEditorOpen";
 let editorOpen = (() => { try { return localStorage.getItem(EDITOR_OPEN_KEY) === "1"; } catch { return false; } })();
 async function tabTakes(el, ctx) {
   const shots = ctx.e.shots;
+  const isMovie = ctx.d.series.production_type === "movie";
+  const movieTakeCurrent = isMovie ? shots.find((shot) => !shot.takes?.locked) : null;
   const spf = ctx.e.stats?.spf || {};
   const models = await GET("/api/models");
   ctx.motionLib = await GET("/api/motion_library").catch(() => []);
   await loadExpressions(); wireExpressions(el, ctx);
   el.innerHTML = `
+    ${isMovie && ctx.e.movie_director?.recovery ? `<div class="notice" role="status">A movie ${esc(ctx.e.movie_director.recovery.kind === "frames" ? "frame" : ctx.e.movie_director.recovery.kind === "takes" ? "take" : "planning")} job stopped (${esc(ctx.e.movie_director.recovery.status)}): ${esc(ctx.e.movie_director.recovery.message)} Saved outputs are kept; review them or retry the current shot.</div>` : ""}
+    ${isMovie ? `<div class="notice">${ctx.e.movie_director?.active_job ? `Director is generating a take for <b>${esc(ctx.e.movie_director.active_job.shot_id || "the plan")}</b>${ctx.e.movie_director.active_job.phase ? ` — ${esc(ctx.e.movie_director.active_job.phase)}` : ""}.` : movieTakeCurrent ? `Director's next take: <b>${esc(movieTakeCurrent.id)}</b> — review generated candidates and click “Approve take” before continuing.` : "Every feature-film take is approved. Review the edit in the Takes editor."} One shot is generated at a time, after all first frames are approved. <button type="button" data-movie-director="${ctx.e.movie_director?.paused ? "resume" : "pause"}">${ctx.e.movie_director?.paused ? "Resume directing" : "Pause directing"}</button></div>` : ""}
+    ${isMovie && ctx.e.gates?.takes ? `<div class="card"><div class="row"><b class="grow">Feature film assembly</b><span class="muted small">${ctx.e.movie_director?.completion?.approved_takes || 0}/${shots.length} approved takes · ${fmtSec(ctx.e.movie_director?.completion?.planned_seconds || 0)} planned</span><button class="primary" id="movie-assemble">Build movie cut from approved takes</button><a class="btn" href="#/s/${ctx.sid}/e/${ctx.eid}/cut">Open Cut</a></div><p class="muted small">Builds or refreshes the Takes timeline in story order. Your take library stays intact; edit the cut and render it in Cut.</p></div>` : ""}
     ${(() => { const n = ctx.e.shots.filter((s) => s.takes?.openart_pending?.history_id).length; return n ? `<div class="notice row"><span class="grow">⚠ ${pl(n, "paid OpenArt video")} from an interrupted render ${n === 1 ? "was" : "were"} never downloaded. Collecting ${n === 1 ? "it" : "them"} spends no credits.</span><button class="primary" id="oa-resume">Collect</button></div>` : ""; })()}
     ${ctx.e.reference_rebuild?.source ? `<div class="card"><div class="row"><b class="grow">Reference film</b><button class="primary" id="reference-render">Resume reference render</button><button id="reference-activity">Show queue</button></div><p class="muted small">Recreate the reference performance with this project's characters. Completed shots are kept; dialogue and timing follow the original. ${ctx.e.reference_rebuild.shots_done || 0}/${ctx.e.shots.length} shots saved · ${esc(ctx.e.reference_rebuild.status || "ready")}</p></div>` : !ctx.e.gates.frames ? `<div class="notice">First frames aren't approved yet. Shots without a selected frame are skipped.</div>` : ""}
     <div id="take-history"></div>
@@ -1519,9 +1566,9 @@ async function tabTakes(el, ctx) {
       </div>
       <div class="take-cost-estimate" id="take-cost-estimate" hidden aria-live="polite"></div>
       <div class="tt-actions">
-        <button class="primary" id="render-missing">Render shots without takes</button>
-        <button id="render-checked" title="Render only the shots ticked on their cards">Render checked shots</button>
-        <label class="row small check-all" style="margin:0"><input type="checkbox" id="chk-all" data-chk-all aria-label="Select all shots for batch render"> Select all</label>
+        <button class="primary" id="render-missing" ${isMovie ? "disabled title=\"Feature-film takes are reviewed one at a time\"" : ""}>Render shots without takes</button>
+        <button id="render-checked" title="Render only the shots ticked on their cards" ${isMovie ? "disabled" : ""}>Render checked shots</button>
+        <label class="row small check-all" style="margin:0"><input type="checkbox" id="chk-all" data-chk-all aria-label="Select all shots for batch render" ${isMovie ? "disabled" : ""}> Select all</label>
         ${songFile(ctx.e) ? `<button id="sing-song" title="Music video: InfiniteTalk takes whose mouths follow the singer's isolated vocals from each shot's window in the song">Lip-sync to the song</button>` : ""}
         ${songFile(ctx.e) ? `<button id="fix-song-lipsync" title="Keep each shot's selected take (e.g. a Higgsfield clip) but correct only its mouth to the song's vocals, with a local LatentSync pass">Fix lip-sync on selected takes</button>` : ""}
         <span class="grow"></span>
@@ -1539,6 +1586,7 @@ async function tabTakes(el, ctx) {
     <div class="list-bar"><button data-fold-all="1">${foldAllLabel("takes")}</button></div>
     <div id="take-library">${shots.map((sh) => takeCard(ctx, sh)).join("")}</div></details>`;
   const projectEngine = ctx.d.bible.style?.default_engine || "ltx";
+  if (isMovie) { $("#ntakes").value = "1"; $("#ntakes").disabled = true; }
   if (shots.some((sh) => ["openart", "openart_mcp"].includes(sh.engine || projectEngine))) { $("#ntakes").value = "1"; $("#ntakes").max = "2"; }
   // "All shots" ticks every shot card; the button shows how many are ticked. Ticks survive in-place updates of the cards.
   const boxes = () => $$("input[data-chk]", el);
@@ -1604,7 +1652,7 @@ async function tabTakes(el, ctx) {
   };
   $("#delete-checked", el).onclick = () => deleteTakes($$("input[data-chk]:checked", el).map((x) => x.dataset.chk));
   $("#delete-all", el).onclick = () => deleteTakes(null);
-  const n = () => parseInt($("#ntakes").value) || 1;
+  const n = () => isMovie ? 1 : parseInt($("#ntakes").value) || 1;
   const modelChoice = () => {
     const option = $("#take-model").selectedOptions[0];
     return { engine: option.dataset.engine || "", model: option.value };
@@ -1721,6 +1769,26 @@ async function tabTakes(el, ctx) {
   el.onclick = async (ev) => {
     if (foldClick(ev, el, ctx, "takes", $("#take-library", el), takeCard)) return;
     const t = ev.target.closest("button") || ev.target, ds = t.dataset;
+    if (ds.movieDirector) {
+      const state = await POST(`${ctx.base}/movie-director/control`, { action: ds.movieDirector });
+      if (ds.movieDirector === "resume" && ctx.e.gates.frames && !state.active_job && !state.recovery && movieTakeCurrent
+        && !(movieTakeCurrent.takes?.items || []).length && !(movieTakeCurrent.takes?.remote_pending || []).length) {
+        await submitTakeBatch({ shot_ids: [movieTakeCurrent.id], takes: 1, force: true, ...modelChoice() });
+      }
+      reload(); return;
+    }
+    if (ds.directReview && ds.shot) { await openMovieDirectorForShot(ctx, ds.shot, "video take"); return; }
+    if (t.id === "movie-assemble") {
+      const existingClips = (ctx.e.timeline?.clips || []).length;
+      const note = existingClips ? " This replaces the current Takes timeline clips with approved feature-film takes; your take library and source files remain available." : " This creates the Takes timeline from approved feature-film takes.";
+      if (!(await ask(`Assemble ${pl(shots.length, "approved take")} in story order?${note}`, "Build movie cut"))) return;
+      try {
+        await POST(`${ctx.base}/movie-director/assemble`, { replace_existing: existingClips > 0 });
+        toast("Movie cut assembled in story order. Opening Cut.");
+        location.hash = `#/s/${ctx.sid}/e/${ctx.eid}/cut`;
+      } catch (error) { toast(String(error.message || error), true); }
+      return;
+    }
     if (ds.timelineAdd != null || ds.timelineReplace != null || ds.timelineOverlay != null) openEditor();
     if (ds.timelineAdd != null && ds.shot) return editor.addTake(ds.shot, +ds.timelineAdd);
     if (ds.timelineReplace != null && ds.shot) return editor.addTake(ds.shot, +ds.timelineReplace, true);
@@ -1732,7 +1800,22 @@ async function tabTakes(el, ctx) {
     if (ds.rm != null && ds.shot) { if (await ask("Remove this take from the list?", "Remove", true)) { await POST(`${ctx.base}/shots/${ds.shot}/take`, { remove: +ds.rm }); reload(); } }
     if (ds.claudeRetry) { await POST(`/api/claude-bridge/takes/${encodeURIComponent(ds.claudeRetry)}/retry`, {}); reload(); }
     if (ds.claudeCancel) { if (await ask("Remove this take from the Claude chat queue?", "Cancel take", true)) { await api("DELETE", `/api/claude-bridge/takes/${encodeURIComponent(ds.claudeCancel)}`); reload(); } }
-    if (ds.lock && ds.shot) { await POST(`${ctx.base}/shots/${ds.shot}/take`, { lock: ds.lock === "1" }); reload(); }
+    if (ds.lock && ds.shot) {
+      await POST(`${ctx.base}/shots/${ds.shot}/take`, { lock: ds.lock === "1" });
+      if (isMovie && ds.lock === "1" && !ctx.e.movie_director?.paused) {
+        const index = shots.findIndex((shot) => shot.id === ds.shot);
+        const next = shots.slice(index + 1).find((shot) => !shot.takes?.locked);
+        if (next && !(next.takes?.items || []).length && !(next.takes?.remote_pending || []).length) {
+          toast(`Take approved for ${ds.shot}. Generating the next take, ${next.id}.`);
+          await submitTakeBatch({ shot_ids: [next.id], takes: 1, force: true, ...modelChoice() });
+          reload();
+          return;
+        }
+        if (next) toast(`Take approved for ${ds.shot}. Review the existing takes for ${next.id}.`);
+        else toast("All feature-film takes are approved. Review the edit in the Takes editor.");
+      }
+      reload();
+    }
     if (ds.more && ds.shot) submitTakeBatch({ shot_ids: [ds.shot], takes: n(), force: true, ...modelChoice() });
     if (ds.face != null && ds.shot) startJob(`${ctx.base}/shots/${ds.shot}/face_correction`, { index: +ds.face, model: $(`#face-${ds.shot}`).value });
     if (ds.next && ds.shot) { await POST(`${ctx.base}/shots/${ds.shot}/next_from_last`); toast("Next shot's first frame set from this take."); reload(); }
@@ -1819,7 +1902,7 @@ function takeCard(ctx, sh) {
       <span class="grow"></span>
       <div class="take-head-acts">
       <button data-more="1" data-shot="${sh.id}" title="Render ${items.length ? "more takes" : "takes"} of this shot">${items.length ? "More takes" : "Render"}</button>
-      <button data-lock="${sh.takes.locked ? 0 : 1}" data-shot="${sh.id}" class="${sh.takes.locked ? "on" : ""}" title="${sh.takes.locked ? "Locked: batch renders skip this shot. Click to unlock." : "Lock the picked take so batch renders skip this shot"}">${sh.takes.locked ? "Unlock" : "Lock"}</button>
+      ${ctx.d.series.production_type === "movie" ? `<button data-direct-review="take" data-shot="${sh.id}">Tell Director</button>` : ""}<button data-lock="${sh.takes.locked ? 0 : 1}" data-shot="${sh.id}" class="${sh.takes.locked ? "on" : ""}" title="${ctx.d.series.production_type === "movie" ? (sh.takes.locked ? "Approved take; unlock to revise it." : "Approve this shot's selected take and continue to the next shot.") : (sh.takes.locked ? "Locked: batch renders skip this shot. Click to unlock." : "Lock the picked take so batch renders skip this shot")}">${ctx.d.series.production_type === "movie" ? (sh.takes.locked ? "Approved" : "Approve take") : (sh.takes.locked ? "Unlock" : "Lock")}</button>
       <details class="more-menu"><summary class="icon-btn" aria-label="More actions for ${esc(sh.id)}" title="More actions">${ic("dots")}</summary><div class="more-pop">
         <label for="face-${sh.id}" style="margin:6px 8px 2px">Face correction model</label>
         <select id="face-${sh.id}" style="margin:0 8px 6px;width:calc(100% - 16px)" aria-label="Face correction model"><option value="qwen_identity" ${ctx.e._settings.face_model === "qwen_identity" ? "selected" : ""}>Qwen Image Edit · every frame</option><option value="minimax_identity" ${ctx.e._settings.face_model === "minimax_identity" ? "selected" : ""}>Match character references · MiniMax H3</option><option value="keep" ${ctx.e._settings.face_model === "keep" ? "selected" : ""}>KEEP (main face, temporal)</option><option value="codeformer" ${ctx.e._settings.face_model === "codeformer" ? "selected" : ""}>CodeFormer (all faces)</option></select>

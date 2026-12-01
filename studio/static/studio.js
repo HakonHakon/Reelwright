@@ -581,7 +581,7 @@ async function viewHome(view) {
       const imgs = d ? [...Object.values(d.bible.characters).map(charThumb), ...Object.values(d.bible.locations).map(locThumb)].filter(Boolean).slice(0, 3) : [];
       const cells = [0, 1, 2].map((i) => `<i>${imgs[i] ? `<img src="${imgs[i]}" loading="lazy" alt="">` : ""}</i>`).join("");
       return `<div class="project-card"><a class="sheet" href="#/s/${esc(s.id)}"><div class="strip">${cells}</div><h3>${esc(s.name)}</h3>
-        <div class="muted small">${d ? `${pl(d.episodes.length, "episode")}, ${pl(Object.keys(d.bible.characters).length, "character")}, ${pl(Object.keys(d.bible.locations).length, "location")}` : ""}</div></a>
+        <div class="muted small">${s.production_type === "movie" ? "Feature film · " : ""}${d ? `${pl(d.episodes.length, "episode")}, ${pl(Object.keys(d.bible.characters).length, "character")}, ${pl(Object.keys(d.bible.locations).length, "location")}` : ""}</div></a>
         <div class="project-order" aria-label="Project position">
           <button type="button" data-project-move="${k}" data-direction="-1" aria-label="Move ${esc(s.name)} up" title="Move up" ${k === 0 ? "disabled" : ""}>↑</button>
           <span>${k + 1}</span>
@@ -619,19 +619,20 @@ async function viewHome(view) {
 
 async function viewSeries(view, sid) {
   const d = await getSeries(sid);
+  const isMovie = d.series.production_type === "movie";
   crumbs([[d.series.name, null]]);
   const chars = Object.values(d.bible.characters), locs = Object.values(d.bible.locations);
   view.innerHTML = `
     <div class="page-head"><div><h1>${esc(d.series.name)}</h1>
-      <p class="sub">${pl(d.episodes.length, "episode")}, ${pl(d.episodes.reduce((a, e) => a + e.shots, 0), "shot")}, ${pl(chars.length, "character")}, ${pl(locs.length, "location")}. <a href="#/s/${sid}/style">Style &amp; props</a></p></div></div>
-    <div class="card" style="margin:16px 0"><h2 style="margin-top:0">Create an episode from video</h2>
+      <p class="sub">${isMovie ? "Feature film · " : ""}${pl(d.episodes.length, "episode")}, ${pl(d.episodes.reduce((a, e) => a + e.shots, 0), "shot")}, ${pl(chars.length, "character")}, ${pl(locs.length, "location")}. <a href="#/s/${sid}/style">Style &amp; props</a></p></div></div>
+    ${isMovie ? "" : `<div class="card" style="margin:16px 0"><h2 style="margin-top:0">Create an episode from video</h2>
       <p class="muted small">Analyze a video locally, then add its characters, locations, shots and dialogue to a new episode in this project.</p>
       <div class="row"><input id="shotparser-video" type="file" accept="video/*,.mp4,.mov,.mkv,.webm,.avi,.m4v,.mpeg,.mpg" aria-label="Choose a video to analyze" style="flex:2;min-width:240px">
       <button id="shotparser-import" class="primary">Analyze video</button></div>
-      <p id="shotparser-status" class="muted small" role="status" aria-live="polite"></p></div>
-    <div class="section-head"><h2>Episodes</h2></div>
-    ${d.episodes.length ? `<div class="eplist">${d.episodes.map((e, k) => `<a class="eprow" href="#/s/${sid}/e/${e.id}/story"><span class="n">EP ${String(k + 1).padStart(2, "0")}</span><span class="t">${esc(e.title)}</span><span class="muted small">${pl(e.shots, "shot")}</span><button type="button" class="link ep-clone" data-clone="${esc(e.id)}" data-title="${esc(e.title)}">Clone</button></a>`).join("")}</div>` : `<div class="empty"><b>No episodes yet</b>Name one below to start writing.</div>`}
-    ${addCard("new-ep", "Episode title", "add-ep", "New episode", true)}
+      <p id="shotparser-status" class="muted small" role="status" aria-live="polite"></p></div>`}
+    <div class="section-head"><h2>${isMovie ? "Feature film" : "Episodes"}</h2></div>
+    ${d.episodes.length ? `<div class="eplist">${d.episodes.map((e, k) => `<a class="eprow" href="#/s/${sid}/e/${e.id}/story"><span class="n">${isMovie ? "FILM" : `EP ${String(k + 1).padStart(2, "0")}`}</span><span class="t">${esc(e.title)}</span><span class="muted small">${pl(e.shots, "shot")}</span>${isMovie ? "" : `<button type="button" class="link ep-clone" data-clone="${esc(e.id)}" data-title="${esc(e.title)}">Clone</button>`}</a>`).join("")}</div>` : `<div class="empty"><b>${isMovie ? "No film plan yet" : "No episodes yet"}</b>${isMovie ? "Create the feature film plan from Assistant." : "Name one below to start writing."}</div>`}
+    ${isMovie ? "" : addCard("new-ep", "Episode title", "add-ep", "New episode", true)}
     <div class="section-head"><h2>Characters</h2></div>
     <div class="prints">${chars.map((c) => printFig(charThumb(c), c.name, `#/s/${sid}/c/${c.id}`, `${c.draft ? "draft, " : ""}${c.image_lora?.name ? "LoRA" : "no LoRA"}, ${pl((c.refs || []).length, "photo")}`)).join("")}</div>
     ${addCard("new-char", "Character name", "add-char", "Add character")}
@@ -653,8 +654,9 @@ async function viewSeries(view, sid) {
   const addEp = async () => { const e = await POST(`/api/s/${sid}/episodes`, { title: $("#new-ep").value || "New episode" }); location.hash = `#/s/${sid}/e/${e.id}/story`; };
   const addChar = async () => { const c = await POST(`/api/s/${sid}/characters`, { name: $("#new-char").value || "New character" }); location.hash = `#/s/${sid}/c/${c.id}`; };
   const addLoc = async () => { const l = await POST(`/api/s/${sid}/locations`, { name: $("#new-loc").value || "New location" }); location.hash = `#/s/${sid}/l/${l.id}`; };
-  $("#add-ep").onclick = addEp; $("#add-char").onclick = addChar; $("#add-loc").onclick = addLoc;
-  $("#shotparser-import").onclick = async () => {
+  if (!isMovie) $("#add-ep").onclick = addEp;
+  $("#add-char").onclick = addChar; $("#add-loc").onclick = addLoc;
+  if (!isMovie) $("#shotparser-import").onclick = async () => {
     const file = $("#shotparser-video").files?.[0];
     if (!file) return toast("Choose a video first.", true);
     const button = $("#shotparser-import"), status = $("#shotparser-status");
@@ -694,7 +696,8 @@ async function viewSeries(view, sid) {
       button.disabled = false;
     }
   };
-  onEnter("#new-ep", addEp); onEnter("#new-char", addChar); onEnter("#new-loc", addLoc);
+  if (!isMovie) onEnter("#new-ep", addEp);
+  onEnter("#new-char", addChar); onEnter("#new-loc", addLoc);
   view.onclick = (ev) => {
     const b = ev.target.closest("[data-clone]");
     if (!b) return;
@@ -1277,8 +1280,8 @@ async function viewAssistant(view) {
     if (planStatus.sharing) planModels = (await GET("/api/chatgpt/models")).models || [];
   } catch { /* ChatGPT sign-in is intentionally available only on the host computer. */ }
 
-  const messages = [{role: "assistant", content: "Tell me what you want to make. Attach anything that helps — songs, photos of people or places, a video to remake — and tell me about it like a normal chat. I’ll shape the story, sort your files, then build the project, characters, locations, shots and soundtrack in Realwright."}];
-  let projectName = "", episodeTitle = "", storyDraft = "";
+  const messages = [{role: "assistant", content: "Tell me about the feature film or series episode you want to make. Attach a visual reference, character or location photo, soundtrack, or source video. I’ll draft the story and shot plan for you to review before image generation starts."}];
+  let projectName = "", episodeTitle = "", storyDraft = "", productionType = "movie";
   let modelRef = planStatus.sharing && planModels.length
     ? `chatgpt_plan:${planModels[0].slug}` : ai.defaults.planner || "";
   // Dialogue shots always get InfiniteTalk lip-sync on the server; this choice is for every other shot.
@@ -1360,7 +1363,7 @@ async function viewAssistant(view) {
   const render = () => {
     view.innerHTML = `
       <div class="page-head"><div><h1>Create with Assistant</h1>
-        <p class="sub">Chat about the film or music video you want, attach any photos, songs or videos, and Reelwright will build the project for you.</p></div></div>
+        <p class="sub">Plan a feature film or series episode from a brief and reference images. Review the story and shot list before rendering.</p></div></div>
       <div class="assistant-layout">
         <section class="card assistant-chat">
           <div id="assistant-thread" class="assistant-thread">${transcript()}</div>
@@ -1373,17 +1376,18 @@ async function viewAssistant(view) {
         <aside class="assistant-build">
           <div class="card form-grid">
             <h3 class="form-sec full">New project</h3>
+            <div class="full"><label for="assistant-production-type">Production type</label><select id="assistant-production-type"><option value="movie" ${productionType === "movie" ? "selected" : ""}>Feature film</option><option value="series" ${productionType === "series" ? "selected" : ""}>Series episode</option></select></div>
             <div><label for="assistant-project">Project name</label><input id="assistant-project" maxlength="100" value="${esc(projectName)}" placeholder="Suggested from your story"></div>
-            <div><label for="assistant-episode">Episode title</label><input id="assistant-episode" maxlength="120" value="${esc(episodeTitle)}" placeholder="Episode 1"></div>
+            <div><label for="assistant-episode">${productionType === "movie" ? "Film title" : "Episode title"}</label><input id="assistant-episode" maxlength="120" value="${esc(episodeTitle)}" placeholder="${productionType === "movie" ? "Feature film" : "Episode 1"}"></div>
             <div class="full"><label for="assistant-story">Story / creative brief</label><textarea id="assistant-story" rows="8" maxlength="40000" placeholder="Describe the story, scenes, style, timing, character and ending.">${esc(storyDraft)}</textarea></div>
             <div class="full"><label>Files from the chat — confirm who or what each one is</label><div id="assistant-files">${attachments.length ? attachments.map((f, i) => `<div class="assistant-file">${fileThumb(f)}<div class="assistant-file-body"><span class="assistant-file-name" title="${esc(f.name)}">${esc(f.name)}</span>${roleSelect(f, i)}</div><button class="link" data-unattach="${i}" aria-label="Remove ${esc(f.name)}">Remove</button></div>`).join("") : `<span class="muted small">Attach photos, songs or videos in the chat with 📎.</span>`}${unmatchedPhotos().length && knownCharacters().length ? `<p class="small" style="margin:.3em 0 0;color:var(--warn,#b45309)">⚠ ${unmatchedPhotos().length} photo(s) not matched to a character. Unmatched photos are given out in upload order, which can put a face on the wrong person.</p>` : ""}</div></div>
             ${watched().length ? `<div class="full"><label for="assistant-video-plan">Watched video${watched().length > 1 ? "s" : ""}</label><select id="assistant-video-plan">${[["recreate", "Recreate it shot by shot (same shots, timing and lines)"], ["inspire", "Use it as inspiration (look, mood, structure)"]].map(([v, l]) => `<option value="${v}" ${v === (videoPlan || "inspire") ? "selected" : ""}>${l}</option>`).join("")}</select></div>` : ""}
             <div><label for="assistant-model">Planning model</label><select id="assistant-model">${modelOptions()}</select></div>
             <div><label for="assistant-engine">Video model for shots without dialogue</label><select id="assistant-engine">${engineOptionsHtml()}</select></div>
             <div class="full"><label class="row check"><input id="assistant-loop" type="checkbox" ${loopMusic ? "checked" : ""}> Loop a shorter soundtrack to cover the planned video</label></div>
-            <div class="full"><label class="row check"><input id="assistant-frames" type="checkbox" ${generateFrames ? "checked" : ""}> Render first-frame candidates after planning</label></div>
-            <p class="muted small full" style="margin:0">The assistant sends your written messages and the names and types of attached files to the selected model; the files themselves stay in the local project. An attached video is watched first: the Studio picks a keyframe from every shot and transcribes the audio on this PC, and those stills and the transcript (not the video file) go to the selected model. Photos become references for the characters the assistant matched them to; a song or video becomes the soundtrack. First-frame rendering is optional and can use local GPU time or the configured image provider. Shots where someone speaks on screen use InfiniteTalk lip-sync with the character's voice. Video takes and lip-sync remain review steps.</p>
-            <div class="full row"><button id="assistant-build" class="primary" ${busy || !storyDraft.trim() ? "disabled" : ""}>Create project in Realwright</button><a href="#/ai" class="link">Manage AI connections</a></div>
+            <div class="full"><label class="row check"><input id="assistant-frames" type="checkbox" ${generateFrames ? "checked" : ""} ${productionType === "movie" ? "disabled" : ""}> Render first-frame candidates after planning</label></div>
+            <p class="muted small full" style="margin:0">The assistant sends your written messages and the names and types of attached files to the selected model; files stay in the local project. An attached video is watched first: the Studio picks keyframes and transcribes audio on this PC, then sends those stills and transcript (not the video file) to the selected model. Character photos become identity references; style/location images inform local visual planning. A feature film is created as one feature-length episode. Review its story and shot list before opening First frames. No feature-film image renders are started during setup.</p>
+            <div class="full row"><button id="assistant-build" class="primary" ${busy || !storyDraft.trim() ? "disabled" : ""}>Create plan in Realwright</button><a href="#/ai" class="link">Manage AI connections</a></div>
             ${build ? `<div class="notice full" id="assistant-build-status">${esc(build.message)} ${build.url ? `<a href="${esc(build.url)}">Open project</a>` : ""}</div>` : ""}
           </div>
           ${planStatus.sharing ? `<div class="card assistant-account"><b>ChatGPT plan connected</b><span class="muted small">${esc(planStatus.identity?.email || "")}</span><a href="#/ai">Manage sign-in and usage</a></div>`
@@ -1395,6 +1399,11 @@ async function viewAssistant(view) {
     thread.scrollTop = thread.scrollHeight;
     $("#assistant-project", view).oninput = e => { projectName = e.target.value; };
     $("#assistant-episode", view).oninput = e => { episodeTitle = e.target.value; };
+    $("#assistant-production-type", view).onchange = e => {
+      productionType = e.target.value;
+      if (productionType === "movie") generateFrames = false;
+      render();
+    };
     $("#assistant-story", view).oninput = e => { storyDraft = e.target.value; $("#assistant-build", view).disabled = busy || !storyDraft.trim(); };
     $("#assistant-model", view).onchange = e => { modelRef = e.target.value; };
     const planSelect = $("#assistant-video-plan", view);
@@ -1495,6 +1504,7 @@ async function viewAssistant(view) {
     busy = true; build = {message: "Uploading media and creating the project…"}; render();
     try {
       const form = new FormData();
+      form.append("production_type", productionType);
       form.append("project_name", projectName);
       form.append("episode_title", episodeTitle);
       form.append("story", storyDraft);
@@ -1509,7 +1519,7 @@ async function viewAssistant(view) {
       form.append("video_plan", watched().length ? (videoPlan || "inspire") : "");
       const result = await FORM("/api/assistant/create", form);
       const seriesId = result.series.id, episodeId = result.episode.id, jobId = result.job.id;
-      build = {message: "Creating the character/location bible and shot plan…",
+      build = {message: productionType === "movie" ? "Creating the feature film plan and visual bible…" : "Creating the character/location bible and shot plan…",
         url: `#/s/${seriesId}/e/${episodeId}/story`, jobId, seriesId, episodeId};
       busy = false; render();
       const poll = async () => {
@@ -1518,7 +1528,7 @@ async function viewAssistant(view) {
           const job = rows.find(item => item.id === jobId);
           if (!job) return;
           if (job.status === "done") {
-            build = {...build, message: "Project created. Review the shot list and frames before rendering."};
+            build = {...build, message: productionType === "movie" ? "Feature film plan ready. Review the story and shot list before starting image generation." : "Project created. Review the shot list and frames before rendering."};
             render(); return;
           }
           if (job.status === "error" || job.status === "cancelled") {

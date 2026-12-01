@@ -1005,8 +1005,10 @@ def job_assistant_build(job, sid, eid, reference_files=None, model_ref="", video
     video_plan = (e.get("assistant") or {}).get("video_plan") or ""
     for item in watched:
         text = str(item.get("text") or "")
-        if video_plan != "recreate":
-            # A numbered, timecoded list fixes the shot count; as inspiration it should inform, not dictate.
+        if video_plan != "recreate" or len(planner.listed_shots(planning_story)) >= 2:
+            # A numbered, timecoded list fixes the shot count. As inspiration the breakdown should inform, not
+            # dictate; and when the Assistant's draft already lists the shots, a second numbered list would
+            # double the count.
             text = re.sub(r"^(\d{1,3})\. ", "- ", text, flags=re.M)
         planning_story += (f"\n\nSOURCE VIDEO {item.get('name') or ''} — "
                            + ("RECREATE THIS SHOT BY SHOT (keep its shot order, timing and dialogue):"

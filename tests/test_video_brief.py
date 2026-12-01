@@ -124,3 +124,9 @@ def test_watch_endpoint_samples_frames_and_transcript(monkeypatch, tmp_path):
     assert len(seen["images"]) == len(body["frames"]) >= 2
     assert body["frames"][0]["thumb"].startswith("data:image/jpeg;base64,")
     assert body["name"] == "two_shots.mp4" and "1. 00:00.0–00:02.0" in body["text"]
+
+
+def test_a_draft_that_already_lists_the_shots_is_not_counted_twice():
+    draft = "A 29-second scene.\n1. 00:00.0–00:05.2 — wide: door.\n2. 00:05.2–00:13.7 — close-up: question."
+    assert len(planner.listed_shots(draft)) == 2
+    assert planner.brief_budget(draft + "\n\n" + draft.replace("1. ", "- ").replace("2. ", "- "))["shots"] == 2

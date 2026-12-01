@@ -163,6 +163,11 @@ _FORMAT_WORDS = re.compile(r"\b(film|video|movie|montage|clip|short|trailer|teas
                            r"long|format|commercial|advert|episode|drama|cut|sequence|story)\b", re.I)
 
 
+def listed_shots(story: str) -> list[str]:
+    """The timecode ranges of a numbered shot plan written in the brief ("3. 00:03.6–00:05.1 — …")."""
+    return _LISTED_SHOT.findall(story or "")
+
+
 def brief_budget(story: str) -> dict:
     """Runtime and shot count the brief states about the film itself (e.g. '30-second, 16-shot montage', 'a 2 min
     film'). Only the head of the brief is read, and only lines that talk about the film's format, so 'she waits

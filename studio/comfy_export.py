@@ -467,7 +467,8 @@ def export_episode(sid: str, eid: str, everything: bool = False, shot_ids=None, 
                 folder = f"shots/{sh['id']}/{kind}_{name}"
                 entry = {"shot": sh["id"], "kind": kind, "file": rel, "folder": folder,
                          "selected": holder.get("selected") == i, "engine": item.get("engine") or item.get("source"),
-                         "seed": item.get("seed"), "steps": [], "outside_comfyui": []}
+                         "seed": item.get("seed"), "batch_index": item.get("batch_index"), "steps": [],
+                         "outside_comfyui": []}
                 if kind == "take":
                     entry["first_frame"] = item.get("first_frame")
                     for k in ("source_take", "song_window", "raw"):

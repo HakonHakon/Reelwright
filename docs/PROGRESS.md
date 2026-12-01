@@ -94,6 +94,10 @@ origin/main before (304547a, PR #7)
   dialogue mux after InfiniteTalk, Wan chaining (segments, likeness re-rolls, ffmpeg join), trims.
 - The local ComfyUI core patch (`nodes_wan.py`, `multi_audio_type = "para"`) is included as `environment/comfyui_core.patch`.
 - `tools/verify_comfy_export.py export.zip [folders]` re-queues exported items and compares pixels with `result.*`.
+- Validated 2026-12-01 on Five More Minutes (old renders, graphs from file metadata): Z-Image frames c001/c004, the Qwen
+  2511 reference frame c017 and the Wan take S01_SH01_t003 re-ran bit-identical (max pixel diff 0, 65/65 equal frames).
+  24 items: 19 exact, 4 best_effort (pre-logging InfiniteTalk takes whose voice16k upload name is reused), 1 chain frame.
+- Run logging and the menu go live only after `systemctl --user restart reelwright` (not done: needs Hakon's OK).
 
 ## Open issues
 - S02_SH03 (Five More Minutes) still draws a double figure. S02_SH01 (the wake-up shot) also drew a second man; re-plan S02

@@ -69,7 +69,8 @@ def main():
             mine = z.read(result_name)
             if res["images"]:
                 got = os.path.join(tmp, "got.png")
-                c.download(res["images"][0], got)
+                k = item.get("batch_index") or 0       # a batch of 4 candidates: this item is image k
+                c.download(sorted(res["images"], key=lambda x: x["filename"])[min(k, len(res["images"]) - 1)], got)
                 verdict = compare_images(open(got, "rb").read(), mine)
             elif res["videos"]:
                 got, ref = os.path.join(tmp, "got.mp4"), os.path.join(tmp, "ref.mp4")

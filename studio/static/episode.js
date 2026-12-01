@@ -186,14 +186,18 @@ async function viewEpisode(view, sid, eid, tab) {
     const nDone = Object.values(done).filter(Boolean).length;
     $("#ep-head").innerHTML = `
     <div class="page-head"><div class="grow"><h1>${esc(e.title)}</h1>
-      <div class="row sub"><span class="chip">${e.shots.length} shots</span><span class="chip">runtime ${fmtSec(e._runtime)}</span><span class="chip">est. render ${fmtSec(e._estimate_s)} at ${e._settings.takes_per_shot} takes/shot</span><span class="chip ${nDone === 6 ? "good" : "accent"}">${nDone}/6 stages done</span></div></div>
-      <button id="director-toggle" class="director-toggle ${Director.open ? "on" : ""}" aria-expanded="${Director.open}" aria-controls="director-panel">${ic("clapper")} Director</button></div>
+      <div class="row sub"><span class="chip">${e.shots.length} shots</span><span class="chip">runtime ${fmtSec(e._runtime)}</span><span class="chip">est. render ${fmtSec(e._estimate_s)} at ${e._settings.takes_per_shot} takes/shot</span><span class="chip ${nDone === 6 ? "good" : "accent"}">${nDone}/6 stages done</span></div></div></div>
     ${planNotices(e)}
     ${ELEMENT_TABS.includes(tab) ? `<div id="ep-elements">${ELEMENTS_HTML[ctx.eid] ?? ELEMENTS_PLACEHOLDER}</div>` : ""}
     <nav class="tabs" aria-label="Episode stages">${TABS.map(([k, label, gate, short], i) => `<a href="#/s/${sid}/e/${eid}/${k}" class="${k === tab ? "on" : ""} ${done[k] ? "done" : ""}" ${k === tab ? 'aria-current="page"' : ""}><span class="n">${done[k] ? ic("check") : i + 1}</span><span class="tl">${label.replace(/^\d+\.\s*/, "")}</span><span class="ts">${short}</span>${gate && g[gate] ? `<span class="gate chip good">approved</span>` : ""}</a>`).join("")}</nav>
     <div class="progress"><div style="width:${Math.round((nDone / 6) * 100)}%"></div></div>`;
     paintElements($("#ep-elements"), ctx);
-    $("#director-toggle").onclick = () => { Director.open = !Director.open; paintHead(); paintDirector($("#director-panel"), ctx); };
+    // The Director button lives in the sticky top bar, so it stays in reach however far the page is scrolled.
+    const toggle = $("#director-toggle");
+    toggle.hidden = false;
+    toggle.classList.toggle("on", Director.open);
+    toggle.setAttribute("aria-expanded", String(Director.open));
+    toggle.onclick = () => { Director.open = !Director.open; paintHead(); paintDirector($("#director-panel"), ctx); };
     pageMenu($("#ep-head"), [["Clone episode…", () => cloneEpisode(sid, eid, e.title)], ["Delete episode…", async () => {
       if (await ask(`Delete episode ${ctx.e.title}? Files are kept in a .deleted folder.`, "Delete", true)) {
         await api("DELETE", ctx.base); location.hash = `#/s/${sid}`;

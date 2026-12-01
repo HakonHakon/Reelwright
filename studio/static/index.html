@@ -13,7 +13,7 @@
 <link rel="apple-touch-icon" href="/static/icons/apple-touch-icon.png">
 <meta name="color-scheme" content="dark light">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23181a19'/%3E%3Crect x='14' y='4' width='4' height='24' fill='%23d8341f'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="/static/studio.css?v=sticky-tabs-20261130-1">
+<link rel="stylesheet" href="/static/studio.css?v=director-bar-20261201-1">
 <script>try { var t = localStorage.getItem("rw-theme") || (matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark"); document.documentElement.dataset.theme = t; } catch (e) {}</script>
 </head>
 <body>
@@ -62,6 +62,7 @@
       <button class="icon-btn" id="menu-btn" aria-label="Open menu" title="Menu" style="display:none"><svg class="i"><use href="#i-menu"/></svg></button>
       <nav id="crumbs"></nav>
       <button class="search-btn" id="search-btn" aria-label="Search"><svg class="i"><use href="#i-search"/></svg><span class="grow">Search or jump to…</span><span class="kbd">Ctrl K</span></button>
+      <button id="director-toggle" class="director-toggle topbar-director" hidden aria-expanded="false" aria-controls="director-panel" title="Director: ask for changes to this episode"><svg class="i"><use href="#i-clapper"/></svg><span class="tb-label">Director</span></button>
       <button class="icon-btn" id="refresh-btn" aria-label="Reload the app" title="Reload the app (Shift-click also clears cached files)"><svg class="i"><use href="#i-refresh"/></svg></button>
       <button class="icon-btn jobs-btn" id="jobs-btn" aria-label="Activity" title="Activity"><svg class="i"><use href="#i-activity"/></svg><span class="badge" id="jobs-badge" hidden></span></button>
     </header>
@@ -93,9 +94,9 @@
   <div class="lb-bar"><span id="lb-count"></span><span class="kbd">← →</span><span class="kbd">Esc</span></div>
 </div>
 <div id="modal" class="modal hidden" role="dialog" aria-modal="true" aria-label="Reelwright dialog"><div class="modal-body" id="modal-body"></div></div>
-<script src="/static/studio.js?v=director-20261129-1"></script>
+<script src="/static/studio.js?v=director-bar-20261201-1"></script>
 <script src="/static/timeline.js?v=director-20261129-1"></script>
-<script src="/static/episode.js?v=shot-light-20261201-1"></script>
+<script src="/static/episode.js?v=director-bar-20261201-1"></script>
 <script src="/static/app-install.js?v=director-20261129-1"></script>
 </body>
 </html>

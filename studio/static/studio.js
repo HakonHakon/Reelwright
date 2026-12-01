@@ -507,7 +507,12 @@ async function route() {
   const directorToggle = $("#director-toggle");
   if (directorToggle) directorToggle.hidden = true;     // the episode page shows it again
   const view = $("#view");
-  if (first) { view.innerHTML = SKELETON; view.style.animation = "none"; void view.offsetHeight; view.style.animation = ""; }
+  // Moving to another page keeps the current one on screen while the next one loads, so a click does not look like a
+  // full reload. The placeholder appears only when loading takes long enough to notice.
+  const shown = view.firstElementChild;
+  const placeholder = first ? setTimeout(() => {
+    if (view.firstElementChild === shown) { view.innerHTML = SKELETON; window.scrollTo({ top: 0, behavior: "instant" }); }
+  }, 300) : null;
   renderNav();
   const navOn = !parts.length || parts[0] === "s" ? "projects" : parts[0];
   document.querySelectorAll(".mobile-nav [data-mnav]").forEach((a) => { if (a.dataset.mnav === navOn) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); });
@@ -532,6 +537,8 @@ async function route() {
   };
   try { await dispatch(); }
   catch (err) { view.innerHTML = `<div class="notice">${ic("alert")}<span>${esc(err.message)}</span></div>`; }
+  finally { clearTimeout(placeholder); }
+  if (first && App.route === parts) window.scrollTo({ top: 0, behavior: "instant" });
   if (keep) {
     $$("details", view).forEach((d, i) => { if (i < keep.open.length) d.open = keep.open[i]; });
     window.scrollTo({ top: keep.y, behavior: "instant" });

@@ -135,7 +135,7 @@ DEFAULTS = {
         "high_lora_scale": 1.0,     # character LoRAs on the high-noise side (lower lost the faces in A/B tests)
         "interpolate": 2,           # RIFE doubles 16 fps to 32 fps in ComfyUI; ffmpeg's minterpolate warped fast limbs
         "interp_model": "rife_v4.26.safetensors",
-        "shift": 5.0,
+        "shift": 8.0,               # 5.0 ghosted (double exposure) on walks across the frame with the motion pass (A/B 2026-12-01)
         "max_seconds": 5,
         "chain": True,              # a longer shot is built from chained clips (each segment's faces checked)
         "chain_max_seconds": 10,        # at most 2 pieces: past ~8 s light, room and faces drift; plan cuts instead

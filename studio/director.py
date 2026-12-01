@@ -23,7 +23,7 @@ ACTION_TYPES = ["edit_shot", "delete_shot", "replan_scene", "edit_character", "e
                 "lock_element", "unlock_element"]
 SHOT_FIELDS = ["action", "camera", "framing", "duration_s", "engine", "video_model", "video_mode", "location_id",
                "time_of_day", "characters", "image_prompt_extra", "motion_prompt_extra", "sound", "notes", "start_mode",
-               "sings", "voiceover", "motion_preset"]
+               "sings", "voiceover", "motion_preset", "expression"]
 CHARACTER_FIELDS = ["appearance", "acting_notes", "default_outfit", "outfit"]
 LOCATION_FIELDS = ["description", "palette", "ambience"]
 START_MODES = ["new", "punch_in", "reuse", "chain"]
@@ -53,6 +53,11 @@ REFUSAL = "I direct this episode: its story, shots, characters, locations, timin
 _CODE = re.compile(r"```|<script\b", re.IGNORECASE)
 
 
+def expressions_keys():
+    from . import expressions
+    return list(expressions.EXPRESSIONS)
+
+
 def system_prompt() -> str:
     return (
         "You are the Director of one episode in Reelwright, a local AI film studio. You help the user shape the film "
@@ -78,6 +83,10 @@ def system_prompt() -> str:
         "camera moves in camera (e.g. 'slow tracking alongside'), never 'static' with the move written in action. Keep "
         "a dance or walk shot to 3-6 seconds; a longer movement plays better as several cuts (one long Wan take drifts "
         "after about 8 seconds), so propose splitting it into shots of about 5 seconds, its beats in order.\n"
+        "- Facial expressions: edit_shot field expression with value character_id:expression[:strength] forces a "
+        "character's face in that shot's frame and take (strength subtle, clear or intense; an empty expression clears "
+        "it). Expressions: " + ", ".join(expressions_keys()) + ". Use it whenever the story beat needs a readable "
+        "emotion (grief, joy, shock); prefer intense for big turns.\n"
         "- Motion library (motion_library in PROJECT): reusable movement clips (walks, talking gestures, sitting, turns, "
         "waves, dances...). Set a shot's motion_preset to a clip id when the shot's body movement should follow it; "
         "the shot then renders with Wan 2.2 Animate, its first frame performing that movement. Match the clip's people "
@@ -115,6 +124,8 @@ def context(sid: str, eid: str) -> str:
         flags = sorted({f for t in takes.get("items") or [] for f in t.get("flags") or []})
         return {"id": sh["id"], "scene": sh.get("scene_id"), "framing": sh.get("framing"), "camera": sh.get("camera"),
                 "characters": [c.get("id") for c in sh.get("characters") or []], "location": sh.get("location_id"),
+                "expressions": {c.get("id"): f"{c['expression']}:{c.get('expression_strength') or 'clear'}"
+                                for c in sh.get("characters") or [] if c.get("expression")},
                 "time": sh.get("time_of_day"), "seconds": sh.get("duration_s"), "action": (sh.get("action") or "")[:400],
                 "dialogue": [f"{d.get('speaker')}: {d.get('line')}" for d in sh.get("dialogue") or []],
                 "sings": sh.get("sings"), "voiceover": bool(sh.get("voiceover")),
@@ -165,6 +176,25 @@ def _shot_value(field: str, value: str, sh: dict, b: dict):
         if not 0.5 <= n <= 30:
             raise Invalid("duration must be between 0.5 and 30 seconds")
         return round(n, 2)
+    if field == "expression":
+        from . import expressions
+        parts = [x.strip() for x in v.split(":")]
+        cast = {c.get("id"): c for c in sh.get("characters") or []}
+        if len(parts) < 2 or parts[0] not in cast:
+            raise Invalid("expression value is character_id:expression[:strength], for a character in the shot")
+        if parts[1] and parts[1] not in expressions.EXPRESSIONS:
+            raise Invalid(f"unknown expression {parts[1]!r}; use one of {', '.join(expressions.EXPRESSIONS)}")
+        strength = parts[2] if len(parts) > 2 and parts[2] in expressions.STRENGTHS else "clear"
+        out = []
+        for c in sh.get("characters") or []:
+            c = dict(c)
+            if c.get("id") == parts[0]:
+                if parts[1]:
+                    c["expression"], c["expression_strength"] = parts[1], strength
+                else:
+                    c.pop("expression", None); c.pop("expression_strength", None)
+            out.append(c)
+        return out
     if field == "motion_preset":
         from . import motion_library
         if v and not motion_library.get(v):
@@ -321,7 +351,7 @@ def apply(sid: str, eid: str, proposal_id: str, submit_replan=None) -> dict:
         def edit(ep):
             for shot_id in _shot_ids(ep, target):
                 sh = store.find_shot(ep, shot_id)
-                sh[field] = _shot_value(field, value, sh, b)
+                sh["characters" if field == "expression" else field] = _shot_value(field, value, sh, b)
                 if field == "duration_s":
                     sh["duration_locked"] = True
                 if field == "start_mode" and value.strip() == "chain":

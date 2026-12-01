@@ -945,6 +945,7 @@ function framesStatus(ctx) {
 }
 
 async function tabFrames(el, ctx) {
+  await loadExpressions(); wireExpressions(el, ctx);
   const shots = ctx.e.shots;
   let activeShotId = shots[0]?.id || "";
   let composerDirty = false;
@@ -1281,6 +1282,46 @@ function isOpenArtImageFrameSource(source) {
   return String(source || "").startsWith("openart_cli_image:") || String(source || "").startsWith("openart_mcp_image:");
 }
 
+// ── Facial expressions forced per character (frames: Qwen edit; takes: prompt + negative) ──
+let EXPRESSIONS = null;
+async function loadExpressions() {
+  if (!EXPRESSIONS) EXPRESSIONS = await GET("/api/expressions").catch(() => ({ expressions: [], strengths: [] }));
+  return EXPRESSIONS;
+}
+function expressionRow(ctx, sh, withApply) {
+  const cast = sh.characters || [];
+  if (!cast.length || !EXPRESSIONS) return "";
+  const opts = (cur) => `<option value="">auto (from the story)</option>` + EXPRESSIONS.expressions.map((x) =>
+    `<option value="${esc(x.id)}" ${cur === x.id ? "selected" : ""}>${esc(x.label)}</option>`).join("");
+  const str = (cur) => EXPRESSIONS.strengths.map((x) => `<option value="${x}" ${(cur || "clear") === x ? "selected" : ""}>${x}</option>`).join("");
+  return `<div class="row small expr-row" style="margin:4px 0;gap:6px;flex-wrap:wrap">Face:
+    ${cast.map((c) => `<span class="row" style="gap:4px"><b>${esc(charName(ctx, c.id))}</b>
+      <select data-expr-shot="${esc(sh.id)}" data-expr-char="${esc(c.id)}" aria-label="Expression for ${esc(charName(ctx, c.id))}">${opts(c.expression)}</select>
+      <select data-expr-shot="${esc(sh.id)}" data-expr-char="${esc(c.id)}" data-expr-strength="1" aria-label="Strength" ${c.expression ? "" : "disabled"}>${str(c.expression_strength)}</select></span>`).join("")}
+    ${withApply && cast.some((c) => c.expression) && sh.frame.selected != null ? `<button data-expr-apply="${esc(sh.id)}" title="Edit the selected frame so the faces show the chosen expressions">Apply to frame</button>` : ""}</div>`;
+}
+function wireExpressions(el, ctx) {
+  el._exprCtx = ctx;
+  if (el._exprWired) return;
+  el._exprWired = true;
+  el.addEventListener("change", async (ev) => {
+    const t = ev.target, x = el._exprCtx;
+    if (!t.dataset.exprShot) return;
+    const row = t.closest(".expr-row");
+    const pick = row.querySelector(`select[data-expr-char="${t.dataset.exprChar}"]:not([data-expr-strength])`);
+    const strength = row.querySelector(`select[data-expr-char="${t.dataset.exprChar}"][data-expr-strength]`);
+    try {
+      await POST(`${x.base}/shots/${t.dataset.exprShot}/expression`, { character: t.dataset.exprChar, expression: pick.value, strength: strength.value });
+      toast(pick.value ? "Expression set. New frames and takes use it; Apply to frame changes the current frame." : "Expression back to auto.");
+      reload();
+    } catch (err) { toast(String(err.message || err), true); }
+  });
+  el.addEventListener("click", (ev) => {
+    const id = ev.target.dataset?.exprApply;
+    if (id) startJob(`${el._exprCtx.base}/shots/${id}/frame_expression`, {});
+  });
+}
+
 function frameCard(ctx, sh) {
   const who = (sh.characters || []).map((c) => esc(charName(ctx, c.id) + (c.position ? ` (${c.position})` : ""))).join(", ");
   const cands = sh.frame.candidates || [];
@@ -1298,6 +1339,7 @@ function frameCard(ctx, sh) {
       <button data-lock="${sh.frame.locked ? 0 : 1}" data-shot="${sh.id}">${sh.frame.locked ? "Unlock" : "Lock"}</button></div>
     <div class="muted small shot-desc" title="Click to show all">${esc(sh.action)}${(sh.dialogue || []).length ? " · " + sh.dialogue.map((d) => esc(charName(ctx, d.speaker) + ": " + d.line)).join(" / ") : ""}</div>
     ${chained ? `<p class="muted">Chained: this shot starts from the last frame of ${esc("the previous shot's")} selected take (made at the Takes stage).</p>` : ""}
+    ${expressionRow(ctx, sh, true)}
     <details class="frame-opts"><summary>Prompt, end frame &amp; refine${sh.end_frame ? " · end frame set" : ""}</summary>
       ${sh.first_frame ? `<p class="muted small">This prompt is compiled from the opening-frame blocking in Shot list. Later actions and portrait poses do not set the opening positions.</p>` : ""}
       <pre class="prompt">${esc(sh._image_prompt)}</pre>
@@ -1396,6 +1438,7 @@ async function tabTakes(el, ctx) {
   const spf = ctx.e.stats?.spf || {};
   const models = await GET("/api/models");
   ctx.motionLib = await GET("/api/motion_library").catch(() => []);
+  await loadExpressions(); wireExpressions(el, ctx);
   el.innerHTML = `
     ${(() => { const n = ctx.e.shots.filter((s) => s.takes?.openart_pending?.history_id).length; return n ? `<div class="notice row"><span class="grow">⚠ ${pl(n, "paid OpenArt video")} from an interrupted render ${n === 1 ? "was" : "were"} never downloaded. Collecting ${n === 1 ? "it" : "them"} spends no credits.</span><button class="primary" id="oa-resume">Collect</button></div>` : ""; })()}
     ${ctx.e.reference_rebuild?.source ? `<div class="card"><div class="row"><b class="grow">Reference film</b><button class="primary" id="reference-render">Resume reference render</button><button id="reference-activity">Show queue</button></div><p class="muted small">Recreate the reference performance with this project's characters. Completed shots are kept; dialogue and timing follow the original. ${ctx.e.reference_rebuild.shots_done || 0}/${ctx.e.shots.length} shots saved · ${esc(ctx.e.reference_rebuild.status || "ready")}</p></div>` : !ctx.e.gates.frames ? `<div class="notice">First frames aren't approved yet. Shots without a selected frame are skipped.</div>` : ""}
@@ -1681,6 +1724,7 @@ function takeCard(ctx, sh) {
         <label for="face-${sh.id}" style="margin:6px 8px 2px">Face correction model</label>
         <select id="face-${sh.id}" style="margin:0 8px 6px;width:calc(100% - 16px)" aria-label="Face correction model"><option value="qwen_identity" ${ctx.e._settings.face_model === "qwen_identity" ? "selected" : ""}>Qwen Image Edit · every frame</option><option value="minimax_identity" ${ctx.e._settings.face_model === "minimax_identity" ? "selected" : ""}>Match character references · MiniMax H3</option><option value="keep" ${ctx.e._settings.face_model === "keep" ? "selected" : ""}>KEEP (main face, temporal)</option><option value="codeformer" ${ctx.e._settings.face_model === "codeformer" ? "selected" : ""}>CodeFormer (all faces)</option></select>
         <button data-next="1" data-shot="${sh.id}" title="Extract the last frame of the selected take as the next shot's first frame">Last frame → next shot's first frame</button></div></details></div>
+    ${expressionRow(ctx, sh, false)}
     <details><summary>motion prompt</summary><pre class="prompt">${esc(sh._motion_prompt)}</pre></details>
     <div class="row small motion-ref" style="margin:4px 0">Motion <span class="muted">(Wan Animate copies it)</span>:
       <select data-motion-preset="${esc(sh.id)}" aria-label="Motion library move for ${esc(sh.id)}" ${sh.motion_ref ? "disabled title=\"An uploaded video is used\"" : ""}>

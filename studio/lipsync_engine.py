@@ -115,10 +115,13 @@ def prompt(shot, bible):
             talk += f"{first(c)} does not speak: lips stay closed. "
     only = (f"Only {names} {'is' if len(chars) == 1 else 'are'} in the frame the whole time; nobody else enters the frame "
             f"and nobody leaves it. ") if chars else ""
+    face = prompts.expression_text(shot, bible)
     return ("One continuous unbroken shot that stays in this exact place with these exact people from start to end. " + only
-            + f"{shot.get('framing', '')} shot, camera: {shot.get('camera') or 'static'}. {shot.get('action', '')} {talk}"
-            "Same location, same lighting, same faces and clothes as the first frame the whole time. "
-            "Realistic restrained acting, natural blinking and breathing, subtle eye movement. Photorealistic cinematic film. "
+            + f"{shot.get('framing', '')} shot, camera: {shot.get('camera') or 'static'}. {shot.get('action', '')} "
+            + (face + ". " if face else "") + talk
+            + "Same location, same lighting, same faces and clothes as the first frame the whole time. "
+            + ("Clear, committed facial acting that keeps this expression, " if face else "Realistic restrained acting, ")
+            + "natural blinking and breathing, subtle eye movement. Photorealistic cinematic film. "
 
             + (shot.get("motion_prompt_extra") or ""))
 

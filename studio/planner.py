@@ -4,7 +4,9 @@ import copy
 import math
 import re
 
-from . import llm, prompts, store
+from . import expressions, llm, prompts, store
+
+EXPRESSION_KEYS = tuple(expressions.EXPRESSIONS)
 
 FRAMINGS = ["extreme wide", "wide", "full", "medium wide", "medium", "medium close-up", "close-up",
             "extreme close-up", "over-the-shoulder", "two-shot", "insert"]
@@ -444,8 +446,10 @@ def _shot_schema(b: dict, scene: dict) -> dict:
                     "character": _ids_schema(cids),
                     "pose": {"type": "string", "description": "specific visible stance, arm/hand position, gesture and prop interaction for this character in this exact moment"},
                     "facing": {"type": "string", "description": "where the torso and head are physically turned, in relation to the other people, prop, or movement"},
-                    "gaze_target": {"type": "string", "description": "specific person, prop, path, or offscreen point the eyes focus on; use camera only when the story explicitly calls for direct address, a selfie, or a photo"}},
-                "required": ["character", "pose", "facing", "gaze_target"]}},
+                    "gaze_target": {"type": "string", "description": "specific person, prop, path, or offscreen point the eyes focus on; use camera only when the story explicitly calls for direct address, a selfie, or a photo"},
+                    "expression": {"type": "string", "enum": list(EXPRESSION_KEYS), "description": "the face this character shows in this moment"},
+                    "expression_strength": {"type": "string", "enum": ["subtle", "clear", "intense"]}},
+                "required": ["character", "pose", "facing", "gaze_target", "expression"]}},
             "dialogue": {"type": "array", "items": {"type": "object", "properties": {
                 "speaker": _ids_schema(cids), "line": {"type": "string"},
                 "emotion": {"type": "string", "description": "acting direction for the voice, 3-8 words, e.g. thrilled, shouting with joy"},
@@ -557,6 +561,12 @@ def plan_shots(s: dict, b: dict, scene: dict, prev: dict | None = None, nxt: dic
         store.normalize_cast(b["characters"], sh)
         for ch in sh.get("characters", []):
             ch["outfit"] = _match_outfit(b, ch["id"], outfits.get(ch["id"]))
+        for perf in sh.get("performances") or []:     # the face each character shows is forced in frame and take
+            entry = next((ch for ch in sh.get("characters", []) if ch.get("id") == perf.get("character")), None)
+            if entry is not None and perf.get("expression") in EXPRESSION_KEYS and perf["expression"] != "neutral":
+                entry["expression"] = perf["expression"]
+                entry["expression_strength"] = perf.get("expression_strength") if perf.get("expression_strength") in (
+                    "subtle", "clear", "intense") else "clear"
         action = _shot_action_with_performance(sh, b, scene)
         shots.append(new_shot(
             scene_id=scene["id"], id=f"{scene['id']}_SH{i:02d}",

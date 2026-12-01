@@ -133,6 +133,13 @@ def composition_description(character):
     return re.sub(r"\battractive\s+", "", identity_description(character), flags=re.I)
 
 
+def _expression(subject, role, name):
+    """The shot's chosen expression (or the blocking's emotion word) as concrete facial anatomy."""
+    from . import expressions
+    key, strength = expressions.for_cast(role, subject.get("expression") or "")
+    return expressions.describe(name, key, strength) if key else subject.get("expression") or "neutral"
+
+
 def image_prompt(shot, bible, composition=False, reference_ids=None):
     errors = validate(shot, bible)
     if errors:
@@ -168,7 +175,7 @@ def image_prompt(shot, bible, composition=False, reference_ids=None):
         parts.append(
             f"{names[cid]}: {subject['position']}; {subject['depth']}; {subject['zone']}. "
             f"{subject['pose']}. Facing {subject['facing']}. {look}. "
-            f"Expression: {subject['expression']}. Visible: {subject['visibility'].replace('_', ' ')}. "
+            f"Expression: {_expression(subject, roles.get(cid) or {}, names[cid])}. Visible: {subject['visibility'].replace('_', ' ')}. "
             f"{appearance}Wearing {clothes}. {subject['wardrobe_state']}")
     for prop in plan["props"]:
         holder = names.get(prop["holder"], prop["holder"])

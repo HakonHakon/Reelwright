@@ -1459,6 +1459,7 @@ def _reference_frame_candidates(job, s, c, sh, b, n, sig, out_dir, prefix):
             job.check()
             subject = blocking.subject_for(sh, ch["id"])
             role = roles.get(ch["id"], {})
+            subject = {**subject, "expression_text": blocking._expression(subject, role, ch.get("name") or ch["id"])}
             clothes = (ch.get("outfits") or {}).get(role.get("outfit") or ch.get("default_outfit") or "default", "")
             target = _place_of(sh, b, subject["gaze_target"])
             job.say(f"{sh['id']}: adding {ch['name']} into the frame ({subject['zone']}), candidate {accepted_index + 1}...")
@@ -2255,7 +2256,7 @@ def wan_chain(job, s, c, sh, b, first, seconds, seed, prefix, out_dir, eid):
             name = c.upload(cur, f"studio_{eid}_{sh['id']}_seg{i}_{seed}.png")
             wf = workflows.wan_i2v(s, prompts.motion_prompt(sh, b, "wan", segment=(min(i, n - 1), n)), name, frames,
                                    seed + 7919 * i + 104729 * attempt, prompts.video_loras(sh, b), f"{prefix}_seg",
-                                   interp_model=interp)
+                                   interp_model=interp, negative_extra=prompts.expression_negative(sh))
             res = c.run(wf, cancel=lambda: job.cancel_flag)
             if not res["videos"]:
                 raise RuntimeError("ComfyUI returned no video")
@@ -2654,7 +2655,8 @@ def job_takes(job, sid, eid, shot_ids=None, takes=None, force=False, engine_over
                 driver = motion_driver(s, sid, eid, e, sh, seconds, out_dir)
                 wf = workflows.wan_animate(s, prompts.motion_prompt(sh, b, "wan"), first_name,
                                            c.upload(driver, f"studio_{eid}_{sh['id']}_driver.mp4"), frames, seed,
-                                           prefix, interp_model=wan_interp(s, c))
+                                           prefix, interp_model=wan_interp(s, c),
+                                           negative_extra=prompts.expression_negative(sh))
             elif engine == "wan" and wan_seconds > seconds + 0.5:
                 job.say(f"{sh['id']}: take {t + 1}/{n_takes} (wan, {wan_seconds:.1f}s in chained segments)...")
                 path, render_s, frames = wan_chain(job, s, c, sh, b, first, wan_seconds, seed, prefix, out_dir, eid)
@@ -2663,7 +2665,8 @@ def job_takes(job, sid, eid, shot_ids=None, takes=None, force=False, engine_over
             elif engine == "wan":
                 frames = workflows.wan_frames(seconds, int(s["wan"]["fps"]))
                 wf = workflows.wan_i2v(s, prompts.motion_prompt(sh, b, "wan"), first_name, frames, seed,
-                                       prompts.video_loras(sh, b), prefix, interp_model=wan_interp(s, c))
+                                       prompts.video_loras(sh, b), prefix, interp_model=wan_interp(s, c),
+                                       negative_extra=prompts.expression_negative(sh))
             else:
                 frames = workflows.ltx_frames(seconds, int(s["video"]["fps"]))
                 voice_name = None
@@ -3145,6 +3148,49 @@ def job_frame_correction(job, sid, eid, shot_id, source_file):
         ep["gates"]["frames"] = False
     store.update_episode(sid, eid, apply)
     job.say("Qwen-corrected frame added for review. Original retained.")
+
+
+def job_frame_expression(job, sid, eid, shot_id, source_file):
+    """Force the shot's chosen facial expressions onto a frame: a Qwen edit that changes only the faces' expression
+    (concrete brows, eyes, mouth, tears) and keeps identity, pose, clothes and light. Adds a new candidate."""
+    from . import expressions
+    s, c = _ctx()
+    e = store.get_episode(sid, eid)
+    s = settings_mod.for_episode(s, e)
+    sh = store.find_shot(e, shot_id)
+    b = _episode_bible(sid, e)
+    if not any(x["file"] == source_file for x in sh["frame"]["candidates"]):
+        raise ValueError("Source frame was removed")
+    faces = []
+    for ch, key, strength in expressions.forced(sh):
+        c_ = store.find_character(b["characters"], ch.get("id")) or {}
+        faces.append(expressions.describe(c_.get("name") or ch.get("id"), key, strength))
+    if not faces:
+        raise ValueError("Choose an expression for at least one character first")
+    _gpu_prepare(job, s, c)
+    out_dir = _ep_path(sid, eid, "frames", shot_id)
+    name = c.upload(store.abs_media(source_file), f"studio_{eid}_{shot_id}_expr_src.png")
+    prompt = ("Edit image 1. Change ONLY the facial expressions: " + "; ".join(faces) + ". The expression must be "
+              "clearly readable. Keep every person's identity, face shape, hair, age, skin, clothes, pose, hands, gaze "
+              "direction, size and position exactly. Keep everything else in image 1 exactly as it is: the framing, the "
+              "background, the props and the lighting.")
+    job.say(f"{shot_id}: setting expression - " + "; ".join(faces))
+    seed = _seed()
+    res = c.run(workflows.qwen_edit_image(s, prompt, seed, s["image"]["width"], s["image"]["height"], 1, [name],
+                                          f"studio/{eid}/expression"), cancel=lambda: job.cancel_flag)
+    if len(res["images"]) != 1:
+        raise RuntimeError("Qwen expression edit must return exactly one image")
+    path = _save_outputs(c, res["images"], out_dir, "expr_")[0]
+
+    def apply(ep):
+        shot = store.find_shot(ep, shot_id)
+        shot["frame"]["candidates"].append({"file": store.rel(path), "source": "expression", "source_frame": source_file,
+                                            "prompt": prompt, "seed": seed, "sig": store.bible_signature(b, shot),
+                                            "check": None})
+        shot["frame"]["selected"] = len(shot["frame"]["candidates"]) - 1
+        ep["gates"]["frames"] = False
+    store.update_episode(sid, eid, apply)
+    job.say("New frame with the expression added and selected; the original is kept.")
 
 
 def job_face_correction(job, sid, eid, shot_id, source_file, model="keep"):

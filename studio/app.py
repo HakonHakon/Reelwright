@@ -19,7 +19,7 @@ from fastapi.staticfiles import StaticFiles
 from PIL import Image
 
 from . import comfy as comfy_mod
-from . import assistant, beats, director, elements, blocking, motion_library, chatgpt_plan, claude_bridge, cloud, dialogue, higgsfield, jobs, llm, media, planner, prompts, store, providers, timeline, voices, openart, openart_mcp, openart_images
+from . import assistant, beats, director, elements, blocking, expressions, motion_library, chatgpt_plan, claude_bridge, cloud, dialogue, higgsfield, jobs, llm, media, planner, prompts, store, providers, timeline, voices, openart, openart_mcp, openart_images
 from . import settings as settings_mod
 from . import shotparser_import
 
@@ -2018,6 +2018,45 @@ def shot_refine(sid: str, eid: str, shot_id: str, body: dict = Body(...)):
     return _submit("refine", f"Refine {shot_id}", jobs.job_refine, sid=sid, eid=eid, shot_id=shot_id,
                    cand_index=int(body.get("index", 0)), engine=body.get("engine") or "flux_lora",
                    denoise=float(body.get("denoise") or 0.3))
+
+
+@app.get("/api/expressions")
+def expression_options():
+    return {"expressions": expressions.options(), "strengths": list(expressions.STRENGTHS)}
+
+
+@app.post("/api/s/{sid}/e/{eid}/shots/{shot_id}/expression")
+def shot_expression(sid: str, eid: str, shot_id: str, body: dict = Body(...)):
+    """Force a cast member's facial expression in this shot: {character, expression ("" clears), strength}."""
+    _ep(sid, eid)
+    key, strength = str(body.get("expression") or ""), str(body.get("strength") or "clear")
+    if key and key not in expressions.EXPRESSIONS:
+        raise HTTPException(400, f"Unknown expression {key!r}")
+    if strength not in expressions.STRENGTHS:
+        raise HTTPException(400, "Strength must be subtle, clear or intense")
+
+    def apply(ep):
+        sh = store.find_shot(ep, shot_id)
+        entry = next((ch for ch in sh.get("characters") or [] if ch.get("id") == body.get("character")), None)
+        if entry is None:
+            raise HTTPException(400, "That character is not in this shot")
+        if key:
+            entry["expression"], entry["expression_strength"] = key, strength
+        else:
+            entry.pop("expression", None); entry.pop("expression_strength", None)
+    return _decorate(sid, store.update_episode(sid, eid, apply))
+
+
+@app.post("/api/s/{sid}/e/{eid}/shots/{shot_id}/frame_expression")
+def frame_expression(sid: str, eid: str, shot_id: str, body: dict = Body(default={})):
+    sh = store.find_shot(_ep(sid, eid), shot_id)
+    index = body.get("index", sh["frame"].get("selected"))
+    if type(index) is not int or not 0 <= index < len(sh["frame"]["candidates"]):
+        raise HTTPException(400, "Choose an existing frame first")
+    if not expressions.forced(sh):
+        raise HTTPException(400, "Choose an expression for at least one character first")
+    return _submit("frame_expression", f"Set expression: {shot_id}", jobs.job_frame_expression,
+                   sid=sid, eid=eid, shot_id=shot_id, source_file=sh["frame"]["candidates"][index]["file"])
 
 
 @app.post("/api/s/{sid}/e/{eid}/shots/{shot_id}/frame_correction")

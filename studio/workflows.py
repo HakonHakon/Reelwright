@@ -245,7 +245,7 @@ def qwen_frame_insert(s: dict, source_image: str, character: dict, subject: dict
     describes what they look at by its place in the picture: Qwen knows no character names. The portrait in image 2
     usually smiles into the lens, so the acting comes first and the portrait's expression and gaze are excluded."""
     name = character.get("name") or character["id"]
-    expression = subject["expression"]
+    expression = subject.get("expression_text") or subject["expression"]
     if not re.search(r"\b(smil|grin|laugh)", expression, re.I):
         expression += "; not smiling, lips together"
     prompt = (f"Edit image 1. Add exactly one person to image 1, {subject['position']}, {subject['depth']}, "
@@ -264,7 +264,7 @@ def qwen_frame_performance(s: dict, source_image: str, who: str, subject: dict, 
                            height: int, seed: int, prefix: str = "studio/frame") -> dict:
     """Text-only edit of one person's expression and gaze. An inserted person inherits the portrait's smile and
     lens gaze; with no portrait in the conditioning, Qwen changes the acting and keeps the identity."""
-    expression = subject["expression"]
+    expression = subject.get("expression_text") or subject["expression"]
     if not re.search(r"\b(smil|grin|laugh)", expression, re.I):
         expression += "; mouth closed, no smile"
     prompt = (f"Edit image 1. Change ONLY {who}: expression {expression}. Head and eyes turn toward {target}, "
@@ -375,7 +375,7 @@ def ltx_i2v(s: dict, prompt: str, first_frame: str, frames: int, seed: int,
 
 def wan_i2v(s: dict, prompt: str, first_frame: str, frames: int, seed: int,
             character_loras: list[dict] | None = None, prefix: str = "studio/take",
-            interp_model: str | None = None) -> dict:
+            interp_model: str | None = None, negative_extra: str = "") -> dict:
     """Wan 2.2 high/low-noise pair with the lightx2v speed LoRAs.
 
     The high-noise expert lays out the motion. Running it only with the 4-step distill (cfg 1) gives slow, small,
@@ -394,7 +394,8 @@ def wan_i2v(s: dict, prompt: str, first_frame: str, frames: int, seed: int,
         "2": {"class_type": "UNETLoader", "inputs": {"unet_name": w["low"], "weight_dtype": "default"}},
         "7": {"class_type": "CLIPLoader", "inputs": {"clip_name": w["text_encoder"], "type": "wan", "device": "default"}},
         "8": {"class_type": "CLIPTextEncode", "inputs": {"text": prompt, "clip": ["7", 0]}},
-        "9": {"class_type": "CLIPTextEncode", "inputs": {"text": w["negative"], "clip": ["7", 0]}},
+        "9": {"class_type": "CLIPTextEncode", "inputs": {"text": ", ".join(x for x in (w["negative"], negative_extra) if x),
+                                                          "clip": ["7", 0]}},
         "10": {"class_type": "VAELoader", "inputs": {"vae_name": w["vae"]}},
         "11": {"class_type": "LoadImage", "inputs": {"image": first_frame}},
         "12": {"class_type": "WanImageToVideo", "inputs": {
@@ -447,7 +448,7 @@ def wan_i2v(s: dict, prompt: str, first_frame: str, frames: int, seed: int,
 # ── Video: Wan 2.2 Animate (motion from a reference video) ─────────────
 
 def wan_animate(s: dict, prompt: str, first_frame: str, driver_video: str, frames: int, seed: int,
-                prefix: str = "studio/take", interp_model: str | None = None) -> dict:
+                prefix: str = "studio/take", interp_model: str | None = None, negative_extra: str = "") -> dict:
     """The approved first frame (cast, clothes, room) performs the movement of a driving video: SDPose draws the
     driver's skeleton each frame and Wan 2.2 Animate renders the first frame's people in those poses. Long takes are
     chunks of `chunk` frames, each continuing from the last frames of the one before (Comfy's native extension), so
@@ -462,7 +463,8 @@ def wan_animate(s: dict, prompt: str, first_frame: str, driver_video: str, frame
         "shift": {"class_type": "ModelSamplingSD3", "inputs": {"model": ["lora", 0], "shift": float(a["shift"])}},
         "clip": {"class_type": "CLIPLoader", "inputs": {"clip_name": w["text_encoder"], "type": "wan", "device": "default"}},
         "pos": {"class_type": "CLIPTextEncode", "inputs": {"clip": ["clip", 0], "text": prompt}},
-        "neg": {"class_type": "CLIPTextEncode", "inputs": {"clip": ["clip", 0], "text": w["negative"]}},
+        "neg": {"class_type": "CLIPTextEncode", "inputs": {"clip": ["clip", 0],
+                                                           "text": ", ".join(x for x in (w["negative"], negative_extra) if x)}},
         "vae": {"class_type": "VAELoader", "inputs": {"vae_name": w["vae"]}},
         "ref": {"class_type": "LoadImage", "inputs": {"image": first_frame}},
         "cvl": {"class_type": "CLIPVisionLoader", "inputs": {"clip_name": a["clip_vision"]}},

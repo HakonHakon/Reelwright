@@ -5,7 +5,7 @@ The LLM never writes final prompts. Editing a bible entry changes every prompt t
 
 import re
 
-from . import blocking, store
+from . import blocking, expressions, store
 
 CLOSE_FRAMINGS = {"medium close-up", "close-up", "extreme close-up", "insert"}
 
@@ -384,6 +384,7 @@ def image_prompt(shot: dict, bible: dict, composition: bool = False,
         "; ".join(chars),
         f"Setting: {setting}" if setting else "",
         "" if close else (f"Moment: {shot.get('action', '')}" if shot.get("action") else ""),
+        expression_text(shot, bible),
         # An insert drops the shot's extra notes and the look: their wardrobe, cast and "kid performances"
         # wording makes Z-Image draw the whole child again (measured on Hirad S02_SH01). The grade stays.
         "" if parts_only else shot.get("image_prompt_extra", ""),
@@ -398,6 +399,24 @@ def image_prompt(shot: dict, bible: dict, composition: bool = False,
     prompt = ". ".join(l.strip().rstrip(".") for l in lines if l and l.strip()) + "."
     prompt = _ensure_image_lora_triggers(_resolve_source_tokens(prompt, shot, bible), shot, bible)
     return prompt
+
+
+# ── Facial expressions ──────────────────────────────────────────────────
+
+def expression_text(shot: dict, bible: dict) -> str:
+    """Concrete facial description for every cast member with a chosen expression (see expressions.py)."""
+    out = []
+    for c, ch in characters_in(shot, bible):
+        key, strength = expressions.for_cast(ch)
+        if key:
+            out.append(expressions.describe(c.get("name") or c["id"], key, strength))
+    return ". ".join(out)
+
+
+def expression_negative(shot: dict) -> str:
+    """Cues of the opposite expressions, for the negative prompt of shots with a forced expression."""
+    return ", ".join(dict.fromkeys(x.strip() for _, key, _ in expressions.forced(shot)
+                                   for x in expressions.avoid(key).split(",") if x.strip()))
 
 
 # ── Camera vs action ────────────────────────────────────────────────────
@@ -473,9 +492,11 @@ def motion_prompt(shot: dict, bible: dict, engine: str = "ltx", segment: tuple[i
         camera = (shot.get("camera") or "").strip()
         # Long dance takes drifted wider and wider; unless the shot asks for a move, hold the distance.
         hold = "" if CAMERA_MOVE.search(camera) else "The camera keeps the same distance and framing; the people stay the same size in frame"
-        lines = [style.get("look", ""), "; ".join(chars), shot.get("action", ""),
+        face = expression_text(shot, bible)
+        lines = [style.get("look", ""), "; ".join(chars), face, shot.get("action", ""),
                  f"Camera: {camera}" if camera else "", hold,
-                 shot.get("motion_prompt_extra", "")]
+                 shot.get("motion_prompt_extra", ""),
+                 f"The expression holds through the whole shot: {face}" if face else ""]
         return _resolve_source_tokens(". ".join(l.strip().rstrip(".") for l in lines if l and l.strip()) + ".", shot, bible)
 
     camera = (shot.get("camera") or "").strip() or "static camera"
@@ -497,6 +518,7 @@ def motion_prompt(shot: dict, bible: dict, engine: str = "ltx", segment: tuple[i
         ("The same person stays on screen the whole shot; age, face, hair and clothing do not change"
          if chars else ""),
         f"Action: {shot.get('action', '')}" if shot.get("action") else "",
+        expression_text(shot, bible),
         f"Light: {setting}" if from_frame and setting else (f"Setting: {setting}" if setting else ""),
         style.get("look", ""),
     ]
@@ -727,9 +749,11 @@ def infinitetalk_prompt(shot: dict, bible: dict) -> str:
         mouth_direction = "No character speaks; everyone keeps their lips closed. "
     else:
         mouth_direction = "No visible character speaks. "
+    face = expression_text(shot, bible)
     prompt = (f"{shot.get('framing', '')} shot, camera: {shot.get('camera') or 'static'}. {shot.get('action', '')} "
-              + mouth_direction + "Same place, same light, same faces and clothes as the first frame. Restrained, natural acting, natural "
-              "blinking. Photorealistic, cinematic.")
+              + (face + ". " if face else "") + mouth_direction + "Same place, same light, same faces and clothes as the first frame. "
+              + ("Clear, committed facial acting that holds this expression, natural " if face else "Restrained, natural acting, natural ")
+              + "blinking. Photorealistic, cinematic.")
     return _resolve_source_tokens(prompt, shot, bible)
 
 

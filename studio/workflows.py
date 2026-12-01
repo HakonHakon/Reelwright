@@ -25,6 +25,65 @@ def _loras(wf: dict, model_ref: list, loras: list[dict], start_id: int) -> list:
     return model_ref
 
 
+def _conditioning_text(wf: dict, link, depth: int = 0) -> str:
+    """The text a positive/negative conditioning link was encoded from, following conditioning wrappers."""
+    if not isinstance(link, list) or depth > 8 or str(link[0]) not in wf:
+        return ""
+    node = wf[str(link[0])]
+    inputs = node.get("inputs") or {}
+    if node.get("class_type") == "ConditioningZeroOut":
+        return "(none: zeroed conditioning, no negative prompt is used)"
+    for key in ("text", "prompt"):
+        if isinstance(inputs.get(key), str):
+            return inputs[key] or "(empty)"
+    return _conditioning_text(wf, inputs.get("conditioning"), depth + 1)
+
+
+def describe(wf: dict, label: str = "") -> dict:
+    """What a ComfyUI image graph actually sends: prompt, negative, models, LoRAs, sampler, size, input images.
+    Stored on each frame candidate so the Frames tab can show the exact generation inputs."""
+    out = {"label": label, "positive": "", "negative": "", "models": [], "loras": [], "input_images": [],
+           "settings": {}}
+    for node in wf.values():
+        kind, inputs = node.get("class_type"), node.get("inputs") or {}
+        if kind == "UNETLoader":
+            out["models"].append(inputs.get("unet_name"))
+        elif kind == "CheckpointLoaderSimple":
+            out["models"].append(inputs.get("ckpt_name"))
+        elif kind == "CLIPLoader":
+            out["settings"]["text_encoder"] = inputs.get("clip_name")
+        elif kind == "DualCLIPLoader":
+            out["settings"]["text_encoder"] = f"{inputs.get('clip_name1')} + {inputs.get('clip_name2')}"
+        elif kind in ("LoraLoaderModelOnly", "LoraLoader"):
+            out["loras"].append({"name": inputs.get("lora_name"), "strength": inputs.get("strength_model")})
+        elif kind == "LoadImage":
+            out["input_images"].append(inputs.get("image"))
+        elif kind == "ModelSamplingAuraFlow":
+            out["settings"]["shift"] = inputs.get("shift")
+        elif kind == "FluxGuidance":
+            out["settings"]["guidance"] = inputs.get("guidance")
+        elif kind in ("EmptySD3LatentImage", "EmptyFlux2LatentImage", "EmptyLatentImage"):
+            out["settings"].update(width=inputs.get("width"), height=inputs.get("height"),
+                                   batch=inputs.get("batch_size"))
+        elif kind == "ImageScale":
+            out["settings"].setdefault("width", inputs.get("width"))
+            out["settings"].setdefault("height", inputs.get("height"))
+        elif kind == "RandomNoise":
+            out["settings"]["seed"] = inputs.get("noise_seed")
+        elif kind == "KSamplerSelect":
+            out["settings"]["sampler"] = inputs.get("sampler_name")
+        elif kind == "Flux2Scheduler":
+            out["settings"]["steps"] = inputs.get("steps")
+        if kind in ("KSampler", "CFGGuider"):
+            out["positive"] = _conditioning_text(wf, inputs.get("positive"))
+            out["negative"] = _conditioning_text(wf, inputs.get("negative"))
+            for key, name in (("seed", "seed"), ("steps", "steps"), ("cfg", "cfg"), ("sampler_name", "sampler"),
+                              ("scheduler", "scheduler"), ("denoise", "denoise")):
+                if key in inputs and not isinstance(inputs[key], list):
+                    out["settings"][name] = inputs[key]
+    return out
+
+
 # ── Images ──────────────────────────────────────────────────────────────
 
 def flux_image(s: dict, prompt: str, seed: int, width: int, height: int, batch: int = 1,

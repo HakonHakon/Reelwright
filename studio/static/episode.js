@@ -1229,7 +1229,8 @@ async function tabFrames(el, ctx) {
       return;
     }
     if (foldClick(ev, el, ctx, "frames", $("#frames-list", el), frameCard)) return;
-    const t = ev.target.closest("[data-pick], [data-zoom], [data-gate], [data-lock], [data-clearend], [data-render], [data-qwenface], [data-refine], [data-asend]") || ev.target, ds = t.dataset;
+    const t = ev.target.closest("[data-pick], [data-zoom], [data-gate], [data-lock], [data-clearend], [data-render], [data-qwenface], [data-refine], [data-asend], [data-sentprompt]") || ev.target, ds = t.dataset;
+    if (ds.sentprompt != null && ds.shot) { const s = shots.find((x) => x.id === ds.shot); if (s) showSentPrompt(s, +ds.sentprompt); return; }
     if (composerDirty && t.matches("[data-pick], [data-rm], [data-gate], [data-lock], [data-clearend], [data-render], [data-qwenface], [data-refine], [data-asend]")) await saveComposer();
     if (ds.zoom) zoom(ds.zoom);
     if (t.classList.contains("shot-desc")) t.classList.toggle("open");
@@ -1354,12 +1355,72 @@ function frameCard(ctx, sh) {
       <div class="meta"><span class="code">${esc(sh.id)}/${String.fromCharCode(65 + k)}</span>${sh.frame.selected === k ? `<span class="pick">picked</span>` : ""}<span>${sourceLabel(c.source)}${c.plate ? ", on location plate" : ""}</span> ${checkChip(c)}</div>
       <div class="acts">${sh.frame.selected === k ? ""  : `<button data-pick="${k}" data-shot="${sh.id}">Pick this</button>`}
         ${(sh.characters || []).length === 1 ? `<button data-qwenface="${k}" data-shot="${sh.id}" title="Correct this single character using the uploaded portrait">Correct face</button>` : ""}
+        <button data-sentprompt="${k}" data-shot="${sh.id}" title="The exact prompt, negative prompt, model, seed and references that made this image">Prompt</button>
         <details class="cand-more"><summary aria-label="More actions for ${esc(sh.id)}/${String.fromCharCode(65 + k)}">More</summary><div class="cand-pop">
           ${c.composition ? `<button data-zoom="${media(c.composition)}">View composition before identity</button>` : ""}
           <button data-refine="flux_lora" data-idx="${k}" data-shot="${sh.id}" title="img2img with the character LoRA">Refine with Flux + LoRA</button>
           <button data-refine="zimage" data-idx="${k}" data-shot="${sh.id}" title="img2img to match style">Refine with Z-Image</button>
           <button data-asend="${esc(c.file)}" data-shot="${sh.id}">Use as end frame</button></div></details>
         <button class="danger" data-rm="${k}" data-shot="${sh.id}" aria-label="Delete candidate ${String.fromCharCode(65 + k)}" title="Delete">✕</button></div></div>`).join("") || `<p class="muted" style="padding:20px">No candidates yet.</p>`}</div></div></div>`;
+}
+
+// The exact model call(s) behind one frame candidate, as recorded at generation time (cand.sent), or what an older
+// candidate kept (its prompt, seed, LoRAs, references) with a note that the full call was not recorded.
+const SENT_NOT_PROMPTED = { upload: "an uploaded photo", chain: "the last frame of the previous shot's take", reuse: "a copy of the scene master's frame" };
+function sentPromptStages(c) {
+  if (c.sent?.stages?.length) return { exact: true, stages: c.sent.stages };
+  if (!c.prompt && !(c.identity_prompts || []).length) return { exact: false, stages: [] };
+  const stages = [{ label: c.identity_prompts?.length ? "Step 1: composition" : "", engine: c.source, positive: c.prompt || "",
+    negative: "", models: [], loras: c.loras || [], input_images: c.refs || [], ref_labels: c.ref_labels || [],
+    settings: { seed: c.seed, ...(c.image_options || {}) } }];
+  (c.identity_prompts || []).forEach((p, i) => stages.push({ label: `Qwen edit pass ${i + 1}`, engine: "qwen_edit", positive: p, settings: {} }));
+  return { exact: false, stages };
+}
+function sentPromptText(sh, letter, c, info) {
+  const lines = [`${sh.id}/${letter} - ${c.file}`];
+  info.stages.forEach((st, i) => {
+    if (info.stages.length > 1 || st.label) lines.push("", `## ${st.label || `Call ${i + 1}`}`);
+    lines.push("", "PROMPT:", st.positive || "(none recorded)");
+    if (st.negative) lines.push("", "NEGATIVE:", st.negative);
+    const meta = [["Engine", st.engine], ["Model", (st.models || []).join(", ")],
+      ["LoRAs", (st.loras || []).map((l) => `${l.name} @${l.strength}`).join(", ")],
+      ...Object.entries(st.settings || {}).filter(([, v]) => v != null && v !== "").map(([k, v]) => [k, typeof v === "object" ? JSON.stringify(v) : v]),
+      ["References", (st.ref_labels?.length ? st.ref_labels : st.input_images || []).join("; ")]].filter(([, v]) => v !== undefined && v !== "");
+    if (meta.length) lines.push("", ...meta.map(([k, v]) => `${k}: ${v}`));
+  });
+  if (c.batch_index != null) lines.push("", `Batch index: ${c.batch_index} (image ${c.batch_index + 1} of the batch made with this seed)`);
+  return lines.join("\n");
+}
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); return true; } catch { /* not a secure origin (LAN address): fall back */ }
+  const area = document.createElement("textarea"); area.value = text; area.style.position = "fixed"; area.style.opacity = "0";
+  document.body.appendChild(area); area.select(); let ok = false; try { ok = document.execCommand("copy"); } catch { ok = false; } area.remove(); return ok;
+}
+function showSentPrompt(sh, k) {
+  const c = (sh.frame.candidates || [])[k]; if (!c) return;
+  const letter = String.fromCharCode(65 + k), info = sentPromptStages(c);
+  const kv = (label, value) => value === undefined || value === null || value === "" ? "" : `<dt>${esc(label)}</dt><dd>${esc(String(value))}</dd>`;
+  const stageHtml = info.stages.map((st, i) => {
+    const settings = Object.entries(st.settings || {}).filter(([, v]) => v != null && v !== "").map(([key, v]) => kv(key.replace(/_/g, " "), typeof v === "object" ? JSON.stringify(v) : v)).join("");
+    const refs = st.ref_labels?.length ? st.ref_labels : st.input_images || [];
+    return `<section class="sent-stage">${info.stages.length > 1 || st.label ? `<h4>${esc(st.label || `Call ${i + 1}`)}</h4>` : ""}
+      <div class="row sent-h"><b>Prompt</b><span class="grow"></span><button class="link" data-copystage="${i}">Copy prompt</button></div>
+      <pre class="prompt">${esc(st.positive || "(none recorded)")}</pre>
+      ${st.negative ? `<div class="sent-h"><b>Negative prompt</b></div><pre class="prompt">${esc(st.negative)}</pre>` : ""}
+      <dl class="sent-meta">${kv("engine", st.engine)}${kv("model", (st.models || []).join(", "))}${kv("LoRAs", (st.loras || []).map((l) => `${l.name} @${l.strength}`).join(", "))}${settings}${kv("references", refs.join("\n"))}</dl></section>`;
+  }).join("");
+  const why = info.exact ? `<p class="muted small">Exactly what was sent to the model${info.stages.length > 1 ? "s, call by call" : ""}${c.sent.recorded ? `, recorded ${esc(c.sent.recorded.replace("T", " ").slice(0, 16))}` : ""}.</p>`
+    : info.stages.length ? `<p class="notice small">This frame was made before full prompts were recorded. Shown is the prompt the studio kept for it; the negative prompt, model and sampler settings were not saved.</p>`
+    : `<p class="notice small">No prompt was recorded for this frame${SENT_NOT_PROMPTED[c.source] ? `: it is ${SENT_NOT_PROMPTED[c.source]}` : ` (source: ${esc(sourceLabel(c.source))})`}.${c.from || c.source_frame ? ` Made from ${esc(c.from || c.source_frame)}.` : ""}</p>`;
+  const full = sentPromptText(sh, letter, c, info);
+  modal(`<div class="sent-prompt"><div class="row"><h3 class="grow" style="margin:0">${esc(sh.id)}/${letter} prompt</h3>
+      ${info.stages.length ? `<button id="sent-copy-all" class="primary">Copy all</button>` : ""}<button id="sent-close">Close</button></div>
+    <div class="row small muted" style="margin:6px 0">${esc(sourceLabel(c.source))}${c.seed != null ? ` · seed ${esc(String(c.seed))}` : ""}${c.batch_index != null ? ` · batch image ${c.batch_index + 1}` : ""}</div>
+    ${why}${stageHtml}</div>`);
+  const body = $("#modal-body");
+  $("#sent-close").onclick = closeModal;
+  if ($("#sent-copy-all")) $("#sent-copy-all").onclick = async () => toast(await copyText(full) ? "Prompt details copied." : "Could not copy; select the text instead.", false);
+  body.querySelectorAll("[data-copystage]").forEach((b) => { b.onclick = async () => toast(await copyText(info.stages[+b.dataset.copystage].positive || "") ? "Prompt copied." : "Could not copy; select the text instead."); });
 }
 
 // ── 4. Animatic ─────────────────────────────────────────────────────────

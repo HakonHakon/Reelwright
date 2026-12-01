@@ -1417,3 +1417,13 @@ input:focus, select:focus, textarea:focus { border-color: var(--ink-2); }
   .dir-applybar { padding-inline: 12px; }
   .dir-apply { min-height: 40px; }
 }
+
+/* Frames tab: the exact prompt behind a candidate */
+.sent-prompt { width: min(820px, 90vw); }
+.sent-prompt .sent-stage { border-top: 1px solid var(--rule); margin-top: 14px; padding-top: 10px; }
+.sent-prompt h4 { margin: 0 0 6px; font-size: 13px; }
+.sent-prompt .sent-h { margin: 8px 0 4px; font-size: 12.5px; }
+.sent-prompt pre.prompt { max-height: 40vh; overflow: auto; margin: 0; user-select: text; }
+.sent-prompt .sent-meta { display: grid; grid-template-columns: max-content 1fr; gap: 3px 14px; margin: 10px 0 0; font-size: 12.5px; }
+.sent-prompt .sent-meta dt { color: var(--ink-3, var(--ink-2)); text-transform: capitalize; }
+.sent-prompt .sent-meta dd { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--f-code); }

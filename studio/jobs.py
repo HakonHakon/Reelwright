@@ -259,6 +259,11 @@ def _gpu_prepare(job: Job, s: dict, c: comfy_mod.Comfy):
     voices.unload(s)
 
 
+def _sent(stages: list) -> dict:
+    """The record the Frames tab shows behind a candidate's "Prompt" button: every model call that made it."""
+    return {"stages": copy.deepcopy(stages), "recorded": store.now()}
+
+
 def _seed() -> int:
     return random.randint(1, 2**48)
 
@@ -649,14 +654,20 @@ def _refs_prompt(base: str, groups, has_plate: bool, mention_entities: bool = Fa
 
 def _render_images(job, s, c, source, prompt, seed, n, loras, prefix, init_image=None, denoise=1.0,
                    ref_images=None, ref_files=None, openart_approval=None, shot_id="", sid="", eid="", aspect="16:9",
-                   image_options=None, ref_labels=None):
-    """ComfyUI output items, or {"data": png bytes} items for the cloud sources (ref_files: local paths)."""
+                   image_options=None, ref_labels=None, sent=None, label=""):
+    """ComfyUI output items, or {"data": png bytes} items for the cloud sources (ref_files: local paths).
+    sent: a list to append what was actually sent to the model (prompt, negative, model, seed, refs)."""
     w, h = s["image"]["width"], s["image"]["height"]
+    record = (lambda stage: sent.append(stage)) if isinstance(sent, list) else (lambda stage: None)
     openart_source = openart_images.parse_source(source)
     if openart_source:
         engine, model = openart_source
         n = 1
         mode = "image2image" if ref_files else "text2image"
+        record({"label": label, "engine": engine, "positive": openart_images.fit(prompt),
+                "negative": "(OpenArt takes no negative prompt)", "models": [model], "loras": [],
+                "input_images": list(ref_files or []), "ref_labels": list(ref_labels or []),
+                "settings": {"mode": mode, "aspect": aspect, **(image_options or {})}})
         line = openart.authorize_generation(openart_approval, shot_id, model, int(n), engine)
         try:
             data = openart_images.generate(job, engine, model, mode, prompt, n, aspect, ref_files or [],
@@ -671,6 +682,14 @@ def _render_images(job, s, c, source, prompt, seed, n, loras, prefix, init_image
     if cloud.is_image_source(source):
         neg = (s.get("_negative") or "").strip()
         full = prompt + (f" Avoid: {neg}." if neg else "")
+        try:
+            model_name = cloud.resolve_image(s, source)[1]
+        except Exception:
+            model_name = source
+        record({"label": label, "engine": source, "positive": full,
+                "negative": f"(sent inside the prompt as 'Avoid: {neg}.')" if neg else "(none)",
+                "models": [model_name], "loras": [], "input_images": list(ref_files or []),
+                "ref_labels": list(ref_labels or []), "settings": {"width": w, "height": h, "count": n}})
         try:
             data = cloud.generate_images(s, source, full, n, w, h,
                                          [store.abs_media(r) for r in (ref_files or [])], log=job.say)
@@ -689,6 +708,7 @@ def _render_images(job, s, c, source, prompt, seed, n, loras, prefix, init_image
             wf = workflows.flux_image(s, prompt, seed, w, h, n, loras, prefix, init_image, denoise)
     else:
         wf = workflows.zimage_image(s, prompt, seed, w, h, n, prefix, init_image, denoise)
+    record({**workflows.describe(wf, label), "engine": source})
     res = c.run(wf, cancel=lambda: job.cancel_flag)
     if not res["images"]:
         raise RuntimeError("ComfyUI returned no images")
@@ -1379,7 +1399,9 @@ def _reference_frame_candidates(job, s, c, sh, b, n, sig, out_dir, prefix):
         seed = _seed()
         job.say(f"{sh['id']}: step 1/2 - {n} compositions via Z-Image Turbo (text only)"
                 + (f", retry {round_no + 1}/{rounds} with new seeds" if round_no else "") + "...")
-        items = _render_images(job, s, c, "zimage", prompt, seed, n, [], prefix + "/composition")
+        composition_sent = []
+        items = _render_images(job, s, c, "zimage", prompt, seed, n, [], prefix + "/composition",
+                               sent=composition_sent, label="Step 1: composition (Z-Image Turbo, text only)")
         compositions = _save_outputs(c, items, out_dir, "layout_")
         composition_indices = {path: index for index, path in enumerate(compositions)}
         job.check()
@@ -1439,6 +1461,7 @@ def _reference_frame_candidates(job, s, c, sh, b, n, sig, out_dir, prefix):
         k = composition_indices[composition]
         current = composition
         identity_prompts = []
+        stages = copy.deepcopy(composition_sent)
         for offset in range(0, len(references), per_pass):
             job.check()
             group = references[offset:offset + per_pass]
@@ -1448,6 +1471,9 @@ def _reference_frame_candidates(job, s, c, sh, b, n, sig, out_dir, prefix):
             wf = workflows.qwen_frame_identity(s, source, group, s["image"]["width"],
                                                 s["image"]["height"], seed + k,
                                                 prefix + "/identity")
+            stages.append({**workflows.describe(wf, "Step 2: Qwen identity pass ("
+                                                + ", ".join(ch["name"] for ch, _, _ in group) + ")"),
+                           "engine": "qwen_edit"})
             result = c.run(wf, cancel=lambda: job.cancel_flag)
             job.check()
             if len(result["images"]) != 1:
@@ -1467,6 +1493,7 @@ def _reference_frame_candidates(job, s, c, sh, b, n, sig, out_dir, prefix):
                                              clothes, target, c.upload(store.abs_media(rel), f"studio_{token}_insref{n_ins}"
                                              f"{os.path.splitext(rel)[1]}"), s["image"]["width"], s["image"]["height"],
                                              seed + k + 100, prefix + "/insert")
+            stages.append({**workflows.describe(wf, f"Insert {ch['name']} (Qwen edit)"), "engine": "qwen_edit"})
             result = c.run(wf, cancel=lambda: job.cancel_flag)
             job.check()
             if len(result["images"]) != 1:
@@ -1478,6 +1505,8 @@ def _reference_frame_candidates(job, s, c, sh, b, n, sig, out_dir, prefix):
                 wf = workflows.qwen_frame_performance(
                     s, c.upload(current, f"studio_{token}_perf{k}_{n_ins}.png"), _place_of(sh, b, ch["id"]), subject,
                     target, s["image"]["width"], s["image"]["height"], seed + k + 200, prefix + "/performance")
+                stages.append({**workflows.describe(wf, f"{ch['name']}'s expression and gaze (Qwen edit)"),
+                               "engine": "qwen_edit"})
                 result = c.run(wf, cancel=lambda: job.cancel_flag)
                 job.check()
                 if len(result["images"]) != 1:
@@ -1496,7 +1525,7 @@ def _reference_frame_candidates(job, s, c, sh, b, n, sig, out_dir, prefix):
                       "refs": [rel for _, rel in found], "composition": store.rel(composition),
                       "first_frame": copy.deepcopy(sh.get("first_frame")),
                       "composition_check": composition_checks.get(composition),
-                      "identity_prompts": identity_prompts, "check": None})
+                      "identity_prompts": identity_prompts, "sent": _sent(stages), "check": None})
     # The next shot must be able to load Z-Image without holding Qwen's models in VRAM.
     c.free()
     if sh.get("first_frame") is not None and cands:
@@ -1668,11 +1697,14 @@ def job_frames(job, sid, eid, shot_ids=None, force=False, source_override="", ch
                 loras = prompts.image_loras(sh, b, float(s["flux"]["second_lora_scale"])) if eng == "flux_lora" else []
                 prompt, seed, dn = prompts.image_prompt(sh, b), _seed(), float(cont["punch_in_denoise"])
                 job.say(f"{sh['id']}: punch-in from master {master['id']} ({framing}, crop {frac:.2f}, {pos}, denoise {dn})...")
+                sent = []
                 items = _render_images(job, s, c, eng, prompt, seed, candidate_count, loras, f"studio/{eid}/{sh['id']}",
-                                       init_image=name, denoise=dn)
+                                       init_image=name, denoise=dn, sent=sent,
+                                       label=f"Punch-in on {os.path.basename(sel['file'])}")
                 paths = _save_outputs(c, items, out_dir, "p")
                 cands = [{"file": store.rel(p), "source": "punch_in", "from": sel["file"], "seed": seed,
-                          "sig": sig, "prompt": prompt, "loras": loras, "check": None} for p in paths]
+                          "batch_index": k, "sig": sig, "prompt": prompt, "loras": loras, "sent": _sent(sent),
+                          "check": None} for k, p in enumerate(paths)]
         elif src == "qwen_2511":
             found = _qwen2511_refs(sh, b, int(s["qwen_2511"].get("max_refs", 3)))
             seed = _seed()
@@ -1685,17 +1717,22 @@ def job_frames(job, sid, eid, shot_ids=None, force=False, source_override="", ch
                 job.say(f"{sh['id']}: {candidate_count} candidates via Qwen 2511 from {len(found)} photo(s) "
                         f"({', '.join(ch['name'] for ch, _ in found)})...")
                 wf = workflows.qwen2511_image(s, prompt, seed, w, h, candidate_count, names, f"studio/{eid}/{sh['id']}")
+                sent = [{**workflows.describe(wf, "Qwen Image Edit 2511 from reference photos"), "engine": "qwen_2511",
+                         "ref_labels": [f"image{i + 1}: {ch['name']} ({rel})" for i, (ch, rel) in enumerate(found)]}]
                 items = c.run(wf, cancel=lambda: job.cancel_flag)["images"]
                 c.free()                        # the next shot may need Z-Image; Qwen 2511 fills the 3090
             else:                               # nobody's face is in the shot (insert, back of head): text is enough
                 prompt = prompts.image_prompt(sh, b)
                 job.say(f"{sh['id']}: no visible face with a photo - {candidate_count} candidates via Z-Image (text)...")
-                items = _render_images(job, s, c, "zimage", prompt, seed, candidate_count, [], f"studio/{eid}/{sh['id']}")
+                sent = []
+                items = _render_images(job, s, c, "zimage", prompt, seed, candidate_count, [], f"studio/{eid}/{sh['id']}",
+                                       sent=sent, label="Z-Image (text only)")
             paths = _save_outputs(c, items, out_dir, "c")
             job.say(f"  {len(paths)} images in {time.time() - t0:.0f}s")
             cands = [{"file": store.rel(p), "source": "qwen_2511" if found else "zimage", "seed": seed,
                       "batch_index": k, "sig": sig, "prompt": prompt, "loras": [], "plate": None,
-                      "refs": [rel for _, rel in found], "check": _identity_check(p, sh, b) if found else None}
+                      "refs": [rel for _, rel in found], "sent": _sent(sent),
+                      "check": _identity_check(p, sh, b) if found else None}
                      for k, p in enumerate(paths)]
             for cand in cands:
                 if cand["check"] and cand["check"]["issues"]:
@@ -1751,17 +1788,19 @@ def job_frames(job, sid, eid, shot_ids=None, force=False, source_override="", ch
                     f"{f' from {len(ref_files)} reference image(s)' if ref_files else ''}"
                     f"{f' on location plate (denoise {denoise})' if plate else ''}...")
             t0 = time.time()
+            sent = []
             items = _render_images(job, s, c, src, prompt, seed, candidate_count, loras, f"studio/{eid}/{sh['id']}",
                                    init_image=init_name, denoise=denoise,
                                    ref_files=ref_files, openart_approval=openart_approval,
                                    shot_id=sh["id"], sid=sid, eid=eid,
                                    aspect=b["style"].get("aspect") or "16:9", image_options=image_options or {},
-                                   ref_labels=ref_labels)
+                                   ref_labels=ref_labels, sent=sent,
+                                   label=f"{src}" + (f" on location plate {os.path.basename(plate)}" if plate else ""))
             paths = _save_outputs(c, items, out_dir, "c")
             job.say(f"  {len(paths)} images in {time.time() - t0:.0f}s")
             cands = [{"file": store.rel(p), "source": src, "seed": seed, "batch_index": k, "sig": sig,
                       "prompt": prompt, "loras": loras, "plate": plate, "refs": ref_files,
-                      "ref_labels": ref_labels,
+                      "ref_labels": ref_labels, "sent": _sent(sent),
                       "image_options": image_options or {},
                       "check": _identity_check(p, sh, b) if is_cloud and found else None}
                      for k, p in enumerate(paths)]
@@ -1888,12 +1927,16 @@ def job_refine(job, sid, eid, shot_id, cand_index, engine="flux_lora", denoise=0
     loras = prompts.image_loras(sh, b, float(s["flux"]["second_lora_scale"])) if engine == "flux_lora" else []
     seed = _seed()
     job.say(f"Refining {shot_id} candidate {cand_index} with {engine} (denoise {denoise})...")
+    sent = []
     items = _render_images(job, s, c, engine, prompts.image_prompt(sh, b), seed, 2, loras,
-                           f"studio/{eid}/{shot_id}_refine", init_image=name, denoise=float(denoise))
+                           f"studio/{eid}/{shot_id}_refine", init_image=name, denoise=float(denoise),
+                           sent=sent, label=f"Refine {os.path.basename(cand['file'])} with {engine}")
     paths = _save_outputs(c, items, _ep_path(sid, eid, "frames", shot_id), "r")
     sig = store.bible_signature(b, sh)
     _add_candidates(sid, eid, shot_id, [{"file": store.rel(p), "source": f"refine:{engine}", "seed": seed,
-                                         "sig": sig, "from": cand["file"], "check": None} for p in paths])
+                                         "sig": sig, "from": cand["file"], "batch_index": k,
+                                         "prompt": sent[0]["positive"] if sent else None, "sent": _sent(sent),
+                                         "check": None} for k, p in enumerate(paths)])
     job.say("Done.")
 
 
@@ -3176,8 +3219,11 @@ def job_frame_expression(job, sid, eid, shot_id, source_file):
               "background, the props and the lighting.")
     job.say(f"{shot_id}: setting expression - " + "; ".join(faces))
     seed = _seed()
-    res = c.run(workflows.qwen_edit_image(s, prompt, seed, s["image"]["width"], s["image"]["height"], 1, [name],
-                                          f"studio/{eid}/expression"), cancel=lambda: job.cancel_flag)
+    wf = workflows.qwen_edit_image(s, prompt, seed, s["image"]["width"], s["image"]["height"], 1, [name],
+                                   f"studio/{eid}/expression")
+    sent = [{**workflows.describe(wf, f"Expression edit of {os.path.basename(source_file)}"), "engine": "qwen_edit",
+             "ref_labels": [f"image1: {source_file}"]}]
+    res = c.run(wf, cancel=lambda: job.cancel_flag)
     if len(res["images"]) != 1:
         raise RuntimeError("Qwen expression edit must return exactly one image")
     path = _save_outputs(c, res["images"], out_dir, "expr_")[0]
@@ -3185,7 +3231,8 @@ def job_frame_expression(job, sid, eid, shot_id, source_file):
     def apply(ep):
         shot = store.find_shot(ep, shot_id)
         shot["frame"]["candidates"].append({"file": store.rel(path), "source": "expression", "source_frame": source_file,
-                                            "prompt": prompt, "seed": seed, "sig": store.bible_signature(b, shot),
+                                            "prompt": prompt, "seed": seed, "sent": _sent(sent),
+                                            "sig": store.bible_signature(b, shot),
                                             "check": None})
         shot["frame"]["selected"] = len(shot["frame"]["candidates"]) - 1
         ep["gates"]["frames"] = False

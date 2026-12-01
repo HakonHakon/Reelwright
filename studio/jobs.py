@@ -2708,25 +2708,30 @@ def job_takes(job, sid, eid, shot_ids=None, takes=None, force=False, engine_over
                 lipsync_engine.shot_audio(s, e, sh, row, seconds, voice)
                 voice16 = os.path.join(out_dir, f"{sh['id']}_voice16k.wav")
                 media._run([s["ffmpeg"], "-y", "-v", "error", "-i", voice, "-ar", "16000", "-ac", "1", voice16])
-                visible = {ch.get("id") for ch in sh.get("characters", [])}
-                speakers = list(dict.fromkeys(line[0] for line in row["lines"] if line[0] in visible))
                 audio2_name, masks = None, None
-                if len(speakers) == 2:
-                    voice2 = os.path.join(out_dir, f"{sh['id']}_speaker2.wav")
-                    lipsync_engine.speaker_audio(s, e, sh, row, speakers[1], seconds, voice2)
-                    voice1 = os.path.join(out_dir, f"{sh['id']}_speaker1.wav")
-                    lipsync_engine.speaker_audio(s, e, sh, row, speakers[0], seconds, voice1)
-                    voice1_16 = os.path.join(out_dir, f"{sh['id']}_speaker1_16k.wav")
-                    voice2_16 = os.path.join(out_dir, f"{sh['id']}_speaker2_16k.wav")
-                    for source, target in ((voice1, voice1_16), (voice2, voice2_16)):
-                        media._run([s["ffmpeg"], "-y", "-v", "error", "-i", source, "-ar", "16000", "-ac", "1", target])
-                    voice16 = voice1_16
-                    audio2_name = c.upload(os.path.join(out_dir, f"{sh['id']}_speaker2_16k.wav"),
-                                           f"studio_{eid}_{sh['id']}_speaker2_16k.wav")
-                    mask_paths = lipsync_engine.speaker_masks(first, sh.get("characters", []), speakers,
-                                                              os.path.join(out_dir, f"{sh['id']}_masks"))
+                plan = lipsync_engine.talk_plan(sh, row)
+                if plan:
+                    # Two or more faces: one audio stream per region, so only the speaker's mouth follows their
+                    # lines (single-speaker mode drives every face in frame with the whole track).
+                    streams = []
+                    for k, who in enumerate(plan["voices"]):
+                        raw = os.path.join(out_dir, f"{sh['id']}_speaker{k + 1}.wav")
+                        lipsync_engine.speaker_audio(s, e, sh, row, who, seconds, raw)
+                        streams.append(os.path.join(out_dir, f"{sh['id']}_speaker{k + 1}_16k.wav"))
+                        media._run([s["ffmpeg"], "-y", "-v", "error", "-i", raw, "-ar", "16000", "-ac", "1",
+                                    streams[-1]])
+                    voice16 = streams[0]
+                    audio2_name = c.upload(streams[1], f"studio_{eid}_{sh['id']}_speaker2_16k.wav")
+                    mask_paths, how = lipsync_engine.speaker_masks(
+                        first, sh.get("characters", []), plan["slots"], os.path.join(out_dir, f"{sh['id']}_masks"),
+                        refs=_face_refs(sh, b), size=workflows.infinitetalk_size(s))
                     masks = tuple(c.upload(path, f"studio_{eid}_{sh['id']}_mask{i + 1}.png")
                                   for i, path in enumerate(mask_paths))
+                    names = lambda ids: " + ".join((b["characters"].get(x) or {}).get("name") or x for x in ids)
+                    job.say(f"  two-speaker lip-sync: {names(plan['slots'][0])} voiced"
+                            + (f", {names(plan['slots'][1])} voiced" if plan["voices"][1]
+                               else f", {names(plan['slots'][1])} silent")
+                            + f" (regions by {how})")
                 wf = workflows.infinitetalk(s, first_name, c.upload(voice16, f"studio_{eid}_{sh['id']}_voice16k.wav"),
                                             prompts.infinitetalk_prompt(sh, b), frames, seed, prefix,
                                             audio2=audio2_name, masks=masks)

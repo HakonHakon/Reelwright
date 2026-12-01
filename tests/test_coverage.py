@@ -85,4 +85,5 @@ def test_infinitetalk_workflow_chains_chunks_at_project_shape():
     nodes = [k for k, v in wf.items() if v["class_type"] == "WanInfiniteTalkToVideo"]
     assert len(nodes) == 3                                            # 81 + 72 + 72 frames cover 170
     assert "previous_frames" not in wf["it0"]["inputs"] and wf["it2"]["inputs"]["previous_frames"] == ["cat1", 0]
-    assert wf["vid"]["inputs"]["images"] == ["cat2", 0] and wf["it1"]["inputs"]["mode"] == "single_speaker"
+    assert wf["trim"]["inputs"] == {"image": ["cat2", 0], "batch_index": 0, "length": 170}   # 225 cut to 170
+    assert wf["vid"]["inputs"]["images"] == ["trim", 0] and wf["it1"]["inputs"]["mode"] == "single_speaker"

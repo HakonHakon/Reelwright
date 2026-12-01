@@ -735,6 +735,10 @@ def infinitetalk(s: dict, image: str, audio: str, prompt: str, frames: int, seed
             wf[f"trim{k}"] = {"class_type": "ImageFromBatch", "inputs": {"image": [f"dec{k}", 0], "batch_index": MOTION, "length": LEN - MOTION}}
             wf[f"cat{k}"] = {"class_type": "ImageBatch", "inputs": {"image1": [prev, 0], "image2": [f"trim{k}", 0]}}
             prev = f"cat{k}"
+    if LEN + (chunks - 1) * (LEN - MOTION) > frames:
+        # The last chunk runs past the shot (and past its audio, into silence): keep only the shot's frames.
+        wf["trim"] = {"class_type": "ImageFromBatch", "inputs": {"image": [prev, 0], "batch_index": 0, "length": int(frames)}}
+        prev = "trim"
     wf["vid"] = {"class_type": "CreateVideo", "inputs": {"images": [prev, 0], "fps": float(it["fps"])}}
     wf["save"] = {"class_type": "SaveVideo", "inputs": {"video": ["vid", 0], "filename_prefix": prefix, "format": "mp4", "codec": "auto"}}
     return wf

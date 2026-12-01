@@ -159,7 +159,8 @@ def job_finished(job) -> None:
     if sid and not eid and job.kind in {"sheet", "plates"}:
         # Older asset submissions did not carry an episode id. Resolve them from their target element.
         candidates = []
-        for episode in store.list_episodes(sid):
+        for row in store.list_episodes(sid):
+            episode = store.get_episode(sid, row.get("id")) or {}
             if (store.get_series(sid) or {}).get("production_type") != "movie":
                 continue
             chars, locations = elements.usage(episode)

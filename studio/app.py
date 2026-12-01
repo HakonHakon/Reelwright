@@ -22,6 +22,7 @@ from . import comfy as comfy_mod
 from . import assistant, beats, director, elements, blocking, expressions, motion_library, chatgpt_plan, claude_bridge, cloud, dialogue, higgsfield, jobs, llm, media, planner, prompts, store, providers, timeline, voices, openart, openart_mcp, openart_images
 from . import settings as settings_mod
 from . import shotparser_import
+from . import video_brief
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SHOT_PARSER_URL = os.environ.get("SHOT_PARSER_URL", "http://127.0.0.1:8765").rstrip("/")
@@ -467,6 +468,12 @@ def assistant_chat(request: Request, body: dict = Body(...)):
         raise HTTPException(400, str(exc)) from None
     if attached:
         context.append(attached)
+    try:
+        watched = assistant.videos_context(body.get("videos"))
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from None
+    if watched:
+        context.append(watched)
     user = ("\n".join(context) + "\n\n" if context else "") + "\n".join(cleaned)
     model_ref = str(body.get("model_ref") or "").strip()
     s = _s()
@@ -492,6 +499,36 @@ def assistant_chat(request: Request, body: dict = Body(...)):
     except (llm.LLMError, cloud.CloudError) as exc:
         raise HTTPException(502, str(exc)) from exc
     return assistant.enforce(result, attachment_names)
+
+
+VIDEO_EXTS = {".mp4", ".mov", ".webm", ".m4v", ".mkv"}
+
+
+@app.post("/api/assistant/watch")
+def assistant_watch(request: Request, video: UploadFile = File(...), model_ref: str = Form(""), note: str = Form("")):
+    """Let the Assistant "see" an attached video. OpenAI's APIs take images and audio but not video, so the Studio
+    samples a keyframe per shot and transcribes the audio locally, and the chosen model reads both. Keyframes and
+    the transcript (not the video file) go to that model; the file itself stays on this PC."""
+    s = _s()
+    ref = model_ref.strip()
+    try:
+        conn = cloud.resolve_text(s, ref)[0] if ref else llm.provider(s, "planner")
+    except cloud.CloudError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    if conn == "chatgpt_plan":
+        _require_loopback(request)
+        if not chatgpt_plan.status().get("sharing"):
+            raise HTTPException(400, "Connect ChatGPT and approve plan usage before selecting this model.")
+    name = os.path.basename(video.filename or "video")
+    with tempfile.TemporaryDirectory(prefix="reelwright-watch-upload-") as staging:
+        path = _stage_upload(video, staging, VIDEO_EXTS, 400 * 1024 * 1024, name)
+        try:
+            result = video_brief.analyze(s, path, ref, note[:2000])
+        except media.MediaError as exc:
+            raise HTTPException(400, f"{name}: the video could not be read.") from exc
+        except video_brief.VideoBriefError as exc:
+            raise HTTPException(400, f"{name}: {exc}") from exc
+    return {"name": name, **result}
 
 
 def _stage_upload(upload: UploadFile, directory: str, allowed: set[str], limit: int, label: str) -> str:
@@ -528,6 +565,8 @@ async def assistant_create(
     references: list[UploadFile] = File(default=[]),
     attachments: list[UploadFile] = File(default=[]),
     attachment_roles: str = Form(""),
+    videos: str = Form(""),
+    video_plan: str = Form(""),
 ):
     """Create a project and queue its bible/scene/shot planning with local uploads."""
     story = story.strip()
@@ -548,6 +587,11 @@ async def assistant_create(
             raise HTTPException(400, "Attachment roles must be JSON.") from None
         roles = {item["name"]: item["role"] for item in assistant.clean_roles(
             parsed_roles, [os.path.basename(upload.filename) for upload in attachments])}
+    try:
+        watched = assistant.clean_videos(json.loads(videos) if videos.strip() else [])
+    except ValueError:
+        raise HTTPException(400, "Video breakdowns must be JSON.") from None
+    video_plan = video_plan.strip() if video_plan.strip() in assistant.VIDEO_PLANS else ""
     if loop_music.strip().lower() not in ("true", "false", "1", "0", "yes", "no", "on", "off"):
         raise HTTPException(400, "Choose whether short music should loop.")
     loop_music_value = loop_music.strip().lower() in ("true", "1", "yes", "on")
@@ -673,7 +717,8 @@ async def assistant_create(
             ep["music"] = {"file": music_rel, "volume": 1.0 if music_rel else 0.25, "duck": False}
             ep["assistant"] = {"status": "queued", "reference_files": reference_rels,
                                "reference_roles": reference_role_rels, "other_files": other_files,
-                               "model_ref": model_ref.strip(), "video_engine": engine}
+                               "model_ref": model_ref.strip(), "video_engine": engine,
+                               "videos": watched, "video_plan": video_plan if watched else ""}
             if music_rel:
                 ep.setdefault("audio_assets", []).append(music_rel)
             for item in other_files:

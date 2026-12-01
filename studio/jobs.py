@@ -1001,6 +1001,20 @@ def job_assistant_build(job, sid, eid, reference_files=None, model_ref="", video
     refs = [rel for rel in (reference_files or (e.get("assistant") or {}).get("reference_files") or [])
             if isinstance(rel, str) and os.path.isfile(store.abs_media(rel))]
     planning_story = e["story"]
+    watched = (e.get("assistant") or {}).get("videos") or []
+    video_plan = (e.get("assistant") or {}).get("video_plan") or ""
+    for item in watched:
+        text = str(item.get("text") or "")
+        if video_plan != "recreate":
+            # A numbered, timecoded list fixes the shot count; as inspiration it should inform, not dictate.
+            text = re.sub(r"^(\d{1,3})\. ", "- ", text, flags=re.M)
+        planning_story += (f"\n\nSOURCE VIDEO {item.get('name') or ''} — "
+                           + ("RECREATE THIS SHOT BY SHOT (keep its shot order, timing and dialogue):"
+                              if video_plan == "recreate" else "REFERENCE ONLY (borrow look, mood and structure):")
+                           + f"\n{text}")
+    if watched:
+        job.say(f"Planning from the breakdown of {', '.join(str(v.get('name')) for v in watched)}"
+                f"{' (shot-by-shot recreation)' if video_plan == 'recreate' else ''}.")
     if refs:
         try:
             if llm.provider(s, "vision") == "ollama":
@@ -1151,7 +1165,8 @@ def job_assistant_build(job, sid, eid, reference_files=None, model_ref="", video
         job.say(f"Defined the project look and grade ({aspect}).")
 
         job.say("Planning scenes and shots…")
-        scenes, shots, check = planner.plan_episode(s, sid, planning_story, log=job.say)
+        scenes, shots, check = planner.plan_episode(s, sid, planning_story, log=job.say,
+                                                    reference_mode=bool(watched) and video_plan == "recreate")
         planner.add_entity_mentions(shots, sid)
     if not shots:
         raise ValueError("The Assistant did not produce any shots. Add more story detail and try again.")

@@ -1417,3 +1417,11 @@ input:focus, select:focus, textarea:focus { border-color: var(--ink-2); }
   .dir-applybar { padding-inline: 12px; }
   .dir-apply { min-height: 40px; }
 }
+
+.assistant-watch { margin-top: 6px; font-size: 12px; white-space: normal; }
+.assistant-watch summary { cursor: pointer; color: var(--faint); }
+.assistant-watch-frames { display: flex; gap: 4px; overflow-x: auto; padding: 6px 0; }
+.assistant-watch-frames figure { margin: 0; flex: none; text-align: center; }
+.assistant-watch-frames img { height: 72px; border-radius: 4px; display: block; }
+.assistant-watch-frames figcaption { font-size: 10px; color: var(--faint); }
+.assistant-watch-text { white-space: pre-wrap; max-height: 240px; overflow: auto; font-size: 11px; margin: 4px 0 0; }

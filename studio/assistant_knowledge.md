@@ -17,7 +17,7 @@ Reelwright is a local AI film studio. A **project** holds a **bible** (style, ch
 - Say the format (short film, series episode, music video, short drama), length, aspect (vertical 9:16 for phones), visual style (photoreal, 3D animated, anime…), language of dialogue, and mood.
 - List the characters with age, look and how they relate; attach reference photos for real people.
 - For a music video: upload the song; say who sings which part (those shots lip-sync, face toward camera) and which shots are dancing or walking (those use the motion model, no lip-sync).
-- For a remake of a reference video: describe the shots and lines; the original audio may be reused for private use only.
+- For a remake of a reference video: attach it in the chat. The Assistant watches it (a keyframe from every shot plus a local transcript of the audio, read by the chosen model; under 10 minutes) and drafts the people, places, look, shots and lines from it. Say whether to recreate it shot by shot or use it as inspiration. The original audio may be reused for private use only. A single movement can also be copied later on the Takes page with a motion reference clip.
 - For true or personal stories: the Studio keeps hard moments non-graphic (shadows, sound, reactions) and can use symbolic visuals.
 
 ## After the project is built

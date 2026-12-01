@@ -1283,6 +1283,9 @@ async function viewAssistant(view) {
   let loopMusic = true;
   let generateFrames = false;
   let attachments = [], pending = [], attachmentRoles = [], characterNames = [];
+  // Videos the Assistant has watched: keyframes + transcript read by the chosen model (see /api/assistant/watch).
+  let videoPlan = "", videoPlanMine = false, busyLabel = "Thinking…";
+  const watched = () => attachments.filter(f => f.watch?.text);
   const fileKind = file => {
     const type = file.type || "", ext = (file.name.split(".").pop() || "").toLowerCase();
     if (type.startsWith("image/") || ["jpg", "jpeg", "png", "webp", "heic", "heif"].includes(ext)) return "image";
@@ -1329,6 +1332,9 @@ async function viewAssistant(view) {
     do { candidate = `${stem} (${n++})${ext}`; } while (used.has(candidate));
     return candidate;
   };
+  const watchStrip = f => `<details class="assistant-watch"><summary>${f.watch.text ? `Watched ${esc(f.name)}: ${f.watch.frames.length} keyframes${f.watch.transcript?.length ? `, ${f.watch.transcript.length} transcript lines` : ""} · ${esc(f.watch.model || "")}` : `Could not watch ${esc(f.name)}: ${esc(f.watch.error || "")}`}</summary>
+    ${f.watch.text ? `<div class="assistant-watch-frames">${f.watch.frames.map(x => `<figure><img src="${esc(x.thumb)}" alt=""><figcaption>${Math.floor(x.time / 60)}:${(x.time % 60).toFixed(1).padStart(4, "0")}</figcaption></figure>`).join("")}</div>
+    ${f.watch.notes?.length ? `<p class="muted small">${esc(f.watch.notes.join(" "))}</p>` : ""}<pre class="assistant-watch-text">${esc(f.watch.text)}</pre>` : ""}</details>`;
   const chips = (files, removable) => files.map((f, i) => `<span class="assistant-chip">${previewOf(f) ? `<img class="assistant-chip-thumb" src="${esc(previewOf(f))}" alt="">` : f.kind === "audio" ? "🎵" : f.kind === "image" ? "🖼" : "🎬"} ${esc(f.name)}${removable ? ` <button class="link" data-unpend="${i}" aria-label="Remove ${esc(f.name)}">✕</button>` : ""}</span>`).join("");
   let busy = false, build = null;
   const modelOptions = () => {
@@ -1341,7 +1347,7 @@ async function viewAssistant(view) {
   };
   const engineOptionsHtml = () => videoModels.filter(m => m.available).map(m =>
     `<option value="${esc(m.engine)}|${esc(modelOf(m))}" ${m.engine === videoEngine && modelOf(m) === videoModel ? "selected" : ""}>${esc(m.name)}</option>`).join("");
-  const transcript = () => messages.map(m => `<div class="assistant-message ${m.role === "user" ? "user" : "bot"}"><b>${m.role === "user" ? "You" : "Reelwright assistant"}</b><div>${esc(m.content).replace(/\n/g, "<br>")}</div>${m.files?.length ? `<div class="assistant-chips">${chips(m.files, false)}</div>` : ""}</div>`).join("");
+  const transcript = () => messages.map(m => `<div class="assistant-message ${m.role === "user" ? "user" : "bot"}"><b>${m.role === "user" ? "You" : "Reelwright assistant"}</b><div>${esc(m.content).replace(/\n/g, "<br>")}</div>${m.files?.length ? `<div class="assistant-chips">${chips(m.files, false)}</div>` : ""}${(m.files || []).filter(f => f.watch).map(watchStrip).join("")}</div>`).join("");
   const render = () => {
     view.innerHTML = `
       <div class="page-head"><div><h1>Create with Assistant</h1>
@@ -1353,7 +1359,7 @@ async function viewAssistant(view) {
           <textarea id="assistant-message" rows="3" maxlength="20000" placeholder="A short film about… / A 90-second music video using this song…"></textarea>
           ${pending.length ? `<div class="assistant-chips" id="assistant-pending">${chips(pending, true)}</div>` : ""}
           <input id="assistant-attach-input" type="file" multiple hidden accept="image/*,audio/*,video/*,.jpg,.jpeg,.png,.webp,.heic,.heif,.mp3,.wav,.m4a,.aac,.flac,.ogg,.mp4,.mov,.webm">
-          <div class="row"><span class="muted small grow">${modelRef.startsWith("chatgpt_plan:") ? "Uses your ChatGPT plan for this assistant reply." : "The brief is sent to the selected planner."}</span><button id="assistant-attach" ${busy ? "disabled" : ""} aria-label="Attach photos, music or video">📎 Attach</button><button id="assistant-send" class="primary" ${busy ? "disabled" : ""}>${busy ? "Thinking…" : "Send"}</button></div>
+          <div class="row"><span class="muted small grow">${modelRef.startsWith("chatgpt_plan:") ? "Uses your ChatGPT plan for this assistant reply." : "The brief is sent to the selected planner."}</span><button id="assistant-attach" ${busy ? "disabled" : ""} aria-label="Attach photos, music or video">📎 Attach</button><button id="assistant-send" class="primary" ${busy ? "disabled" : ""}>${busy ? esc(busyLabel) : "Send"}</button></div>
         </section>
         <aside class="assistant-build">
           <div class="card form-grid">
@@ -1362,11 +1368,12 @@ async function viewAssistant(view) {
             <div><label for="assistant-episode">Episode title</label><input id="assistant-episode" maxlength="120" value="${esc(episodeTitle)}" placeholder="Episode 1"></div>
             <div class="full"><label for="assistant-story">Story / creative brief</label><textarea id="assistant-story" rows="8" maxlength="40000" placeholder="Describe the story, scenes, style, timing, character and ending.">${esc(storyDraft)}</textarea></div>
             <div class="full"><label>Files from the chat — confirm who or what each one is</label><div id="assistant-files">${attachments.length ? attachments.map((f, i) => `<div class="assistant-file">${fileThumb(f)}<div class="assistant-file-body"><span class="assistant-file-name" title="${esc(f.name)}">${esc(f.name)}</span>${roleSelect(f, i)}</div><button class="link" data-unattach="${i}" aria-label="Remove ${esc(f.name)}">Remove</button></div>`).join("") : `<span class="muted small">Attach photos, songs or videos in the chat with 📎.</span>`}${unmatchedPhotos().length && knownCharacters().length ? `<p class="small" style="margin:.3em 0 0;color:var(--warn,#b45309)">⚠ ${unmatchedPhotos().length} photo(s) not matched to a character. Unmatched photos are given out in upload order, which can put a face on the wrong person.</p>` : ""}</div></div>
+            ${watched().length ? `<div class="full"><label for="assistant-video-plan">Watched video${watched().length > 1 ? "s" : ""}</label><select id="assistant-video-plan">${[["recreate", "Recreate it shot by shot (same shots, timing and lines)"], ["inspire", "Use it as inspiration (look, mood, structure)"]].map(([v, l]) => `<option value="${v}" ${v === (videoPlan || "inspire") ? "selected" : ""}>${l}</option>`).join("")}</select></div>` : ""}
             <div><label for="assistant-model">Planning model</label><select id="assistant-model">${modelOptions()}</select></div>
             <div><label for="assistant-engine">Video model for shots without dialogue</label><select id="assistant-engine">${engineOptionsHtml()}</select></div>
             <div class="full"><label class="row check"><input id="assistant-loop" type="checkbox" ${loopMusic ? "checked" : ""}> Loop a shorter soundtrack to cover the planned video</label></div>
             <div class="full"><label class="row check"><input id="assistant-frames" type="checkbox" ${generateFrames ? "checked" : ""}> Render first-frame candidates after planning</label></div>
-            <p class="muted small full" style="margin:0">The assistant sends your written messages and the names and types of attached files to the selected model; the files themselves stay in the local project. Photos become references for the characters the assistant matched them to; a song or video becomes the soundtrack. First-frame rendering is optional and can use local GPU time or the configured image provider. Shots where someone speaks on screen use InfiniteTalk lip-sync with the character's voice. Video takes and lip-sync remain review steps.</p>
+            <p class="muted small full" style="margin:0">The assistant sends your written messages and the names and types of attached files to the selected model; the files themselves stay in the local project. An attached video is watched first: the Studio picks a keyframe from every shot and transcribes the audio on this PC, and those stills and the transcript (not the video file) go to the selected model. Photos become references for the characters the assistant matched them to; a song or video becomes the soundtrack. First-frame rendering is optional and can use local GPU time or the configured image provider. Shots where someone speaks on screen use InfiniteTalk lip-sync with the character's voice. Video takes and lip-sync remain review steps.</p>
             <div class="full row"><button id="assistant-build" class="primary" ${busy || !storyDraft.trim() ? "disabled" : ""}>Create project in Realwright</button><a href="#/ai" class="link">Manage AI connections</a></div>
             ${build ? `<div class="notice full" id="assistant-build-status">${esc(build.message)} ${build.url ? `<a href="${esc(build.url)}">Open project</a>` : ""}</div>` : ""}
           </div>
@@ -1381,6 +1388,8 @@ async function viewAssistant(view) {
     $("#assistant-episode", view).oninput = e => { episodeTitle = e.target.value; };
     $("#assistant-story", view).oninput = e => { storyDraft = e.target.value; $("#assistant-build", view).disabled = busy || !storyDraft.trim(); };
     $("#assistant-model", view).onchange = e => { modelRef = e.target.value; };
+    const planSelect = $("#assistant-video-plan", view);
+    if (planSelect) planSelect.onchange = e => { videoPlan = e.target.value; videoPlanMine = true; };
     $("#assistant-engine", view).onchange = e => { [videoEngine, videoModel = ""] = e.target.value.split("|"); };
     $("#assistant-loop", view).onchange = e => { loopMusic = e.target.checked; };
     $("#assistant-frames", view).onchange = e => { generateFrames = e.target.checked; };
@@ -1424,14 +1433,32 @@ async function viewAssistant(view) {
     const text = input.value.trim() || (pending.length ? `I attached: ${pending.map(f => f.name).join(", ")}` : "");
     if (!text || busy) return;
     messages.push({role: "user", content: text, files: pending});
+    const toWatch = pending.filter(f => f.kind === "video");
     attachments.push(...pending); pending = [];
     busy = true; render();
+    for (const f of toWatch) {
+      if (watched().length >= 3) { toast("The Assistant watches at most 3 videos per chat.", true); break; }
+      busyLabel = `Watching ${f.name}…`; render();
+      try {
+        const form = new FormData();
+        form.append("video", f.file, f.name);
+        form.append("model_ref", modelRef);
+        form.append("note", text);
+        f.watch = await FORM("/api/assistant/watch", form);
+      } catch (error) {
+        f.watch = {error: error.message || String(error), frames: []};
+        toast(`Could not watch ${f.name}: ${f.watch.error}`, true);
+      }
+    }
+    busyLabel = "Thinking…"; render();
     try {
       const result = await POST("/api/assistant/chat", {
         messages: messages.slice(-24).map(m => ({role: m.role, content: m.content})),
         attachments: attachments.map(f => ({name: f.name, kind: f.kind, size: f.size})),
         model_ref: modelRef,
+        videos: watched().map(f => ({name: f.name, text: f.watch.text})),
       });
+      if (result.video_plan && !videoPlanMine) videoPlan = result.video_plan;
       if (Array.isArray(result.attachment_roles) && result.attachment_roles.length) {
         // The user's own choices win; the assistant's suggestion fills only files the user has not set.
         const mine = new Map(attachmentRoles.filter(item => item.confirmed).map(item => [item.name, item]));
@@ -1469,6 +1496,8 @@ async function viewAssistant(view) {
       form.append("generate_frames", String(generateFrames));
       attachments.forEach(f => form.append("attachments", f.file, f.name));
       form.append("attachment_roles", JSON.stringify(attachmentRoles.map(({name, role}) => ({name, role}))));
+      form.append("videos", JSON.stringify(watched().map(f => ({name: f.name, text: f.watch.text}))));
+      form.append("video_plan", watched().length ? (videoPlan || "inspire") : "");
       const result = await FORM("/api/assistant/create", form);
       const seriesId = result.series.id, episodeId = result.episode.id, jobId = result.job.id;
       build = {message: "Creating the character/location bible and shot plan…",

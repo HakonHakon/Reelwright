@@ -287,21 +287,47 @@ def refresh(sid: str, eid: str) -> dict | None:
     else:
         state["stage"], state["status"] = "assembly", "ready"
 
-    if state != current:
-        state["updated_at"] = store.now()
-        store.update_episode(sid, eid, lambda ep: ep.__setitem__("movie_director", state))
-    return state
+    def persist(ep):
+        latest = ep.get("movie_director")
+        latest = dict(latest) if isinstance(latest, dict) else _initial(ep)
+        # Refresh derived progress without replacing mutable controls another request may just have changed.
+        for key in ("version", "shots", "completion", "next_frame_shot", "next_take_shot"):
+            latest[key] = state.get(key)
+        if latest.get("active_job") == (current or {}).get("active_job"):
+            for key in ("active_job", "last_job", "recovery"):
+                latest[key] = state.get(key)
+        if latest.get("mode") == "complete":
+            latest["stage"], latest["status"] = "complete", "complete"
+        elif latest.get("recovery"):
+            latest["stage"], latest["status"] = "recovery", "needs_attention"
+        elif latest.get("active_job"):
+            kind = latest["active_job"].get("kind")
+            latest["stage"] = ("frame_generation" if kind == "frames" else "take_generation" if kind == "takes"
+                               else "review" if kind == "review" else "asset_generation" if kind == "assets"
+                               else "assembly" if kind == "assembly" else "planning")
+            latest["status"] = "running"
+        elif latest.get("pending_question"):
+            latest["stage"], latest["status"] = "user_input", "awaiting_input"
+        else:
+            latest["stage"], latest["status"] = state.get("stage"), state.get("status")
+        latest["updated_at"] = store.now()
+        ep["movie_director"] = latest
+
+    # Always merge inside the store lock: GET/pulse requests can overlap job submission and chat updates.
+    store.update_episode(sid, eid, persist)
+    return store.get_episode(sid, eid).get("movie_director")
 
 
 def track_job(sid: str, eid: str, job, kind: str, shot_id: str | None) -> dict | None:
     if not is_movie(sid):
         return None
-    state = refresh(sid, eid) or _initial(store.get_episode(sid, eid) or {})
-    state["active_job"] = {"id": job.id, "kind": kind, "shot_id": shot_id, "status": "queued"}
-    state["recovery"] = None
-    state["updated_at"] = store.now()
-    store.update_episode(sid, eid, lambda ep: ep.__setitem__("movie_director", state))
-    return state
+    def apply(ep):
+        state = ep.setdefault("movie_director", _initial(ep))
+        state["active_job"] = {"id": job.id, "kind": kind, "shot_id": shot_id, "status": "queued"}
+        state["recovery"] = None
+        state["updated_at"] = store.now()
+    store.update_episode(sid, eid, apply)
+    return refresh(sid, eid)
 
 
 def control(sid: str, eid: str, action: str) -> dict:

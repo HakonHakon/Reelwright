@@ -1388,6 +1388,42 @@ def _apply_movie_actions(sid: str, eid: str, actions: list[dict]) -> list[str]:
 def director_chat(sid: str, eid: str, request: Request, body: dict = Body(...)):
     """One Director turn: a reply plus proposed changes; nothing is changed until a proposal is applied."""
     _ep(sid, eid)
+    message = str(body.get("message") or "").strip()
+    # A typed answer to a workflow card is the same decision as clicking its button.
+    # Route explicit option references directly so the LLM cannot acknowledge a choice
+    # without actually consuming the pending production question.
+    if movie_director.is_movie(sid) and message:
+        pending_state = movie_director.refresh(sid, eid) or {}
+        question = pending_state.get("pending_question") or {}
+        kind = question.get("kind")
+        choice_id = None
+        candidate_index = None
+        if kind == "frame_review":
+            option = re.search(r"\b(?:option|candidate|frame|image)\s*#?\s*(\d+)\b", message, re.I)
+            unchanged = re.search(r"\bunchanged\b", message, re.I)
+            if option:
+                shot_id = str((question.get("payload") or {}).get("shot_id") or "")
+                episode = store.get_episode(sid, eid) or {}
+                shot = next((item for item in episode.get("shots") or [] if item.get("id") == shot_id), {})
+                candidates = ((shot.get("frame") or {}).get("candidates") or [])
+                cursor = (pending_state.get("frame_review_from") or {}).get(shot_id, 0)
+                cursor = max(0, min(cursor if isinstance(cursor, int) else 0, len(candidates)))
+                option_number = int(option.group(1))
+                if 1 <= option_number <= len(candidates) - cursor:
+                    candidate_index = cursor + option_number - 1
+                    choice_id = "use_best_frame"
+            elif unchanged:
+                choice_id = "use_best_frame"
+        if choice_id:
+            try:
+                _answer_movie_director(sid, eid, {"question_id": question.get("id"), "choice_id": choice_id,
+                                                   "candidate_index": candidate_index, "user_text": message})
+            except (ValueError, TypeError, director.Invalid) as exc:
+                raise HTTPException(409, str(exc)) from exc
+            shot = ((question.get("payload") or {}).get("shot_id") or "")
+            selection = f"option {int(re.search(r'\\d+', message).group())}" if candidate_index is not None else "the selected frame"
+            return {"in_scope": True, "content": f"I’ve locked {selection} for {shot} and continued production.",
+                    "actions": [], "choices": []}
     s = _s()
     model_ref = str(body.get("model_ref") or "").strip()
     try:
@@ -1402,7 +1438,7 @@ def director_chat(sid: str, eid: str, request: Request, body: dict = Body(...)):
         plan_use = chatgpt_plan.assistant_plan_use()
     try:
         with plan_use:
-            turn = director.chat(s, sid, eid, str(body.get("message") or ""), model_ref)
+            turn = director.chat(s, sid, eid, message, model_ref)
         if movie_director.is_movie(sid):
             try:
                 applied = _apply_movie_actions(sid, eid, turn.get("actions") or [])
@@ -2051,8 +2087,18 @@ def _answer_movie_director(sid: str, eid: str, body: dict) -> dict:
 
 
 def _answer_movie_director_locked(sid: str, eid: str, body: dict) -> dict:
+    candidate_index = body.get("candidate_index")
+    if candidate_index is not None and str(body.get("choice_id") or "") == "use_best_frame":
+        current = movie_director.refresh(sid, eid) or {}
+        pending = current.get("pending_question") or {}
+        shot_id = str((pending.get("payload") or {}).get("shot_id") or "")
+        candidates = ((store.find_shot(store.get_episode(sid, eid) or {}, shot_id) or {}).get("frame") or {}).get("candidates") or []
+        cursor = (current.get("frame_review_from") or {}).get(shot_id, 0)
+        cursor = max(0, min(cursor if isinstance(cursor, int) else 0, len(candidates)))
+        if pending.get("id") != str(body.get("question_id") or "") or int(candidate_index) < cursor or int(candidate_index) >= len(candidates):
+            raise ValueError("That frame option is no longer available. The review will refresh.")
     state, question = movie_director.answer(sid, eid, str(body.get("question_id") or ""),
-                                             str(body.get("choice_id") or ""))
+                                             str(body.get("choice_id") or ""), body.get("user_text"))
     choice = str(body.get("choice_id") or "")
     payload = question.get("payload") or {}
     kind = question.get("kind")
@@ -2075,7 +2121,8 @@ def _answer_movie_director_locked(sid: str, eid: str, body: dict) -> dict:
     elif kind == "frame_review":
         shot_id = str(payload.get("shot_id") or "")
         if choice == "use_best_frame":
-            index = int(payload.get("best_index") or 0)
+            index = int(body.get("candidate_index") if body.get("candidate_index") is not None
+                        else payload.get("best_index") or 0)
             shot_frame(sid, eid, shot_id, {"select": index})
             shot_frame(sid, eid, shot_id, {"lock": True})
             _movie_clear_frame_review_cursor(sid, eid, shot_id)

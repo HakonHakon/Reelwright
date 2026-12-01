@@ -116,7 +116,7 @@ def ask(sid: str, eid: str, question: str, choices: list[dict], *, kind: str, pa
     return pending
 
 
-def answer(sid: str, eid: str, question_id: str, choice_id: str) -> tuple[dict, dict]:
+def answer(sid: str, eid: str, question_id: str, choice_id: str, user_text: str | None = None) -> tuple[dict, dict]:
     """Consume a current workflow choice once; callers perform its validated operation."""
     state = refresh(sid, eid)
     question = (state or {}).get("pending_question") or {}
@@ -134,7 +134,7 @@ def answer(sid: str, eid: str, question_id: str, choice_id: str) -> tuple[dict, 
             if message.get("question_id") == question_id:
                 message["answered"] = True
                 break
-        messages.append({"role": "user", "content": choice["label"], "at": time.time()})
+        messages.append({"role": "user", "content": str(user_text or choice["label"])[:2000], "at": time.time()})
         del messages[:-MAX_MESSAGES]
     store.update_episode(sid, eid, save_answer)
     return state, question

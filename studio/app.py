@@ -1777,6 +1777,29 @@ def _movie_prepare_assets(sid: str, eid: str, episode: dict) -> dict | None:
                 kind="location_plate_review", payload={"location_id": lid, "variant": variant,
                     "best_file": (best or {}).get("file")}, artifacts=artifacts)
             return movie_director.refresh(sid, eid)
+
+    # Older frames were rendered before these references existed. Keep them in the library for comparison,
+    # but reopen every shot so the actual production uses the checked cast sheets and location plates.
+    revision = int(state.get("plan_revision") or 1)
+    if progress.get("prepared_revision") != revision:
+        def reopen_frames(ep):
+            workflow = ep.setdefault("movie_director", movie_director._initial(ep))
+            assets = workflow.setdefault("production_assets", {"sheets": [], "plates": []})
+            cursor = workflow.setdefault("frame_review_from", {})
+            for shot in ep.get("shots") or []:
+                frame = shot.setdefault("frame", {})
+                cursor[shot["id"]] = len(frame.get("candidates") or [])
+                frame["selected"], frame["locked"], frame["bible_sig"] = None, False, ""
+                takes = shot.setdefault("takes", {})
+                takes["selected"], takes["locked"] = None, False
+            ep.setdefault("gates", {}).update({"frames": False, "animatic": False, "takes": False})
+            ep["outputs"] = {}
+            assets["prepared_revision"] = revision
+            workflow["updated_at"] = store.now()
+        store.update_episode(sid, eid, reopen_frames)
+        movie_director.chat_event(sid, eid,
+            "Cast sheets and all six used location plates are ready. I’m now regenerating the movie’s first frames in shot order with those approved references, starting at the opening shot.",
+            event_id=f"movie-assets-ready-{revision}")
     return None
 
 

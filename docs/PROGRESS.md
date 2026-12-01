@@ -5,32 +5,24 @@ the work can be picked up again from git alone.
 
 ## What is live
 
-The studio on port 8020 (`reelwright.service`) runs from the working tree of `~/RealAI/Reelwright`. That checkout is
-on branch `claude/project-thread-h4dnzr` and holds **uncommitted** work from several threads. Since 2026-12-01 13:30 it
-matches `claude/project-thread-gju8t7` (rfpwm7 + 1u00i7 + dialogue voicing + two-speaker lip-sync), except for an
-uncommitted Takes-editor change in `studio/static/episode.js` and `index.html` (the editor stays folded until the Takes
-stage is approved) that no branch holds yet. Never run `git add -A` or switch branches in
-that checkout. Make commits in a separate worktree, then copy them across.
+Everything below was merged into `main` on 2026-12-01 (PR "Merge recent studio work into main", from
+`claude/project-thread-1u00i7`, which fast-forwards over the whole stack and adds the Takes-editor change). The
+studio on port 8020 (`reelwright.service`) runs from the working tree of `~/RealAI/Reelwright`; its files match
+`main` as of that merge. That checkout is still on the old branch `claude/project-thread-h4dnzr` with the same
+changes uncommitted, so switch it to `main` (after checking `git diff main` is empty) rather than committing there.
 
-## How the branches stack
+## How the branches were stacked (all in main now)
 
 ```
-origin/main (304547a, PR #7 merged)
-└─ 741e366, b28110f, 776d3c8      local commits on claude/project-thread-h4dnzr, NOT pushed to its remote
-   └─ claude/project-thread-4wyl4d   (+7 commits)  motion, Wan Animate, cut splitting, expressions
-      └─ claude/project-thread-7izfij  (+2)  Director frame prompts, Light field
-         ├─ claude/project-thread-rfpwm7  (+1)  frame Prompt viewer
-         └─ claude/project-thread-1u00i7  (+3)  Assistant video-to-plan, these notes
-            └─ claude/project-thread-gju8t7  (+3)  rfpwm7 cherry-picked, dialogue voicing, two-speaker lip-sync
+origin/main before (304547a, PR #7)
+└─ 741e366, b28110f, 776d3c8      local commits on claude/project-thread-h4dnzr
+   └─ claude/project-thread-4wyl4d   motion, Wan Animate, cut splitting, expressions
+      └─ claude/project-thread-7izfij  Director frame prompts, Light field
+         ├─ claude/project-thread-rfpwm7  frame Prompt viewer (cherry-picked into gju8t7)
+         └─ claude/project-thread-1u00i7  Assistant video-to-plan, these notes
+            └─ claude/project-thread-gju8t7  dialogue voicing, two-speaker lip-sync
+               └─ c4ad788  Takes editor stays folded until Takes is approved
 ```
-
-`claude/project-thread-gju8t7` already contains rfpwm7 (cherry-picked, studio.css conflict resolved), so merging it
-alone brings in everything above it.
-
-Nothing above `origin/main` is merged yet, and no pull request is open for any of it. `origin/claude/project-thread-h4dnzr` is
-already merged into main (PR #7). Its three newer local commits reach the remote only through the branches stacked on top. Merge
-in stack order: 4wyl4d, then 7izfij, then rfpwm7 and 1u00i7. The last two both build on 7izfij and touch
-`studio/static/studio.css` near the end of the file, so expect a trivial conflict there.
 
 ## Work by branch
 

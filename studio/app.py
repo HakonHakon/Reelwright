@@ -1422,7 +1422,9 @@ def director_chat(sid: str, eid: str, request: Request, body: dict = Body(...)):
                 raise HTTPException(409, str(exc)) from exc
             shot = ((question.get("payload") or {}).get("shot_id") or "")
             selection = f"option {option.group(1)}" if candidate_index is not None else "the selected frame"
-            return {"in_scope": True, "content": f"I’ve locked {selection} for {shot} and continued production.",
+            content = f"I’ve locked {selection} for {shot} and continued production."
+            movie_director.chat_event(sid, eid, content, event_id=f"typed-frame-choice-{question.get('id')}")
+            return {"in_scope": True, "content": content,
                     "actions": [], "choices": []}
     s = _s()
     model_ref = str(body.get("model_ref") or "").strip()
@@ -2088,15 +2090,25 @@ def _answer_movie_director(sid: str, eid: str, body: dict) -> dict:
 
 def _answer_movie_director_locked(sid: str, eid: str, body: dict) -> dict:
     candidate_index = body.get("candidate_index")
-    if candidate_index is not None and str(body.get("choice_id") or "") == "use_best_frame":
+    if str(body.get("choice_id") or "") == "use_best_frame":
         current = movie_director.refresh(sid, eid) or {}
         pending = current.get("pending_question") or {}
         shot_id = str((pending.get("payload") or {}).get("shot_id") or "")
-        candidates = ((store.find_shot(store.get_episode(sid, eid) or {}, shot_id) or {}).get("frame") or {}).get("candidates") or []
+        episode = store.get_episode(sid, eid) or {}
+        shot = store.find_shot(episode, shot_id)
+        candidates = ((shot or {}).get("frame") or {}).get("candidates") or []
         cursor = (current.get("frame_review_from") or {}).get(shot_id, 0)
         cursor = max(0, min(cursor if isinstance(cursor, int) else 0, len(candidates)))
-        if pending.get("id") != str(body.get("question_id") or "") or int(candidate_index) < cursor or int(candidate_index) >= len(candidates):
+        if pending.get("id") != str(body.get("question_id") or "") or not shot:
+            raise ValueError("That frame review is no longer current. The review will refresh.")
+        selected_index = int(candidate_index if candidate_index is not None
+                             else (pending.get("payload") or {}).get("best_index") or 0)
+        if selected_index < cursor or selected_index >= len(candidates):
             raise ValueError("That frame option is no longer available. The review will refresh.")
+        first_pending = _movie_frame_pending(sid, eid, episode)
+        if not first_pending or first_pending.get("id") != shot_id:
+            earlier = str((first_pending or {}).get("id") or "the earlier shot")
+            raise ValueError(f"Review and lock {earlier} before continuing.")
     state, question = movie_director.answer(sid, eid, str(body.get("question_id") or ""),
                                              str(body.get("choice_id") or ""), body.get("user_text"))
     choice = str(body.get("choice_id") or "")
@@ -2123,9 +2135,22 @@ def _answer_movie_director_locked(sid: str, eid: str, body: dict) -> dict:
         if choice == "use_best_frame":
             index = int(body.get("candidate_index") if body.get("candidate_index") is not None
                         else payload.get("best_index") or 0)
-            shot_frame(sid, eid, shot_id, {"select": index})
-            shot_frame(sid, eid, shot_id, {"lock": True})
-            _movie_clear_frame_review_cursor(sid, eid, shot_id)
+            def approve_frame(ep):
+                shot = store.find_shot(ep, shot_id)
+                frame = shot.setdefault("frame", {})
+                candidates = frame.get("candidates") or []
+                if index < 0 or index >= len(candidates):
+                    raise ValueError("That frame option is no longer available. The review will refresh.")
+                changed_selection = frame.get("selected") != index
+                if changed_selection:
+                    frame["locked"] = False
+                    ep.setdefault("gates", {}).update({"frames": False, "animatic": False, "takes": False})
+                    (shot.setdefault("takes", {}))["locked"] = False
+                    ep["outputs"] = {}
+                frame["selected"], frame["locked"] = index, True
+                workflow = ep.setdefault("movie_director", movie_director._initial(ep))
+                workflow.setdefault("frame_review_from", {}).pop(shot_id, None)
+            store.update_episode(sid, eid, approve_frame)
         elif choice == "retry_frame":
             ep_frames(sid, eid, {"shot_ids": [shot_id], "force": True})
         else:

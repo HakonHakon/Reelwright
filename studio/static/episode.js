@@ -1492,7 +1492,7 @@ async function tabAnimatic(el, ctx) {
 }
 
 // ── 5. Takes ────────────────────────────────────────────────────────────
-// The takes editor starts folded. Opening or closing it is remembered on this device.
+// The takes editor starts folded until the Takes stage is approved. After approval, opening or closing it is remembered on this device.
 const EDITOR_OPEN_KEY = "reelwright.takesEditorOpen";
 let editorOpen = (() => { try { return localStorage.getItem(EDITOR_OPEN_KEY) === "1"; } catch { return false; } })();
 async function tabTakes(el, ctx) {
@@ -1506,7 +1506,7 @@ async function tabTakes(el, ctx) {
     ${ctx.e.reference_rebuild?.source ? `<div class="card"><div class="row"><b class="grow">Reference film</b><button class="primary" id="reference-render">Resume reference render</button><button id="reference-activity">Show queue</button></div><p class="muted small">Recreate the reference performance with this project's characters. Completed shots are kept; dialogue and timing follow the original. ${ctx.e.reference_rebuild.shots_done || 0}/${ctx.e.shots.length} shots saved · ${esc(ctx.e.reference_rebuild.status || "ready")}</p></div>` : !ctx.e.gates.frames ? `<div class="notice">First frames aren't approved yet. Shots without a selected frame are skipped.</div>` : ""}
     <div id="take-history"></div>
     <div id="claude-overall">${claudeOverall(ctx.e)}</div>
-    <details class="take-editor-panel" ${editorOpen ? "open" : ""}><summary>Takes editor</summary><div id="take-timeline"></div></details>
+    <details class="take-editor-panel" ${ctx.e.gates?.takes && editorOpen ? "open" : ""}><summary>Takes editor</summary><div id="take-timeline"></div></details>
     <details class="take-library-panel" open><summary>Take library &amp; batch generation</summary>
     <div class="card row">
       <label class="row" style="margin:0">takes per shot <input id="ntakes" type="number" min="1" max="8" value="${ctx.e._settings.takes_per_shot}" style="width:60px"></label>
@@ -1652,7 +1652,7 @@ async function tabTakes(el, ctx) {
   const history = $("#take-timeline .edit-results", el); if (history) $("#take-history", el).appendChild(history);
   const panel = $(".take-editor-panel", el);
   // The editor measures its own size, so redraw it once it is shown.
-  panel.ontoggle = () => { editorOpen = panel.open; try { localStorage.setItem(EDITOR_OPEN_KEY, editorOpen ? "1" : "0"); } catch { /* private mode */ } if (panel.open) requestAnimationFrame(() => editor.draw()); };
+  panel.ontoggle = () => { if (ctx.e.gates?.takes) { editorOpen = panel.open; try { localStorage.setItem(EDITOR_OPEN_KEY, editorOpen ? "1" : "0"); } catch { /* private mode */ } } if (panel.open) requestAnimationFrame(() => editor.draw()); };
   const openEditor = () => { if (!panel.open) panel.open = true; };
   const oaResume = $("#oa-resume", el);
   if (oaResume) oaResume.onclick = async () => {

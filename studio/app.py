@@ -1340,7 +1340,7 @@ def _movie_expand_dependencies(sid: str, eid: str, shot_ids: set[str]) -> set[st
 
 def _apply_movie_actions(sid: str, eid: str, actions: list[dict]) -> list[str]:
     """Apply only the validated, stored Director proposals, then reopen affected production outputs."""
-    applied, affected = [], set()
+    applied, affected, source_changed = [], set(), set()
 
     def replan(scene_id):
         _ensure_idle(sid, eid)
@@ -1350,18 +1350,29 @@ def _apply_movie_actions(sid: str, eid: str, actions: list[dict]) -> list[str]:
     for item in actions:
         if item.get("status") != "proposed":
             continue
-        affected.update(_movie_action_shots(sid, eid, item))
+        action_shots = set(_movie_action_shots(sid, eid, item))
+        affected.update(action_shots)
+        if item.get("type") == "edit_shot" and item.get("field") == "frame_source":
+            source_changed.update(action_shots)
         director.apply(sid, eid, str(item.get("id") or ""), submit_replan=replan)
         applied.append(str(item.get("id") or ""))
     if applied:
         affected = _movie_expand_dependencies(sid, eid, affected)
         def resume(ep):
             state = ep.setdefault("movie_director", movie_director._initial(ep))
+            movie_director.dismiss_pending(ep)
+            state = ep["movie_director"]
             state.update({"mode": "run", "paused": False, "pending_question": None, "recovery": None,
                           "updated_at": store.now()})
             if affected:
                 movie_director.invalidate_plan(ep, sorted(affected))
-                ep["movie_director"].update({"mode": "run", "paused": False})
+                state = ep["movie_director"]
+                state.update({"mode": "run", "paused": False})
+            if source_changed:
+                cursors = state.setdefault("frame_review_from", {})
+                for shot_id in source_changed:
+                    shot = store.find_shot(ep, shot_id)
+                    cursors[shot_id] = len((shot.get("frame") or {}).get("candidates") or [])
         store.update_episode(sid, eid, resume)
     return applied
 
@@ -1426,11 +1437,20 @@ def director_apply(sid: str, eid: str, body: dict = Body(...)):
         raise HTTPException(409, f"Not applied: {exc}") from None
     if movie_director.is_movie(sid):
         affected = _movie_expand_dependencies(sid, eid, set(_movie_action_shots(sid, eid, action)))
+        source_changed = set(_movie_action_shots(sid, eid, action)) if (
+            action.get("type") == "edit_shot" and action.get("field") == "frame_source") else set()
         def resume_movie(ep):
+            movie_director.dismiss_pending(ep)
             if affected:
                 movie_director.invalidate_plan(ep, affected)
-            ep.setdefault("movie_director", movie_director._initial(ep)).update(
+            state = ep.setdefault("movie_director", movie_director._initial(ep))
+            state.update(
                 {"mode": "run", "paused": False, "pending_question": None, "updated_at": store.now()})
+            if source_changed:
+                cursors = state.setdefault("frame_review_from", {})
+                for shot_id in source_changed:
+                    shot = store.find_shot(ep, shot_id)
+                    cursors[shot_id] = len((shot.get("frame") or {}).get("candidates") or [])
         store.update_episode(sid, eid, resume_movie)
         advance_movie_workflow(sid, eid)
     return {**result, "episode": _decorate(sid, _ep(sid, eid))}
@@ -1575,6 +1595,14 @@ def _movie_retry_count(sid: str, eid: str, asset: str, shot_id: str) -> int:
     return int(retries.get(f"{asset}:{shot_id}") or 0)
 
 
+def _movie_clear_frame_review_cursor(sid: str, eid: str, shot_id: str) -> None:
+    def clear(ep):
+        state = ep.get("movie_director") or {}
+        state.setdefault("frame_review_from", {}).pop(shot_id, None)
+        state["updated_at"] = store.now()
+    store.update_episode(sid, eid, clear)
+
+
 def _movie_note_retry(sid: str, eid: str, asset: str, shot_id: str, field: str, note: str) -> None:
     def apply(ep):
         shot = store.find_shot(ep, shot_id)
@@ -1656,17 +1684,22 @@ def _advance_movie_workflow(sid: str, eid: str) -> dict | None:
         if frame:
             shot_id = frame["id"]
             source = jobs._resolve_source(frame, store.bible(sid))
-            candidates = (frame.get("frame") or {}).get("candidates") or []
+            candidates_all = (frame.get("frame") or {}).get("candidates") or []
+            cursor = (state.get("frame_review_from") or {}).get(shot_id, 0)
+            cursor = max(0, min(cursor if isinstance(cursor, int) else 0, len(candidates_all)))
+            candidates = candidates_all[cursor:]
             if candidates:
                 if any(candidate.get("check") is None for candidate in candidates):
                     _submit("vision", f"Director frame check {shot_id}", jobs.job_vision,
                             sid=sid, eid=eid, shot_ids=[shot_id], model="")
                     return movie_director.refresh(sid, eid)
-                best = _movie_best_frame(frame)
-                if best is not None:
-                    chosen = candidates[best]
+                best_relative = jobs.best_candidate(candidates)
+                if best_relative is not None:
+                    best = cursor + best_relative
+                    chosen = candidates_all[best]
                     shot_frame(sid, eid, shot_id, {"select": best})
                     shot_frame(sid, eid, shot_id, {"lock": True})
+                    _movie_clear_frame_review_cursor(sid, eid, shot_id)
                     movie_director.chat_event(sid, eid, f"The first-frame check passed for {shot_id}; I’m continuing to the next shot.",
                                               artifacts=[{"type": "image", "file": chosen["file"], "label": shot_id}],
                                               event_id=f"frame-approved-{shot_id}-{chosen.get('file')}" )
@@ -1690,8 +1723,8 @@ def _advance_movie_workflow(sid: str, eid: str) -> dict | None:
                     [{"id": "use_best_frame", "label": "Use the closest match"},
                      {"id": "retry_frame", "label": "Try another frame", "description": "Keep the existing candidates and try this shot again."},
                      {"id": "pause", "label": "I’ll give you a note"}],
-                    kind="frame_review", payload={"shot_id": shot_id, "best_index": 0 if not candidates else max(
-                        range(len(candidates)), key=lambda index: (candidates[index].get("check") or {}).get("score") or 0)},
+                    kind="frame_review", payload={"shot_id": shot_id, "best_index": cursor + (0 if not candidates else max(
+                        range(len(candidates)), key=lambda index: (candidates[index].get("check") or {}).get("score") or 0))},
                     artifacts=artifacts)
                 return movie_director.refresh(sid, eid)
 
@@ -1842,6 +1875,7 @@ def _answer_movie_director_locked(sid: str, eid: str, body: dict) -> dict:
             index = int(payload.get("best_index") or 0)
             shot_frame(sid, eid, shot_id, {"select": index})
             shot_frame(sid, eid, shot_id, {"lock": True})
+            _movie_clear_frame_review_cursor(sid, eid, shot_id)
         elif choice == "retry_frame":
             ep_frames(sid, eid, {"shot_ids": [shot_id], "force": True})
         else:

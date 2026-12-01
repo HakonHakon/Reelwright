@@ -13,7 +13,7 @@ import re
 import time
 import uuid
 
-from . import elements, llm, motion_library, planner, providers, store
+from . import cloud, elements, jobs, llm, motion_library, planner, providers, settings as settings_mod, store
 
 MAX_HISTORY = 40
 MAX_REPLY = 2000
@@ -21,7 +21,7 @@ MAX_ACTIONS = 30
 
 ACTION_TYPES = ["edit_shot", "delete_shot", "replan_scene", "edit_character", "edit_location",
                 "lock_element", "unlock_element"]
-SHOT_FIELDS = ["action", "camera", "framing", "duration_s", "engine", "video_model", "video_mode", "location_id",
+SHOT_FIELDS = ["action", "camera", "framing", "duration_s", "frame_source", "engine", "video_model", "video_mode", "location_id",
                "time_of_day", "light", "characters", "image_prompt_extra", "motion_prompt_extra", "sound", "notes", "start_mode",
                "sings", "voiceover", "motion_preset", "expression"]
 CHARACTER_FIELDS = ["appearance", "acting_notes", "default_outfit", "outfit"]
@@ -78,7 +78,10 @@ def system_prompt() -> str:
         "propose speculative actions in the same reply; wait for the user's answer. For other replies, return choices: [].\n"
         "- Use only ids that appear in PROJECT. Propose the smallest set of changes that does what the user asked.\n"
         "- edit_shot target may be several shot ids separated by commas, or 'all'. Fields: " + ", ".join(SHOT_FIELDS) +
-        ". framing must be one of: " + ", ".join(planner.FRAMINGS) + ". start_mode: " + ", ".join(START_MODES) +
+        ". For frame_source, use zimage, qwen_2511, qwen_refs, flux_lora, auto, or a configured image source. "
+        "qwen_2511 means Qwen Image Edit 2511 directly from reference photos; qwen_refs means Z-Image composition "
+        "followed by Qwen identity correction. Use an empty value to inherit. Change only the requested shot(s). "
+        " Framing must be one of: " + ", ".join(planner.FRAMINGS) + ". start_mode: " + ", ".join(START_MODES) +
         " (chain only inside one scene and location). video_mode (OpenArt only): auto, image2video (animate the "
         "approved first frame), element2video (generate from the character photos and location plate).\n"
         "- Respect the brief's runtime and shot budget shown in plan_check; merging shots means deleting one and "
@@ -157,6 +160,8 @@ def context(sid: str, eid: str) -> str:
                 "sings": sh.get("sings"), "voiceover": bool(sh.get("voiceover")),
                 "motion_preset": sh.get("motion_preset") or "", "has_motion_upload": bool(sh.get("motion_ref")),
                 "engine": sh.get("engine"), "video_model": sh.get("video_model"), "video_mode": sh.get("video_mode") or "auto",
+                "frame_source": sh.get("frame_source") or "inherit",
+                "resolved_frame_source": jobs._resolve_source(sh, b),
                 "start_mode": sh.get("start_mode"), "has_frame": frame.get("selected") is not None,
                 "frame_approved": frame.get("selected") is not None and bool(frame.get("locked"))
                                   and frame.get("bible_sig") in ("", sig),
@@ -243,6 +248,19 @@ def _shot_ids(e: dict, target: str) -> list[str]:
 
 def _shot_value(field: str, value: str, sh: dict, b: dict):
     v = value.strip()
+    if field == "frame_source":
+        if v in ("", "auto", "flux_lora", "zimage", "qwen_refs", "qwen_2511", "upload"):
+            return v
+        if cloud.is_image_source(v):
+            try:
+                cloud.resolve_image(settings_mod.load(), v)
+            except cloud.CloudError as exc:
+                raise Invalid(str(exc)) from None
+            return v
+        from . import openart_images
+        if openart_images.is_source(v):
+            return v
+        raise Invalid("unknown frame source; use zimage, qwen_2511, qwen_refs, flux_lora, auto, or a configured image source")
     if field == "duration_s":
         try:
             n = float(v)

@@ -61,7 +61,7 @@ async function paintElements(host, ctx) {
 // It opens as a side panel (a full-screen sheet on phones) that stays open while you move between stages.
 const Director = { open: false, busy: false, draft: "" };
 const DIRECTOR_FIELDS = { action: "What happens", camera: "Camera", framing: "Framing", duration_s: "Length", engine: "Video engine",
-  video_model: "Video model", video_mode: "Video mode", location_id: "Location", time_of_day: "Time of day", characters: "Cast",
+  video_model: "Video model", video_mode: "Video mode", location_id: "Location", time_of_day: "Time of day", light: "Light", characters: "Cast",
   image_prompt_extra: "Frame notes", motion_prompt_extra: "Motion notes", sound: "Sound", notes: "Notes", start_mode: "Starts from",
   appearance: "Appearance", acting_notes: "Acting notes", default_outfit: "Default outfit", outfit: "Outfit" };
 const DIRECTOR_EXAMPLES = ["Make shot 3 a close-up", "Maryam wears the red dress from scene 2 on", "We are 6 seconds too long"];
@@ -639,6 +639,7 @@ async function tabShots(el, ctx) {
             ${f("Camera", cameraField(sh, i))}
             ${f("Location", known("location_id", i, sh.location_id, locIds, locIds.map((l) => ctx.locs[l]?.name || l)))}
             ${f("Time of day", known("time_of_day", i, sh.time_of_day || todValues(sh)[0], todValues(sh)))}
+            ${f("Light", `<input data-i="${i}" data-f="light" value="${esc(sh.light || "")}" placeholder="the scene's light and mood, e.g. golden sunset glow">`)}
             ${f("Characters", castEditor(sh, i), "span2")}
             ${f("Action", `<textarea data-i="${i}" data-f="action" data-entity-mentions rows="3" placeholder="Use @ to mention a project character or location">${esc(sh.action)}</textarea>`, "span2 tall")}
             ${f("Dialogue", dlgEditor(sh, i), "span2")}

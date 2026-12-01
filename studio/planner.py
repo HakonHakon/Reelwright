@@ -444,9 +444,9 @@ def _shot_schema(b: dict, scene: dict) -> dict:
             "performances": {"type": "array", "description": "one explicit physical pose, body orientation and eyeline for every character in this shot's cast", "items": {
                 "type": "object", "properties": {
                     "character": _ids_schema(cids),
-                    "pose": {"type": "string", "description": "specific visible stance, arm/hand position, gesture and prop interaction for this character in this exact moment"},
+                    "pose": {"type": "string", "description": "specific visible stance, arm/hand position, gesture and prop interaction for this character at the shot's first instant (its first frame)"},
                     "facing": {"type": "string", "description": "where the torso and head are physically turned, in relation to the other people, prop, or movement"},
-                    "gaze_target": {"type": "string", "description": "specific person, prop, path, or offscreen point the eyes focus on; use camera only when the story explicitly calls for direct address, a selfie, or a photo"},
+                    "gaze_target": {"type": "string", "description": "a person IN this shot, a prop, a path, or a direction off frame ('a point just off frame left') the eyes focus on; never name a person who is not in this shot; use camera only when the story explicitly calls for direct address, a selfie, or a photo"},
                     "expression": {"type": "string", "enum": list(EXPRESSION_KEYS), "description": "the face this character shows in this moment"},
                     "expression_strength": {"type": "string", "enum": ["subtle", "clear", "intense"]}},
                 "required": ["character", "pose", "facing", "gaze_target", "expression"]}},
@@ -523,6 +523,13 @@ def plan_shots(s: dict, b: dict, scene: dict, prev: dict | None = None, nxt: dic
         "the path or focal point during movement. No one looks into the camera unless the story explicitly asks "
         "for direct address, a selfie or a photo; never leave eyelines implied or use generic 'looks forward'. "
         "The action text must also state the visible beat in present tense, not merely summarize intention. "
+        "Name only people who are IN this shot (its characters list) in its action, pose, facing and gaze_target: "
+        "the image model draws every person the text names, so a listener outside the frame is a direction, e.g. "
+        "'looks at a point just off frame right', never 'looks at the Man offscreen'. Never quote the spoken line "
+        "in action (it is drawn as a caption); it belongs only in dialogue. Each pose is the shot's FIRST instant "
+        "(its first frame): a shot that changes state (waking, standing up, turning) poses the starting state and "
+        "lets action describe the change, and gives a neutral expression when the face changes during the shot. "
+        "In a close-up describe only what the frame shows (face, shoulders, a raised hand), not legs or feet. "
         "Include each cast member and the assigned location as inline @mentions at the point they appear in the action. "
         "Never append a trailing Cast: or Location: list. "
         "split long dialogue across shots so no shot has more than about 20 words; "
@@ -570,7 +577,7 @@ def plan_shots(s: dict, b: dict, scene: dict, prev: dict | None = None, nxt: dic
         action = _shot_action_with_performance(sh, b, scene)
         shots.append(new_shot(
             scene_id=scene["id"], id=f"{scene['id']}_SH{i:02d}",
-            location_id=scene.get("location_id"), time_of_day=_match_tod(b, scene),
+            location_id=scene.get("location_id"), time_of_day=_match_tod(b, scene), light=scene_light(b, scene),
             framing=sh.get("framing", "medium"), camera=sh.get("camera", ""),
             characters=sh.get("characters", []), action=action,
             dialogue=[d for d in sh.get("dialogue", []) if d.get("line", "").strip()],
@@ -656,9 +663,17 @@ def _match_tod(b, scene):
     return next(iter(loc.get("variants") or {"day": ""}), t)
 
 
+def scene_light(b, scene) -> str:
+    """The scene's own time-of-day text when it says more than the location variant the shot is matched to
+    ("Dusk, golden-hour romantic fantasy" vs "dusk"): the frame prompt draws this light, so two scenes at the same
+    variant keep their different moods."""
+    t = str(scene.get("time_of_day") or "").strip()
+    return t if t and t.lower() != _match_tod(b, scene).lower() else ""
+
+
 def new_shot(**fields) -> dict:
     shot = {
-        "id": "", "scene_id": "", "order": 0, "location_id": "", "time_of_day": "",
+        "id": "", "scene_id": "", "order": 0, "location_id": "", "time_of_day": "", "light": "",
         "framing": "medium", "camera": "", "characters": [], "action": "", "dialogue": [],
         "sound": "", "action_seconds": 2.0, "duration_s": 0.0, "duration_locked": False,
         "start_mode": "new", "frame_source": "", "engine": "", "end_frame": "",

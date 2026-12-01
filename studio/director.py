@@ -22,7 +22,7 @@ MAX_ACTIONS = 30
 ACTION_TYPES = ["edit_shot", "delete_shot", "replan_scene", "edit_character", "edit_location",
                 "lock_element", "unlock_element"]
 SHOT_FIELDS = ["action", "camera", "framing", "duration_s", "engine", "video_model", "video_mode", "location_id",
-               "time_of_day", "characters", "image_prompt_extra", "motion_prompt_extra", "sound", "notes", "start_mode",
+               "time_of_day", "light", "characters", "image_prompt_extra", "motion_prompt_extra", "sound", "notes", "start_mode",
                "sings", "voiceover", "motion_preset", "expression"]
 CHARACTER_FIELDS = ["appearance", "acting_notes", "default_outfit", "outfit"]
 LOCATION_FIELDS = ["description", "palette", "ambience"]
@@ -92,6 +92,12 @@ def system_prompt() -> str:
         "the shot then renders with Wan 2.2 Animate, its first frame performing that movement. Match the clip's people "
         "count to the shot's cast and its framing (full_body for wide shots, medium for waist-up). Not for shots where "
         "a face speaks or sings on screen (those use lip-sync). Set motion_preset to an empty value to remove it.\n"
+        "- When you write a shot's action: name only people who are in that shot's characters (the frame is drawn "
+        "from the text, so a named listener outside the frame gets drawn into it; write 'looks at a point just off "
+        "frame left' instead), never quote the spoken line (it gets drawn as a caption; lines live in dialogue), and "
+        "describe the shot's first instant as its pose (asleep before he wakes). Field light sets the shot's light "
+        "and mood in words (e.g. 'golden-hour sunset glow' vs 'cool blue twilight') when scenes share a location "
+        "time but must look different.\n"
         "- Keep hard moments non-graphic (shadows, sound, reactions).\n"
         "- You cannot render or spend credits. When frames or takes need rendering, say which shots and tell the user "
         "to render them on the Frames or Takes page.\n"
@@ -126,7 +132,7 @@ def context(sid: str, eid: str) -> str:
                 "characters": [c.get("id") for c in sh.get("characters") or []], "location": sh.get("location_id"),
                 "expressions": {c.get("id"): f"{c['expression']}:{c.get('expression_strength') or 'clear'}"
                                 for c in sh.get("characters") or [] if c.get("expression")},
-                "time": sh.get("time_of_day"), "seconds": sh.get("duration_s"), "action": (sh.get("action") or "")[:400],
+                "time": sh.get("time_of_day"), "light": sh.get("light") or "", "seconds": sh.get("duration_s"), "action": (sh.get("action") or "")[:400],
                 "dialogue": [f"{d.get('speaker')}: {d.get('line')}" for d in sh.get("dialogue") or []],
                 "sings": sh.get("sings"), "voiceover": bool(sh.get("voiceover")),
                 "motion_preset": sh.get("motion_preset") or "", "has_motion_upload": bool(sh.get("motion_ref")),

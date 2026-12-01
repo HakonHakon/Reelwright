@@ -34,7 +34,7 @@ EDITABLE_SHOT_FIELDS = {
     "video_model", "image_prompt_extra", "motion_prompt_extra", "image_prompt_override", "motion_prompt_override", "notes",
     "cover", "cutaway", "cue_line", "frame_from", "post_sync", "face",
     "first_frame", "screen_text", "source_analysis", "source_video_props", "video_mode", "min_seconds",
-    "sings", "voiceover", "motion_ref_start", "motion_preset",
+    "sings", "voiceover", "motion_ref_start", "motion_preset", "light",
 }
 
 

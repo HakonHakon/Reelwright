@@ -2439,6 +2439,33 @@ def identity_flags(check: dict | None) -> list[str]:
     return flags
 
 
+LIPSYNC_ENGINES = ("infinitetalk", "ltx_lipsync")
+
+
+def _voice_missing_lines(job, s, sid, eid, e, b, todo, engine_override=""):
+    """Lip-sync engines are driven by the voiced lines; a line without a voice take renders a silent, unmoving mouth.
+    Projects built by the assistant pick InfiniteTalk for dialogue shots but never ran "Voice all dialogue" (Cut), so
+    voice the missing lines here (VoiceStudio, local, cached per line) before rendering. True if anything was voiced."""
+    from . import dialogue, voices
+    voiced = lipsync_engine.line_takes(e)
+    missing = [sh["id"] for sh in todo
+               if (engine_override or sh.get("engine") or b["style"].get("default_engine") or "ltx") in LIPSYNC_ENGINES
+               and any((d.get("line") or "").strip() and (d.get("line") or "").strip() not in voiced
+                       for d in sh.get("dialogue") or [])]
+    if not missing:
+        return False
+    try:
+        voices.require(s)
+    except Exception as error:
+        raise ValueError(f"{', '.join(missing)}: lip-sync needs the dialogue voiced, and VoiceStudio is not "
+                         f"reachable ({error}). Start VoiceStudio, or voice the lines on the Cut page, then render again.")
+    job.say(f"Voicing the dialogue first ({', '.join(missing)} had unvoiced lines; lip-sync is driven by the voice)...")
+    # Every shot, not only `missing`: job_dialogue rebuilds all dialogue clips on the Cut timeline, and unchanged
+    # lines come from its cache.
+    dialogue.job_dialogue(job, sid, eid)
+    return True
+
+
 def job_takes(job, sid, eid, shot_ids=None, takes=None, force=False, engine_override="", model_override="",
               openart_approval=None):
     s, c = _ctx()
@@ -2479,6 +2506,8 @@ def job_takes(job, sid, eid, shot_ids=None, takes=None, force=False, engine_over
         problem = providers.engine_problem(s, engine)
         if problem:  # say so now, before any model is unloaded
             raise ValueError(problem)
+    if _voice_missing_lines(job, s, sid, eid, e, b, todo, engine_override):
+        e = store.get_episode(sid, eid)
     if engines - CLOUD_ENGINES:
         _gpu_prepare(job, s, c)
     job.progress = [0, len(todo) * n_takes]

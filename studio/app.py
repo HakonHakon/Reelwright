@@ -2223,6 +2223,22 @@ def _timeline_export(sid, eid, window=None):
                    edit=edit, video=dict(cfg['video']), window=window)
 
 
+@app.get('/api/s/{sid}/e/{eid}/comfy_export')
+def comfy_export_episode(sid: str, eid: str, all: int = 0, shots: str = '', ui: int = 1):
+    """A zip of ComfyUI workflows that reproduce the episode's frames and takes (selected ones, or all=1),
+    with their input files and a manifest of what happened outside ComfyUI. Needs no GPU, so it does not
+    wait behind running jobs."""
+    from . import comfy_export
+    _ep(sid, eid)
+    try:
+        result = comfy_export.export_episode(sid, eid, everything=bool(all),
+                                             shot_ids=[x for x in shots.split(',') if x] or None, ui=bool(ui),
+                                             log=lambda msg: None)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    return FileResponse(result['path'], media_type='application/zip', filename=os.path.basename(result['path']))
+
+
 @app.post('/api/s/{sid}/e/{eid}/timeline/export')
 def export_timeline(sid: str, eid: str, body: dict | None = Body(default=None)):
     """Render the whole timeline, or `{"range": [first_frame, end_frame]}` as a quick preview."""

@@ -7,6 +7,8 @@ import uuid
 
 import requests
 
+from . import provenance
+
 
 class ComfyError(RuntimeError):
     pass
@@ -30,6 +32,8 @@ class Comfy:
         self.timeout = timeout
         self.client_id = uuid.uuid4().hex
         self._object_info = None
+        self._uploads = {}      # ComfyUI input name -> snapshot of the bytes we sent (see provenance.py)
+        self.run_log = []       # prompt ids of every finished run, in order; takes keep the slice they used
 
     # ── server state ──
     def alive(self) -> bool:
@@ -93,7 +97,9 @@ class Comfy:
         r.raise_for_status()
         data = r.json()
         sub = data.get("subfolder") or ""
-        return f"{sub}/{data['name']}" if sub else data["name"]
+        stored = f"{sub}/{data['name']}" if sub else data["name"]
+        self._uploads[stored] = provenance.snapshot_input(path, stored)
+        return stored
 
     def download(self, item: dict, dest: str) -> str:
         params = {"filename": item["filename"], "subfolder": item.get("subfolder", ""),
@@ -104,6 +110,8 @@ class Comfy:
             with open(dest, "wb") as f:
                 for chunk in r.iter_content(1 << 20):
                     f.write(chunk)
+        if item.get("_run"):
+            provenance.record_output(item["_run"], item, dest)
         return dest
 
     # ── execution ──
@@ -159,7 +167,12 @@ class Comfy:
                         audios.append(item)
                     elif fn.endswith((".png", ".jpg", ".jpeg", ".webp")) and item.get("type", "output") == "output":
                         images.append(item)
-        return {"images": images, "videos": videos, "audios": audios, "seconds": time.time() - t0}
+        seconds = time.time() - t0
+        for item in images + videos + audios:
+            item["_run"] = pid
+        provenance.record_run(pid, wf, self._uploads, images + videos + audios, seconds, self.host)
+        self.run_log.append(pid)
+        return {"images": images, "videos": videos, "audios": audios, "seconds": seconds}
 
 
 def load_template(path: str) -> dict:

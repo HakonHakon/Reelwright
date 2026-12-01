@@ -1525,6 +1525,9 @@ async function tabTakes(el, ctx) {
         ${songFile(ctx.e) ? `<button id="sing-song" title="Music video: InfiniteTalk takes whose mouths follow the singer's isolated vocals from each shot's window in the song">Lip-sync to the song</button>` : ""}
         ${songFile(ctx.e) ? `<button id="fix-song-lipsync" title="Keep each shot's selected take (e.g. a Higgsfield clip) but correct only its mouth to the song's vocals, with a local LatentSync pass">Fix lip-sync on selected takes</button>` : ""}
         <span class="grow"></span>
+        <details class="more-menu tt-comfy"><summary class="btn" title="Download ComfyUI workflows (plus their input files) that reproduce this episode's frames and takes">ComfyUI export…</summary><div class="more-pop">
+          <button data-comfy-export="0" title="Each shot's selected frame and take (the newest where none is selected). Ticked shots only, if any are ticked.">Selected frame + take per shot</button>
+          <button data-comfy-export="1" title="Every frame candidate and every take. Ticked shots only, if any are ticked.">Every frame and take</button></div></details>
         <details class="more-menu tt-delete"><summary class="btn" title="Remove takes from shots. The video files stay on disk.">Delete…</summary><div class="more-pop">
           <button class="danger" id="delete-checked" disabled title="Remove the takes of the ticked shots from their cards. The video files stay on disk.">Delete checked</button>
           <button class="danger" id="delete-all" title="Remove every take from every shot. The video files stay on disk.">Delete all takes</button></div></details>
@@ -1545,6 +1548,20 @@ async function tabTakes(el, ctx) {
     $("#render-checked", el).textContent = count ? `Render checked shots (${count})` : "Render checked shots";
     const del = $("#delete-checked", el); del.disabled = !count; del.textContent = count ? `Delete checked (${count})` : "Delete checked";
   };
+  $$("[data-comfy-export]", el).forEach((btn) => btn.onclick = async () => {
+    btn.closest("details").open = false;
+    const ticked = boxes().filter((b) => b.checked).map((b) => b.dataset.chk);
+    const url = `${ctx.base}/comfy_export?all=${btn.dataset.comfyExport}${ticked.length ? `&shots=${encodeURIComponent(ticked.join(","))}` : ""}`;
+    toast("Building the ComfyUI export (about half a minute)...");
+    try {
+      const r = await fetch(url);
+      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || `export failed (${r.status})`);
+      const name = (r.headers.get("content-disposition") || "").match(/filename="?([^";]+)/)?.[1] || "comfyui_export.zip";
+      const link = Object.assign(document.createElement("a"), { href: URL.createObjectURL(await r.blob()), download: name });
+      document.body.append(link); link.click(); link.remove(); setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+      toast("ComfyUI export downloaded. Its README says how to load it.");
+    } catch (err) { toast(String(err.message || err), true); }
+  });
   const delMenu = $(".tt-delete", el);
   if (delMenu) delMenu.addEventListener("click", (ev) => { if (ev.target.closest("button")) delMenu.open = false; });
   $("#chk-all", el).onchange = (ev) => { boxes().forEach((b) => { b.checked = ev.target.checked; }); refreshChecks(); };

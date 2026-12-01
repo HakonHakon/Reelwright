@@ -76,6 +76,25 @@ origin/main before (304547a, PR #7)
   cannot take images, so it falls back to the local vision model.
 - Tested with a real 29 s dialogue clip. The project "Beyond the Door" came out with 5 shots, the same lines and 29.0 s.
 
+### claude/project-thread-go2qhs: ComfyUI export (2026-12-01)
+- Takes tab → "ComfyUI export…" downloads a zip (`GET /api/s/{sid}/e/{eid}/comfy_export?all=0|1&shots=a,b`) with,
+  per frame/take: `stepNN_api.json` (API graph), `stepNN_workflow.json` (UI graph made by ComfyUI's own front end in
+  headless Chromium, seeds set to fixed), `result.*` (the studio's file), plus `comfyui/input/rw_<hash>.*` (every input,
+  renamed by content), `manifest.json` (status, inputs, models, seeds, steps outside ComfyUI, environment) and a README.
+  Code: `studio/comfy_export.py`.
+- `studio/provenance.py`: from now on every `Comfy.upload` keeps a copy of the bytes (`studio_data/comfy_provenance/blobs`),
+  every `Comfy.run` saves the graph as sent (`runs/<prompt_id>.json`) and every download is indexed by sha256
+  (`outputs.jsonl`). Takes store `comfy_runs` (prompt ids). This makes new renders exportable with exact inputs, even
+  though the studio reuses upload names such as `studio_<ep>_<shot>_first.png`.
+- Older renders: the graph comes from the PNG/MP4 metadata ComfyUI writes, or ComfyUI's `/history` matched by seed and
+  shot (InfiniteTalk takes lose the metadata when the studio muxes the dialogue in). Inputs then come from ComfyUI's input
+  folder and count as exact only if their hash matches a frame, reference photo, upload or voiced line.
+- Not reproducible in ComfyUI: hosted engines (OpenArt, Higgsfield, MiniMax API), uploads, chain frames cut with ffmpeg.
+  Outside ComfyUI but listed per item: voice track mixing/16 kHz/per-speaker split and masks (inputs are included), the
+  dialogue mux after InfiniteTalk, Wan chaining (segments, likeness re-rolls, ffmpeg join), trims.
+- The local ComfyUI core patch (`nodes_wan.py`, `multi_audio_type = "para"`) is included as `environment/comfyui_core.patch`.
+- `tools/verify_comfy_export.py export.zip [folders]` re-queues exported items and compares pixels with `result.*`.
+
 ## Open issues
 - S02_SH03 (Five More Minutes) still draws a double figure. S02_SH01 (the wake-up shot) also drew a second man; re-plan S02
   with the Director.

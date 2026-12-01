@@ -897,10 +897,13 @@ def _submit(kind, title, fn, **params):
     frame_job_kinds = {"frames", "refine", "frame_correction", "frame_expression"}
     tracked_kind = ("frames" if kind in frame_job_kinds else "takes" if kind == "takes"
                     else "review" if kind == "vision" else "assembly" if kind == "timeline"
+                    else "assets" if kind in {"sheet", "plates"}
                     else "planning" if kind in {"plan", "replan"} else "")
     if tracked_kind and params.get("sid") and params.get("eid"):
         shot_ids = params.get("shot_ids") or []
-        shot_id = shot_ids[0] if isinstance(shot_ids, list) and len(shot_ids) == 1 else params.get("shot_id")
+        shot_id = (shot_ids[0] if isinstance(shot_ids, list) and len(shot_ids) == 1 else params.get("shot_id"))
+        if tracked_kind == "assets":
+            shot_id = params.get("cid") or params.get("lid") or shot_id
         movie_director.track_job(params["sid"], params["eid"], job, tracked_kind, shot_id)
     return job.public()
 
@@ -1635,6 +1638,142 @@ def _movie_ask_paid(sid: str, eid: str, kind: str, body: dict, quote: dict) -> d
         kind=kind, payload=payload)
 
 
+def _movie_asset_message(sid: str, eid: str, content: str, artifacts: list[dict], event_id: str) -> None:
+    movie_director.chat_event(sid, eid, content, artifacts=artifacts, event_id=event_id)
+
+
+def _movie_check_location_plate(sid: str, lid: str, variant: str, candidate: dict) -> dict:
+    """Check one generated plate against its location brief and the empty-place requirement."""
+    if candidate.get("director_check"):
+        return candidate["director_check"]
+    loc = store.get_location(sid, lid) or {}
+    prompt = (f"Film location: {loc.get('name') or lid}. Permanent description: {loc.get('description') or ''}. "
+              f"Palette: {loc.get('palette') or ''}. Time variant: {variant}. The image must show this place "
+              "with no people, faces, animals, text, or watermark. Compare the visible place with the description. "
+              "Return matches=true only when the image plausibly depicts the described place and is an empty plate; "
+              "score 0-10 and list visible mismatches or people.")
+    schema = {"type": "object", "properties": {"matches": {"type": "boolean"},
+              "score": {"type": "integer", "minimum": 0, "maximum": 10},
+              "issues": {"type": "array", "items": {"type": "string"}}},
+              "required": ["matches", "score", "issues"]}
+    try:
+        result = llm.chat(_s(), "vision", "You are a strict continuity checker for empty film location plates.",
+                          prompt, schema, images=[store.abs_media(candidate["file"])], temperature=0.1)
+    except Exception as exc:
+        result = {"matches": False, "score": 0, "issues": [f"visual check failed: {str(exc)[:180]}"]}
+    issues = list(result.get("issues") or [])
+    issues.extend(jobs.plate_issues(store.abs_media(candidate["file"])))
+    result = {"matches": bool(result.get("matches")) and not issues,
+              "score": int(result.get("score") or 0), "issues": issues}
+    loc = store.get_location(sid, lid) or {}
+    for item in loc.get("candidates") or []:
+        if item.get("file") == candidate.get("file"):
+            item["director_check"] = result
+            break
+    store.save_location(sid, loc, bump=False)
+    return result
+
+
+def _movie_prepare_assets(sid: str, eid: str, episode: dict) -> dict | None:
+    """Prepare and review the cast and location references before any movie frames are generated."""
+    used_chars, used_locs = elements.usage(episode)
+    state = movie_director.refresh(sid, eid) or {}
+    progress = state.get("production_assets") or {"sheets": [], "plates": []}
+    done_sheets = set(progress.get("sheets") or [])
+    done_plates = set(progress.get("plates") or [])
+    bible = store.bible(sid)
+
+    for cid in sorted(used_chars):
+        character = bible.get("characters", {}).get(cid)
+        if not character or cid in done_sheets:
+            continue
+        photos = elements.character_refs(character)
+        if not photos:
+            movie_director.ask(sid, eid,
+                f"{character.get('name') or cid} has no uploaded reference photo, so I can’t make a faithful character sheet. How should I continue?",
+                [{"id": "continue_without_sheet", "label": "Continue from the description"},
+                 {"id": "pause", "label": "I’ll upload a photo"}],
+                kind="missing_character_reference", payload={"character_id": cid})
+            return movie_director.refresh(sid, eid)
+        if not character.get("sheet"):
+            job = _submit("sheet", f"Director character sheet: {character.get('name') or cid}",
+                          jobs.job_character_sheet, sid=sid, cid=cid, source="qwen_refs", add_angles=True)
+            if job:
+                return movie_director.refresh(sid, eid)
+        character = store.get_character(sid, cid) or character
+        sheet = character.get("sheet") or []
+        view_refs = {elements.ref_view(character, ref) for ref in elements.character_refs(character)}
+        if not ({"three_quarter", "profile"} & view_refs) and sheet:
+            movie_director.ask(sid, eid,
+                f"I generated {character.get('name') or cid}’s character sheet from the uploaded photo, but none of the new turned-face views passed the identity check. Should I continue with the uploaded photo or try the sheet again?",
+                [{"id": "continue_photo_only", "label": "Continue with uploaded photo"},
+                 {"id": "retry_character_sheet", "label": "Try the character sheet again"},
+                 {"id": "pause", "label": "Pause production"}],
+                kind="character_sheet_review", payload={"character_id": cid},
+                artifacts=[{"type": "image", "file": item["file"],
+                            "label": f"{character.get('name') or cid} · {item.get('view', 'sheet view')}"}
+                           for item in sheet[-5:] if item.get("file")])
+            return movie_director.refresh(sid, eid)
+        progress.setdefault("sheets", []).append(cid)
+        store.update_episode(sid, eid, lambda ep, value=progress: ep.setdefault("movie_director", {}).update(
+            {"production_assets": value, "updated_at": store.now()}))
+        _movie_asset_message(sid, eid,
+            f"I created and checked {character.get('name') or cid}’s character sheet from the uploaded photo. "
+            "Usable matching angles are now part of the character references.",
+            [{"type": "image", "file": item["file"],
+              "label": f"{character.get('name') or cid} · {item.get('view', 'sheet view')}"}
+             for item in sheet[-5:] if item.get("file")],
+            f"movie-character-sheet-{cid}")
+
+    for lid, usage in sorted(used_locs.items()):
+        location = bible.get("locations", {}).get(lid)
+        if not location:
+            continue
+        for variant in sorted(t for t in usage.get("times", set()) if t) or ["day"]:
+            key = f"{lid}:{variant}"
+            if key in done_plates or (location.get("plates") or {}).get(variant):
+                continue
+            candidates = [item for item in (location.get("candidates") or []) if item.get("variant") == variant]
+            for candidate in candidates:
+                if not candidate.get("director_check"):
+                    _movie_check_location_plate(sid, lid, variant, candidate)
+            location = store.get_location(sid, lid) or location
+            candidates = [item for item in (location.get("candidates") or []) if item.get("variant") == variant]
+            passing = [item for item in candidates if (item.get("director_check") or {}).get("matches")
+                       and int((item.get("director_check") or {}).get("score") or 0) >= 6]
+            if passing:
+                best = max(passing, key=lambda item: int((item.get("director_check") or {}).get("score") or 0))
+                loc_approve(sid, lid, {"variant": variant, "file": best["file"]})
+                progress.setdefault("plates", []).append(key)
+                store.update_episode(sid, eid, lambda ep, value=progress: ep.setdefault("movie_director", {}).update(
+                    {"production_assets": value, "updated_at": store.now()}))
+                _movie_asset_message(sid, eid,
+                    f"I generated and checked the {variant} location plate for {location.get('name') or lid}. "
+                    "It matches the location description and is clear of people, so I’m using it for continuity.",
+                    [{"type": "image", "file": best["file"], "label": f"{location.get('name') or lid} · {variant}"}],
+                    f"movie-location-plate-{lid}-{variant}")
+                continue
+            unchecked_or_new = any(not item.get("director_check") for item in candidates)
+            if not candidates or unchecked_or_new:
+                job = _submit("plates", f"Director location plate: {location.get('name') or lid} / {variant}",
+                              jobs.job_location_plate, sid=sid, lid=lid, variant=variant, source="zimage", count=4)
+                if job:
+                    return movie_director.refresh(sid, eid)
+            best = max(candidates, key=lambda item: int((item.get("director_check") or {}).get("score") or 0)) if candidates else None
+            artifacts = [{"type": "image", "file": item["file"],
+                          "label": f"{location.get('name') or lid} · {variant} · option {index + 1}"}
+                         for index, item in enumerate(candidates) if item.get("file")]
+            movie_director.ask(sid, eid,
+                f"I generated and checked the {variant} plate for {location.get('name') or lid}, but none clearly matched the location brief and empty-place check. Which option should I use?",
+                [{"id": "use_best_plate", "label": "Use the closest match"},
+                 {"id": "retry_location_plate", "label": "Generate another set"},
+                 {"id": "pause", "label": "I’ll give you a note"}],
+                kind="location_plate_review", payload={"location_id": lid, "variant": variant,
+                    "best_file": (best or {}).get("file")}, artifacts=artifacts)
+            return movie_director.refresh(sid, eid)
+    return None
+
+
 def _movie_lock(sid: str, eid: str):
     with _MOVIE_LOCKS_GUARD:
         return _MOVIE_LOCKS.setdefault((sid, eid), threading.RLock())
@@ -1669,8 +1808,14 @@ def _advance_movie_workflow(sid: str, eid: str) -> dict | None:
         episode = store.get_episode(sid, eid) or {}
         movie_director.chat_event(sid, eid,
             f"I’ve turned your brief into {len(episode.get('scenes') or [])} scenes and {len(episode.get('shots') or [])} shots. "
-            "I’m checking the first frames now and will bring you a choice only when a check needs your judgment.",
+            "I’m preparing the cast sheets and location plates before I check the first frames. I’ll bring you a choice only when a check needs your judgment.",
             event_id=f"plan-ready-{state.get('plan_revision', 1)}")
+
+    # A feature film needs its reusable cast and location references before the first shot frame.
+    if not episode.get("gates", {}).get("frames"):
+        asset_state = _movie_prepare_assets(sid, eid, episode)
+        if asset_state and (asset_state.get("active_job") or asset_state.get("pending_question")):
+            return asset_state
 
     # Advance clean frames one at a time. Failed or uncertain checks become a chat question.
     for _ in range(max(1, len(episode.get("shots") or []) * 2 + 4)):
@@ -1880,6 +2025,37 @@ def _answer_movie_director_locked(sid: str, eid: str, body: dict) -> dict:
             ep_frames(sid, eid, {"shot_ids": [shot_id], "force": True})
         else:
             raise ValueError("Choose a current frame-review option.")
+    elif kind == "character_sheet_review":
+        cid = str(payload.get("character_id") or "")
+        if choice == "retry_character_sheet":
+            _submit("sheet", f"Director character sheet retry: {cid}", jobs.job_character_sheet,
+                    sid=sid, cid=cid, source="qwen_refs", add_angles=True)
+        elif choice == "continue_photo_only":
+            progress = state.setdefault("production_assets", {"sheets": [], "plates": []})
+            if cid not in progress.setdefault("sheets", []):
+                progress["sheets"].append(cid)
+            state["updated_at"] = store.now()
+            store.update_episode(sid, eid, lambda ep: ep.__setitem__("movie_director", state))
+        else:
+            raise ValueError("Choose a current character-sheet option.")
+    elif kind == "missing_character_reference":
+        cid = str(payload.get("character_id") or "")
+        if choice != "continue_without_sheet":
+            raise ValueError("Choose whether to continue without a character photo.")
+        progress = state.setdefault("production_assets", {"sheets": [], "plates": []})
+        if cid not in progress.setdefault("sheets", []):
+            progress["sheets"].append(cid)
+        state["updated_at"] = store.now()
+        store.update_episode(sid, eid, lambda ep: ep.__setitem__("movie_director", state))
+    elif kind == "location_plate_review":
+        lid, variant = str(payload.get("location_id") or ""), str(payload.get("variant") or "day")
+        if choice == "use_best_plate" and payload.get("best_file"):
+            loc_approve(sid, lid, {"variant": variant, "file": payload["best_file"]})
+        elif choice == "retry_location_plate":
+            _submit("plates", f"Director location plate retry: {lid} / {variant}", jobs.job_location_plate,
+                    sid=sid, lid=lid, variant=variant, source="zimage", count=4)
+        else:
+            raise ValueError("Choose a current location-plate option.")
     elif kind == "take_review":
         shot_id = str(payload.get("shot_id") or "")
         if choice == "use_take":
@@ -1891,12 +2067,13 @@ def _answer_movie_director_locked(sid: str, eid: str, body: dict) -> dict:
         else:
             raise ValueError("Choose a current take-review option.")
     elif kind == "recovery" and choice == "retry":
+        recovery_kind = str(payload.get("kind") or "")
         state["recovery"] = None
         state["updated_at"] = store.now()
         store.update_episode(sid, eid, lambda ep: ep.__setitem__("movie_director", state))
         episode = store.get_episode(sid, eid) or {}
         assistant_state = episode.get("assistant") or {}
-        if assistant_state.get("status") != "planned":
+        if assistant_state.get("status") != "planned" and recovery_kind != "assets":
             engine = assistant_state.get("video_engine") or "wan"
             _submit("assistant", f"Retry feature-film plan {eid}", jobs.job_assistant_build,
                     sid=sid, eid=eid, model_ref=assistant_state.get("model_ref") or "",

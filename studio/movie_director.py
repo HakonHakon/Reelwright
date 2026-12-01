@@ -269,7 +269,8 @@ def refresh(sid: str, eid: str) -> dict | None:
     elif state.get("active_job"):
         kind = state["active_job"].get("kind")
         state["stage"] = ("frame_generation" if kind == "frames" else "take_generation" if kind == "takes"
-                          else "review" if kind == "review" else "assembly" if kind == "assembly" else "planning")
+                          else "review" if kind == "review" else "asset_generation" if kind == "assets"
+                          else "assembly" if kind == "assembly" else "planning")
         state["status"] = "running"
     elif (episode.get("assistant") or {}).get("status") not in ("planned", "complete"):
         state["stage"], state["status"] = "planning", "running"

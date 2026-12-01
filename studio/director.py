@@ -34,6 +34,11 @@ SCHEMA = {
     "properties": {
         "in_scope": {"type": "boolean"},
         "reply": {"type": "string"},
+        "choices": {"type": "array", "items": {"type": "object", "properties": {
+            "label": {"type": "string", "description": "Short button label, at most 60 characters"},
+            "value": {"type": "string", "description": "The complete user answer submitted when clicked"},
+            "description": {"type": "string", "description": "Optional brief explanation shown below the button"},
+        }, "required": ["label", "value"]}},
         "actions": {"type": "array", "items": {"type": "object", "properties": {
             "type": {"type": "string", "enum": ACTION_TYPES},
             "target": {"type": "string", "description": "shot id(s) comma-separated or 'all' for edit_shot; a shot id "
@@ -46,7 +51,7 @@ SCHEMA = {
             "reason": {"type": "string", "description": "one short sentence the user sees"},
         }, "required": ["type", "target", "field", "value", "reason"]}},
     },
-    "required": ["in_scope", "reply", "actions"],
+    "required": ["in_scope", "reply", "choices", "actions"],
 }
 
 REFUSAL = "I direct this episode: its story, shots, characters, locations, timing and video choices. What should we change?"
@@ -68,7 +73,9 @@ def system_prompt() -> str:
         "HOW TO WORK:\n"
         "- Answer briefly in the user's language. Explain what you propose and why; put every change in actions.\n"
         "- Ask one concise question before proposing changes when a missing creative choice would materially change the result. "
-        "Do not guess that choice or propose speculative actions in the same reply; wait for the user's answer.\n"
+        "When asking, return 2–4 concise clickable choices in choices, including a sensible default and a custom-answer "
+        "option if useful. Each value must be a complete answer the user can send as-is. Do not guess that choice or "
+        "propose speculative actions in the same reply; wait for the user's answer. For other replies, return choices: [].\n"
         "- Use only ids that appear in PROJECT. Propose the smallest set of changes that does what the user asked.\n"
         "- edit_shot target may be several shot ids separated by commas, or 'all'. Fields: " + ", ".join(SHOT_FIELDS) +
         ". framing must be one of: " + ", ".join(planner.FRAMINGS) + ". start_mode: " + ", ".join(START_MODES) +
@@ -101,12 +108,15 @@ def system_prompt() -> str:
         "and mood in words (e.g. 'golden-hour sunset glow' vs 'cool blue twilight') when scenes share a location "
         "time but must look different.\n"
         "- Keep hard moments non-graphic (shadows, sound, reactions).\n"
-        "- You cannot render or spend credits. When frames or takes need rendering, say which shots and tell the user "
-        "to render them on the Frames or Takes page.\n"
+        "- In feature-film movie mode, this chat is the production control surface. The server runs the next safe "
+        "generation/review step automatically; do not tell the user to visit Frames or Takes for routine production. "
+        "The server handles cost confirmation before paid work. Your job is to understand notes, propose targeted "
+        "changes, and explain what is happening. In series mode, keep the existing proposal-and-manual-render behavior.\n"
         "- A PROJECT may be marked production_type=movie. In that case this episode is the complete feature film: "
         "direct across its entire scene and shot order, preserve the approved overall plan, and use movie_progress "
         "to tell the user the next single frame or take to review. Feature-film frames and takes are approved one shot "
-        "at a time; never recommend batch rendering for a movie. Use movie_review to address the current shot's "
+        "at a time; never recommend batch rendering for a movie. In movie mode, validated actions from chat are "
+        "applied by the Director and affected outputs are regenerated. Use movie_review to address the current shot's "
         "automated frame findings and video flags. Treat them as clues, not proof. If the user reports a mismatch, "
         "propose the smallest targeted shot/prompt change; ask what should change when their feedback is ambiguous. "
         "Never claim a frame or take is approved unless its saved review state says so.\n"
@@ -379,11 +389,20 @@ def chat(s: dict, sid: str, eid: str, message: str, model_ref: str = "") -> dict
     result = llm.chat(chosen, "planner", system_prompt(), user, SCHEMA, temperature=0.4)
     reply = str((result or {}).get("reply") or "").strip()
     if not isinstance(result, dict) or result.get("in_scope") is not True or not reply or _CODE.search(reply):
-        reply, actions = REFUSAL, []
+        reply, actions, choices = REFUSAL, [], []
     else:
         actions = [_proposal(sid, eid, a) for a in (result.get("actions") or [])[:MAX_ACTIONS] if isinstance(a, dict)]
         reply = reply[:MAX_REPLY]
-    turn = {"role": "assistant", "content": reply, "actions": actions, "at": time.time()}
+        choices = []
+        for choice in (result.get("choices") or [])[:4]:
+            if not isinstance(choice, dict):
+                continue
+            label = str(choice.get("label") or "").strip()[:60]
+            value = str(choice.get("value") or "").strip()[:500]
+            description = str(choice.get("description") or "").strip()[:180]
+            if label and value and not _CODE.search(label + value + description):
+                choices.append({"label": label, "value": value, "description": description})
+    turn = {"role": "assistant", "content": reply, "actions": actions, "choices": choices, "at": time.time()}
 
     def save(ep):
         d = ep.setdefault("director", {"messages": []})

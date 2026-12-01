@@ -207,6 +207,11 @@ class Queue:
                 job.finished = time.time()
                 self.current = None
                 self._persist(job)
+                try:
+                    from . import movie_director
+                    movie_director.job_finished(job)
+                except Exception:
+                    pass
 
 
 QUEUE = Queue()

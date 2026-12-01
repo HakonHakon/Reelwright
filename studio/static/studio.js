@@ -491,6 +491,7 @@ document.addEventListener("keydown", (e) => {
 // ── router ───────────────────────────────────────────────────────────────
 const SKELETON = `<div class="skel h1"></div><div class="skel row-card"></div><div class="skel row-card"></div>`;
 async function route() {
+  if (Director.moviePoll) { clearInterval(Director.moviePoll); Director.moviePoll = null; }
   if (App.timelineEditor) {
     const editor = App.timelineEditor;
     try { if (editor.dirty) await editor.flush(); }
@@ -503,7 +504,7 @@ async function route() {
   const first = !App.route.length || App.route.join("/") !== parts.join("/");
   App.route = parts;
   setMenu(false);
-  document.body.classList.remove("has-stepper", "director-open");
+  document.body.classList.remove("has-stepper", "director-open", "movie-director-mode");
   const directorToggle = $("#director-toggle");
   if (directorToggle) directorToggle.hidden = true;     // the episode page shows it again
   const view = $("#view");
@@ -631,7 +632,7 @@ async function viewSeries(view, sid) {
       <button id="shotparser-import" class="primary">Analyze video</button></div>
       <p id="shotparser-status" class="muted small" role="status" aria-live="polite"></p></div>`}
     <div class="section-head"><h2>${isMovie ? "Feature film" : "Episodes"}</h2></div>
-    ${d.episodes.length ? `<div class="eplist">${d.episodes.map((e, k) => `<a class="eprow" href="#/s/${sid}/e/${e.id}/story"><span class="n">${isMovie ? "FILM" : `EP ${String(k + 1).padStart(2, "0")}`}</span><span class="t">${esc(e.title)}</span><span class="muted small">${pl(e.shots, "shot")}</span>${isMovie ? "" : `<button type="button" class="link ep-clone" data-clone="${esc(e.id)}" data-title="${esc(e.title)}">Clone</button>`}</a>`).join("")}</div>` : `<div class="empty"><b>${isMovie ? "No film plan yet" : "No episodes yet"}</b>${isMovie ? "Create the feature film plan from Assistant." : "Name one below to start writing."}</div>`}
+    ${d.episodes.length ? `<div class="eplist">${d.episodes.map((e, k) => `<a class="eprow" href="#/s/${sid}/e/${e.id}/${isMovie ? "director" : "story"}"><span class="n">${isMovie ? "FILM" : `EP ${String(k + 1).padStart(2, "0")}`}</span><span class="t">${esc(e.title)}</span><span class="muted small">${pl(e.shots, "shot")}</span>${isMovie ? "" : `<button type="button" class="link ep-clone" data-clone="${esc(e.id)}" data-title="${esc(e.title)}">Clone</button>`}</a>`).join("")}</div>` : `<div class="empty"><b>${isMovie ? "No film plan yet" : "No episodes yet"}</b>${isMovie ? "Create the feature film plan from Assistant." : "Name one below to start writing."}</div>`}
     ${isMovie ? "" : addCard("new-ep", "Episode title", "add-ep", "New episode", true)}
     <div class="section-head"><h2>Characters</h2></div>
     <div class="prints">${chars.map((c) => printFig(charThumb(c), c.name, `#/s/${sid}/c/${c.id}`, `${c.draft ? "draft, " : ""}${c.image_lora?.name ? "LoRA" : "no LoRA"}, ${pl((c.refs || []).length, "photo")}`)).join("")}</div>
@@ -1280,7 +1281,7 @@ async function viewAssistant(view) {
     if (planStatus.sharing) planModels = (await GET("/api/chatgpt/models")).models || [];
   } catch { /* ChatGPT sign-in is intentionally available only on the host computer. */ }
 
-  const messages = [{role: "assistant", content: "Tell me about the feature film or series episode you want to make. Attach a visual reference, character or location photo, soundtrack, or source video. I’ll draft the story and shot plan for you to review before image generation starts."}];
+  const messages = [{role: "assistant", content: "Tell me about the feature film or series episode you want to make. Attach a visual reference, character or location photo, soundtrack, or source video. For a feature film, I’ll plan it, then direct image and video production from the Director chat. I’ll ask you when a choice needs your input."}];
   let projectName = "", episodeTitle = "", storyDraft = "", productionType = "movie";
   let modelRef = planStatus.sharing && planModels.length
     ? `chatgpt_plan:${planModels[0].slug}` : ai.defaults.planner || "";
@@ -1363,7 +1364,7 @@ async function viewAssistant(view) {
   const render = () => {
     view.innerHTML = `
       <div class="page-head"><div><h1>Create with Assistant</h1>
-        <p class="sub">Plan a feature film or series episode from a brief and reference images. Review the story and shot list before rendering.</p></div></div>
+      <p class="sub">Give the Director a brief and references. It plans the film, then directs image and video production in chat and asks when a decision needs you.</p></div></div>
       <div class="assistant-layout">
         <section class="card assistant-chat">
           <div id="assistant-thread" class="assistant-thread">${transcript()}</div>
@@ -1386,8 +1387,8 @@ async function viewAssistant(view) {
             <div><label for="assistant-engine">Video model for shots without dialogue</label><select id="assistant-engine">${engineOptionsHtml()}</select></div>
             <div class="full"><label class="row check"><input id="assistant-loop" type="checkbox" ${loopMusic ? "checked" : ""}> Loop a shorter soundtrack to cover the planned video</label></div>
             <div class="full"><label class="row check"><input id="assistant-frames" type="checkbox" ${generateFrames ? "checked" : ""} ${productionType === "movie" ? "disabled" : ""}> Render first-frame candidates after planning</label></div>
-            <p class="muted small full" style="margin:0">The assistant sends your written messages and the names and types of attached files to the selected model; files stay in the local project. An attached video is watched first: the Studio picks keyframes and transcribes audio on this PC, then sends those stills and transcript (not the video file) to the selected model. Character photos become identity references; style/location images inform local visual planning. A feature film is created as one feature-length episode. Review its story and shot list before opening First frames. No feature-film image renders are started during setup.</p>
-            <div class="full row"><button id="assistant-build" class="primary" ${busy || !storyDraft.trim() ? "disabled" : ""}>Create plan in Realwright</button><a href="#/ai" class="link">Manage AI connections</a></div>
+            <p class="muted small full" style="margin:0">A feature film is created as one feature-length project. After planning, the Director opens in chat. Give it notes and answer its clickable questions there; production workspaces remain available for manual control. Paid generations still show their quote before they start.</p>
+            <div class="full row"><button id="assistant-build" class="primary" ${busy || !storyDraft.trim() ? "disabled" : ""}>${productionType === "movie" ? "Start with Director" : "Create plan in Realwright"}</button><a href="#/ai" class="link">Manage AI connections</a></div>
             ${build ? `<div class="notice full" id="assistant-build-status">${esc(build.message)} ${build.url ? `<a href="${esc(build.url)}">Open project</a>` : ""}</div>` : ""}
           </div>
           ${planStatus.sharing ? `<div class="card assistant-account"><b>ChatGPT plan connected</b><span class="muted small">${esc(planStatus.identity?.email || "")}</span><a href="#/ai">Manage sign-in and usage</a></div>`
@@ -1528,8 +1529,10 @@ async function viewAssistant(view) {
           const job = rows.find(item => item.id === jobId);
           if (!job) return;
           if (job.status === "done") {
-            build = {...build, message: productionType === "movie" ? "Feature film plan ready. Review the story and shot list before starting image generation." : "Project created. Review the shot list and frames before rendering."};
-            render(); return;
+            build = {...build, message: productionType === "movie" ? "Feature film plan ready. Opening the Director chat…" : "Project created. Review the shot list and frames before rendering."};
+            render();
+            if (productionType === "movie") setTimeout(() => { location.hash = `#/s/${seriesId}/e/${episodeId}/director`; }, 500);
+            return;
           }
           if (job.status === "error" || job.status === "cancelled") {
             build = {...build, message: job.error || `Project planning ${job.status}.`};

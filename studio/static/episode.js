@@ -59,7 +59,7 @@ async function paintElements(host, ctx) {
 
 // The Director: chat about this episode; it proposes changes, you apply them one by one (studio/director.py).
 // It opens as a side panel (a full-screen sheet on phones) that stays open while you move between stages.
-const Director = { open: false, busy: false, draft: "", moviePoll: null, movieStateAt: "" };
+const Director = { open: false, busy: false, draft: "", moviePoll: null, moviePollBusy: false, movieStateAt: "", chatStamp: "", chatDirty: false };
 const DIRECTOR_FIELDS = { action: "What happens", camera: "Camera", framing: "Framing", duration_s: "Length", engine: "Video engine",
   video_model: "Video model", video_mode: "Video mode", location_id: "Location", time_of_day: "Time of day", light: "Light", characters: "Cast",
   image_prompt_extra: "Frame notes", motion_prompt_extra: "Motion notes", sound: "Sound", notes: "Notes", start_mode: "Starts from",
@@ -105,12 +105,62 @@ function directorChange(ctx, a, target) {
          ${after ? `<p class="dir-after ${long ? "clamp" : ""}">${esc(after)}</p>${long ? `<button type="button" class="link dir-more">More</button>` : ""}` : ""}`}
     ${a.reason ? `<p class="dir-reason">${esc(a.reason)}</p>` : ""}</li>`;
 }
-async function paintDirector(host, ctx) {
+function directorChatStamp(messages) {
+  return JSON.stringify((messages || []).map((m) => [m.role, m.content, m.at, m.question_id, !!m.answered,
+    (m.choices || []).map((c) => [c.value, c.question_id, c.label, !!m.answered]),
+    (m.actions || []).map((a) => [a.id, a.status])]));
+}
+function directorProgress(state, ctx) {
+  const total = state?.completion?.shot_count || ctx.e.shots?.length || 0;
+  const frames = state?.completion?.approved_frames || 0, takes = state?.completion?.approved_takes || 0;
+  const pct = total ? Math.round(100 * (frames + takes) / (total * 2)) : 0;
+  let activity = "Preparing the film";
+  const job = state?.active_job;
+  if (state?.pending_question) activity = "Waiting for your choice";
+  else if (state?.recovery) activity = "Needs attention";
+  else if (job) {
+    const labels = { planning: "Planning the film", assets: "Preparing cast and locations", frames: "Generating a frame",
+      takes: "Generating a video take", review: "Checking the latest result", assembly: "Assembling the film" };
+    activity = labels[job.kind] || "Working on the film";
+    if (job.shot_id) activity += ` · ${job.shot_id}`;
+    if (job.phase) activity += ` · ${job.phase}`;
+    const p = job.progress;
+    if (Array.isArray(p) && Number(p[1]) > 0) activity += ` · ${p[0]}/${p[1]}`;
+  } else {
+    const stages = { planning: "Planning the film", plan_review: "Reviewing the plan", asset_generation: "Preparing cast and locations",
+      frame_generation: "Generating movie frames", frame_review: "Reviewing the next frame", frame_stage_review: "Frames ready for approval",
+      take_generation: "Generating movie takes", take_review: "Reviewing the next take", take_stage_review: "Takes ready for approval",
+      assembly: "Preparing the final cut", complete: "Movie complete", recovery: "Needs attention", user_input: "Waiting for your choice" };
+    activity = stages[state?.stage] || "Preparing the film";
+    if (state?.next_frame_shot && ["frame_review", "frame_generation"].includes(state?.stage)) activity += ` · ${state.next_frame_shot}`;
+    else if (state?.next_take_shot && ["take_review", "take_generation"].includes(state?.stage)) activity += ` · ${state.next_take_shot}`;
+  }
+  const progress = total ? `Frames ${frames}/${total} · Takes ${takes}/${total}` : "Production starting";
+  return { activity, progress, pct };
+}
+function paintDirectorProgress(host, ctx, state = ctx.e.movie_director) {
+  const box = host?.querySelector("#dir-progress");
+  if (!box || ctx.d.series.production_type !== "movie") return;
+  const p = directorProgress(state, ctx);
+  box.innerHTML = `<div class="dir-progress-top"><b>${esc(p.activity)}</b><span>${esc(p.progress)}</span></div>
+    <div class="dir-progress-track" role="progressbar" aria-label="Feature film production" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${p.pct}"><i style="width:${p.pct}%"></i></div>`;
+  box.classList.toggle("attention", !!state?.pending_question || !!state?.recovery);
+}
+async function paintDirector(host, ctx, workflow = ctx.e.movie_director, suppliedMessages = null) {
   if (!host) return;
   document.body.classList.toggle("director-open", Director.open);
   if (!Director.open) { host.innerHTML = ""; return; }
-  let messages = [];
-  try { messages = (await GET(`${ctx.base}/director`)).messages; } catch (error) { toast(String(error.message || error), true); }
+  const oldThread = host.querySelector("#dir-thread");
+  const oldScroll = oldThread?.scrollTop || 0;
+  const followBottom = !oldThread || oldThread.scrollHeight - oldThread.clientHeight - oldScroll < 100;
+  let messages = suppliedMessages;
+  if (!messages) {
+    try { messages = (await GET(`${ctx.base}/director`)).messages; }
+    catch (error) { toast(String(error.message || error), true); messages = []; }
+  }
+  if (!Array.isArray(messages)) messages = [];
+  Director.chatStamp = directorChatStamp(messages);
+  Director.chatDirty = false;
   const pending = messages.flatMap((m) => (m.actions || []).filter((a) => a.status === "proposed"));
   const examples = ctx.d.series.production_type === "movie" ? MOVIE_DIRECTOR_EXAMPLES : DIRECTOR_EXAMPLES;
   const reply = (m) => {
@@ -136,6 +186,7 @@ async function paintDirector(host, ctx) {
     <header class="dir-head"><div><h2>Director</h2><p>${ctx.d.series.production_type === "movie" ? "Directs the whole film from this chat: plans, generates, checks each shot, and asks you only when a decision or paid approval is needed." : "Proposes changes to this episode. Nothing changes until you apply it, and it never spends credits."}</p></div>
       ${messages.length ? `<button type="button" class="link" id="dir-clear">Clear</button>` : ""}
       ${document.body.classList.contains("movie-director-mode") ? `<a class="btn" href="#/s/${ctx.sid}/e/${ctx.eid}/frames">Production tools</a>` : `<button type="button" class="icon-btn" id="dir-close" aria-label="Close the Director">${ic("x")}</button>`}</header>
+    ${ctx.d.series.production_type === "movie" ? `<section class="dir-progress" id="dir-progress" aria-live="polite"></section>` : ""}
     <div class="dir-thread" id="dir-thread">${thread || `<div class="dir-empty"><b>${ctx.d.series.production_type === "movie" ? "Direct the whole feature film, one review at a time" : "Ask for a change in your own words"}</b>
         <div class="dir-examples">${examples.map((x) => `<button type="button" class="dir-example">${esc(x)}</button>`).join("")}</div></div>`}
       ${Director.busy ? `<div class="dir-msg bot dir-thinking"><p>Thinking about it…</p></div>` : ""}</div>
@@ -143,10 +194,15 @@ async function paintDirector(host, ctx) {
     <form class="dir-compose" id="dir-form"><label class="sr-only" for="dir-input">Message the Director</label>
       <textarea id="dir-input" rows="1" maxlength="8000" placeholder="${ctx.d.series.production_type === "movie" ? "Give the Director a note or answer in your own words…" : "Tell the Director what to change…"}" ${Director.busy ? "disabled" : ""}>${esc(Director.draft)}</textarea>
       <button type="submit" class="primary" id="dir-send" ${Director.busy ? "disabled" : ""}>${Director.busy ? "Thinking…" : "Send"}</button></form></aside>`;
-  const threadEl = $("#dir-thread", host); threadEl.scrollTop = threadEl.scrollHeight;
+  const threadEl = $("#dir-thread", host);
+  threadEl.scrollTop = followBottom ? threadEl.scrollHeight : oldScroll;
+  paintDirectorProgress(host, ctx, workflow);
   const input = $("#dir-input", host);
   const fit = () => { input.style.height = "auto"; input.style.height = `${Math.min(input.scrollHeight, 160)}px`; };
   fit(); input.oninput = () => { Director.draft = input.value; fit(); };
+  input.onblur = () => setTimeout(() => {
+    if (Director.chatDirty && !host.contains(document.activeElement)) paintDirector(host, ctx, ctx.e.movie_director);
+  }, 250);
   const applyOne = async (id) => {
     try { const r = await POST(`${ctx.base}/director/apply`, { id }); if (r.job) toast("Re-planning in the background (Activity)."); return true; }
     catch (error) { toast(String(error.message || error), true); return false; }
@@ -176,7 +232,13 @@ async function paintDirector(host, ctx) {
     const text = input.value.trim();
     if (!text || Director.busy) return;
     Director.busy = true; Director.draft = ""; paintDirector(host, ctx);
-    try { await POST(`${ctx.base}/director/chat`, { message: text }); }
+    try {
+      await POST(`${ctx.base}/director/chat`, { message: text });
+      if (ctx.d.series.production_type === "movie") {
+        try { ctx.e.movie_director = await POST(`${ctx.base}/movie-director/pulse`, {}); }
+        catch { /* The status poll will reconnect and reconcile production. */ }
+      }
+    }
     catch (error) { Director.draft = text; toast(String(error.message || error), true); }
     Director.busy = false; paintDirector(host, ctx);
   };
@@ -184,10 +246,10 @@ async function paintDirector(host, ctx) {
     if (Director.busy) return;
     if (button.dataset.questionId) {
       button.disabled = true;
-      try { await POST(`${ctx.base}/movie-director/respond`, { question_id: button.dataset.questionId, choice_id: button.dataset.directorChoice }); }
+      try { ctx.e.movie_director = await POST(`${ctx.base}/movie-director/respond`, { question_id: button.dataset.questionId, choice_id: button.dataset.directorChoice }); }
       catch (error) { toast(String(error.message || error), true); button.disabled = false; return; }
-      Director.movieStateAt = "";
-      await paintDirector(host, ctx);
+      Director.movieStateAt = ctx.e.movie_director?.updated_at || "";
+      await paintDirector(host, ctx, ctx.e.movie_director);
       return;
     }
     input.value = button.dataset.directorChoice || "";
@@ -252,15 +314,25 @@ async function viewEpisode(view, sid, eid, tab) {
   else {
     Director.moviePoll = setInterval(async () => {
       if (!location.hash.includes(`/e/${encodeURIComponent(eid)}/director`)) { clearInterval(Director.moviePoll); Director.moviePoll = null; return; }
+      if (Director.moviePollBusy) return;
+      Director.moviePollBusy = true;
       try {
         const state = await POST(`${ctx.base}/movie-director/pulse`, {});
-        if (state.updated_at !== Director.movieStateAt && document.activeElement?.id !== "dir-input") {
-          Director.movieStateAt = state.updated_at;
-          ctx.e.movie_director = state;
-          await paintDirector($("#director-panel"), ctx);
+        if (!location.hash.includes(`/e/${encodeURIComponent(eid)}/director`)) return;
+        ctx.e.movie_director = state;
+        Director.movieStateAt = state.updated_at || Director.movieStateAt;
+        const host = $("#director-panel");
+        paintDirectorProgress(host, ctx, state);
+        const messages = (await GET(`${ctx.base}/director`)).messages || [];
+        if (directorChatStamp(messages) !== Director.chatStamp) {
+          if (document.activeElement?.id === "dir-input") Director.chatDirty = true;
+          else await paintDirector(host, ctx, state, messages);
         }
-      } catch { /* The durable workflow will reconcile when the Director returns. */ }
-    }, 1800);
+      } catch {
+        const status = $("#dir-progress", $("#director-panel"));
+        if (status) status.innerHTML = `<div class="dir-progress-top"><b>Reconnecting to the Director…</b><span>Progress is saved</span></div><div class="dir-progress-track"><i class="indeterminate"></i></div>`;
+      } finally { Director.moviePollBusy = false; }
+    }, 2500);
   }
   const bulkRoot = () => (tab === "takes" ? $("#take-library", el) : el);
   const setupBulk = () => {

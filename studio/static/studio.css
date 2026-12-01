@@ -1381,10 +1381,20 @@ body.movie-director-mode .dir-compose { padding: 14px clamp(16px, 10vw, 144px); 
 body.movie-director-mode .dir-compose textarea { max-height: 220px; }
 @media (min-width: 1280px) { body.director-open main { padding-right: calc(440px + 24px); } }
 .dir-head { display: flex; align-items: flex-start; gap: 8px; padding: 14px 12px 12px 18px; border-bottom: 1px solid var(--rule); }
+.director-sheet > .dir-head { flex: none; background: var(--paper); }
 .dir-head > div { flex: 1; min-width: 0; }
 .dir-head h2 { margin: 0; font-size: 24px; }
 .dir-head p { margin: 3px 0 0; font-size: 12.5px; line-height: 1.4; color: var(--ink-2); }
 .dir-head .link { margin-top: 4px; font-size: 13px; }
+.dir-progress { flex: none; padding: 10px 18px 11px; border-bottom: 1px solid var(--rule); background: var(--paper); }
+.dir-progress.attention { background: color-mix(in srgb, var(--accent) 7%, var(--paper)); }
+.dir-progress-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 20px; font-size: 12.5px; }
+.dir-progress-top b { min-width: 0; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dir-progress-top span { flex: none; color: var(--ink-2); font-size: 11.5px; }
+.dir-progress-track { height: 4px; margin-top: 7px; overflow: hidden; border-radius: 999px; background: var(--rule); }
+.dir-progress-track i { display: block; height: 100%; border-radius: inherit; background: var(--accent); transition: width .35s ease; }
+.dir-progress-track i.indeterminate { width: 28%; animation: dir-progress-slide 1.4s ease-in-out infinite alternate; }
+@keyframes dir-progress-slide { from { transform: translateX(0); } to { transform: translateX(260%); } }
 .dir-thread { flex: 1; min-height: 0; overflow: auto; padding: 16px 18px; display: flex; flex-direction: column; gap: 14px; background: var(--table); }
 .dir-msg p { margin: 0; line-height: 1.5; overflow-wrap: anywhere; }
 .dir-msg.user { align-self: flex-end; max-width: 85%; padding: 9px 12px; border-radius: 12px 12px 3px 12px; background: var(--ink); color: var(--paper); }
@@ -1438,6 +1448,7 @@ body.movie-director-mode .dir-compose textarea { max-height: 220px; }
   .dir-compose { padding: 10px max(12px, env(safe-area-inset-right, 0px)) calc(10px + env(safe-area-inset-bottom, 0px)) max(12px, env(safe-area-inset-left, 0px)); }
   .dir-applybar { padding-inline: 12px; }
   .dir-apply { min-height: 40px; }
+  .dir-progress { padding: 9px 14px; }
 }
 
 /* Frames tab: the exact prompt behind a candidate */

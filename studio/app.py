@@ -19,6 +19,7 @@ from fastapi.staticfiles import StaticFiles
 from PIL import Image
 
 from . import comfy as comfy_mod
+from . import movie_director
 from . import assistant, beats, director, elements, blocking, expressions, motion_library, chatgpt_plan, claude_bridge, cloud, dialogue, higgsfield, jobs, llm, media, planner, prompts, store, providers, timeline, voices, openart, openart_mcp, openart_images
 from . import settings as settings_mod
 from . import shotparser_import
@@ -553,6 +554,7 @@ def _stage_upload(upload: UploadFile, directory: str, allowed: set[str], limit: 
 @app.post("/api/assistant/create")
 async def assistant_create(
     request: Request,
+    production_type: str = Form("series"),
     project_name: str = Form(""),
     episode_title: str = Form(""),
     story: str = Form(...),
@@ -570,6 +572,9 @@ async def assistant_create(
 ):
     """Create a project and queue its bible/scene/shot planning with local uploads."""
     story = story.strip()
+    production_type = production_type.strip().lower()
+    if production_type not in {"movie", "series"}:
+        raise HTTPException(400, "Choose movie or series episode.")
     if not story:
         raise HTTPException(400, "Describe the story or music-video idea first.")
     if len(story) > 40000:
@@ -689,8 +694,8 @@ async def assistant_create(
                 raise HTTPException(413, "Keep the attachments under 400 MB total.")
 
         title = project_name.strip()[:100] or "AI Film Project"
-        episode_name = episode_title.strip()[:120] or "Episode 1"
-        series = store.create_series(title)
+        episode_name = episode_title.strip()[:120] or ("Feature film" if production_type == "movie" else "Episode 1")
+        series = store.create_series(title, production_type=production_type)
         episode = store.create_episode(series["id"], episode_name)
         sid, eid = series["id"], episode["id"]
         upload_dir = os.path.join(store.ep_dir(sid, eid), "uploads")
@@ -717,6 +722,7 @@ async def assistant_create(
             ep["music"] = {"file": music_rel, "volume": 1.0 if music_rel else 0.25, "duck": False}
             ep["assistant"] = {"status": "queued", "reference_files": reference_rels,
                                "reference_roles": reference_role_rels, "other_files": other_files,
+                               "production_type": production_type,
                                "model_ref": model_ref.strip(), "video_engine": engine,
                                "videos": watched, "video_plan": video_plan if watched else ""}
             if music_rel:
@@ -729,7 +735,9 @@ async def assistant_create(
                                 sid=sid, eid=eid,
                                 model_ref=model_ref.strip(), video_engine=engine,
                                 video_model=video_model.strip(), loop_music=loop_music_value,
-                                generate_frames=generate_frames_value)
+                                generate_frames=(generate_frames_value and production_type != "movie"),
+                                generate_sheets=(production_type != "movie"))
+        movie_director.track_job(sid, eid, job, "planning", None)
     return {"series": series, "episode": store.get_episode(sid, eid), "job": job.public()}
 
 
@@ -880,7 +888,15 @@ def _consume_asset_image_quote(sid: str, body: dict, lines: list[dict], count: i
 
 
 def _submit(kind, title, fn, **params):
-    return jobs.QUEUE.submit(kind, title, fn, **params).public()
+    job = jobs.QUEUE.submit(kind, title, fn, **params)
+    frame_job_kinds = {"frames", "refine", "frame_correction", "frame_expression"}
+    tracked_kind = ("frames" if kind in frame_job_kinds else "takes" if kind == "takes"
+                    else "planning" if kind in {"plan", "replan"} else "")
+    if tracked_kind and params.get("sid") and params.get("eid"):
+        shot_ids = params.get("shot_ids") or []
+        shot_id = shot_ids[0] if isinstance(shot_ids, list) and len(shot_ids) == 1 else params.get("shot_id")
+        movie_director.track_job(params["sid"], params["eid"], job, tracked_kind, shot_id)
+    return job.public()
 
 
 # ── series & bible ──────────────────────────────────────────────────────
@@ -1444,12 +1460,65 @@ def _decorate(sid: str, e: dict) -> dict:
     e["_estimate_s"] = round(planner.estimate_render_seconds(shots, e["stats"].get("spf", {}), int(s["takes_per_shot"])))
     e["_settings"] = {"takes_per_shot": s["takes_per_shot"], "candidates_per_shot": s["candidates_per_shot"],
                       "video": s["video"], "image": s["image"], "face_model": s["face_correction"]["model"], "ltx_max": s["ltx"]["max_seconds"], "wan_max": s["wan"]["max_seconds"]}
+    if (store.get_series(sid) or {}).get("production_type") == "movie":
+        e["movie_director"] = movie_director.refresh(sid, e["id"])
     return e
 
 
 @app.get("/api/s/{sid}/e/{eid}")
 def ep_get(sid: str, eid: str):
     return _decorate(sid, _ep(sid, eid))
+
+
+@app.get("/api/s/{sid}/e/{eid}/movie-director")
+def ep_movie_director(sid: str, eid: str):
+    _ep(sid, eid)
+    state = movie_director.refresh(sid, eid)
+    if state is None:
+        raise HTTPException(409, "This project is not a feature film.")
+    return state
+
+
+@app.post("/api/s/{sid}/e/{eid}/movie-director/control")
+def ep_movie_director_control(sid: str, eid: str, body: dict = Body(...)):
+    _ep(sid, eid)
+    try:
+        return movie_director.control(sid, eid, str(body.get("action") or ""))
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@app.post("/api/s/{sid}/e/{eid}/movie-director/assemble")
+def ep_movie_director_assemble(sid: str, eid: str, body: dict = Body(default={})):
+    """Seed the existing Takes timeline from the approved feature-film takes."""
+    episode = _ep(sid, eid)
+    if not movie_director.is_movie(sid):
+        raise HTTPException(400, "This project is not a feature film.")
+    state = movie_director.refresh(sid, eid) or {}
+    completion = state.get("completion") or {}
+    if not episode.get("gates", {}).get("takes") or completion.get("missing_takes"):
+        missing = ", ".join(completion.get("missing_takes") or []) or "the Takes stage"
+        raise HTTPException(409, f"Approve every feature-film take before assembling. Still pending: {missing}.")
+    existing = episode.get("timeline") or {}
+    if existing.get("clips") and body.get("replace_existing") is not True:
+        raise HTTPException(409, "A Takes timeline already exists. Confirm replacement to rebuild it from approved movie takes.")
+    cfg = _s()
+    edit = timeline.default_edit(episode, cfg, selected_takes=True)
+    if len(edit.get("clips") or []) != len(episode.get("shots") or []):
+        raise HTTPException(409, "Some approved takes are unavailable. Review the take library before assembling.")
+    edit["revision"] = int(existing.get("revision") or 0)
+    try:
+        saved = timeline.save(sid, eid, edit, cfg)
+    except timeline.EditConflict as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except (ValueError, TypeError, media.MediaError) as exc:
+        raise HTTPException(400, str(exc)) from exc
+    state = movie_director.refresh(sid, eid) or state
+    state["stage"] = "assembly"
+    state["status"] = "ready"
+    state["assembled_at"] = store.now()
+    store.update_episode(sid, eid, lambda ep: ep.__setitem__("movie_director", state))
+    return {"timeline": timeline.view(saved, cfg), "movie_director": state}
 
 
 @app.put("/api/s/{sid}/e/{eid}/story")
@@ -1636,6 +1705,7 @@ def ep_shots(sid: str, eid: str, body: list = Body(...)):
 
     body = [resolve_mentions(inc) for inc in body]
 
+    movie_project = (store.get_series(sid) or {}).get("production_type") == "movie"
     current = {shot["id"]: shot for shot in _ep(sid, eid)["shots"]}
     for inc in body:
         try:
@@ -1651,8 +1721,10 @@ def ep_shots(sid: str, eid: str, body: list = Body(...)):
     def apply(e):
         old = {sh["id"]: sh for sh in e["shots"]}
         new_list = []
+        changed_ids = set()
         for inc in body:
             base = old.get(inc.get("id") or "") or planner.new_shot()
+            before = json.dumps({key: base.get(key) for key in EDITABLE_SHOT_FIELDS}, sort_keys=True, ensure_ascii=False)
             if inc.get("_copy_of") and inc["_copy_of"] in old and not inc.get("id"):
                 base = planner.new_shot(**{k: json.loads(json.dumps(v)) for k, v in old[inc["_copy_of"]].items()
                                            if k in EDITABLE_SHOT_FIELDS})
@@ -1675,11 +1747,23 @@ def ep_shots(sid: str, eid: str, body: list = Body(...)):
                 else:
                     cap = s[eng]["max_seconds"]
                 base["duration_s"] = planner.compute_duration(base, b, cap)
+            after = json.dumps({key: base.get(key) for key in EDITABLE_SHOT_FIELDS}, sort_keys=True, ensure_ascii=False)
+            if before != after:
+                changed_ids.add(base["id"])
             new_list.append(base)
         if {sh["id"] for sh in e["shots"]} - {sh.get("id") for sh in new_list}:
             _ensure_idle(sid, eid)
             e["gates"] = dict.fromkeys(e["gates"], False)
             e["outputs"] = {}
+        if movie_project and changed_ids:
+            _ensure_idle(sid, eid)
+            for shot in new_list:
+                if shot["id"] in changed_ids:
+                    shot["frame"]["locked"] = False
+                    shot["takes"]["locked"] = False
+            e["gates"].update({"shots": False, "frames": False, "animatic": False, "takes": False})
+            e["outputs"] = {}
+            movie_director.invalidate_plan(e, list(changed_ids))
         e["shots"] = new_list
         store.renumber_shots(e)
     return _decorate(sid, store.update_episode(sid, eid, apply))
@@ -1757,8 +1841,72 @@ def _openart_frame_lines(sid: str, eid: str, body: dict) -> tuple[list[dict], in
     return lines, 1 if lines else int(settings.get("candidates_per_shot") or 4)
 
 
+def _guard_movie_frame_step(sid: str, eid: str, body: dict) -> None:
+    """Keep feature-film frame generation on the first not-yet-approved shot."""
+    episode = _ep(sid, eid)
+    series = store.get_series(sid) or {}
+    if series.get("production_type") != "movie":
+        return
+    if not episode.get("gates", {}).get("shots"):
+        raise HTTPException(409, "Approve the feature film shot list before rendering first frames.")
+    requested = body.get("shot_ids") or []
+    if not isinstance(requested, list) or len(requested) != 1:
+        raise HTTPException(409, "Feature-film frames are generated one shot at a time. Choose the current shot.")
+    pending = _movie_frame_pending(sid, episode)
+    if pending is None:
+        raise HTTPException(409, "All feature-film first frames are approved.")
+    if requested[0] != pending.get("id"):
+        raise HTTPException(409, f"Review and lock {pending.get('id')} before generating the next feature-film frame.")
+    _guard_no_movie_job(sid, eid, requested[0], {"frames", "refine", "frame_correction", "frame_expression"}, "frame")
+
+
+def _movie_frame_pending(sid: str, episode: dict) -> dict | None:
+    bible = store.bible(sid)
+    for shot in sorted(episode.get("shots") or [], key=lambda item: item.get("order", 0)):
+        frame = shot.get("frame") or {}
+        fresh = frame.get("bible_sig") in ("", store.bible_signature(bible, shot))
+        if shot.get("start_mode") != "chain" and not (frame.get("locked") and fresh):
+            return shot
+    return None
+
+
+def _guard_movie_take_step(sid: str, eid: str, body: dict) -> None:
+    episode = _ep(sid, eid)
+    if (store.get_series(sid) or {}).get("production_type") != "movie":
+        return
+    if not episode.get("gates", {}).get("frames"):
+        raise HTTPException(409, "Approve all feature-film first frames before generating takes.")
+    requested = body.get("shot_ids") or []
+    if not isinstance(requested, list) or len(requested) != 1:
+        raise HTTPException(409, "Feature-film takes are generated one shot at a time. Choose the current shot.")
+    pending = next((shot for shot in sorted(episode.get("shots") or [], key=lambda item: item.get("order", 0))
+                    if not (shot.get("takes") or {}).get("locked")), None)
+    if pending is None:
+        raise HTTPException(409, "All feature-film takes are approved.")
+    if requested[0] != pending.get("id"):
+        raise HTTPException(409, f"Review and lock {pending.get('id')} before generating the next feature-film take.")
+    if pending.get("start_mode") != "chain" and (pending.get("frame") or {}).get("selected") is None:
+        raise HTTPException(409, f"Approve the first frame for {pending.get('id')} before generating its take.")
+    _guard_no_movie_job(sid, eid, requested[0], {"takes"}, "take")
+
+
+def _guard_no_movie_job(sid: str, eid: str, shot_id: str, kinds: set[str], label: str) -> None:
+    with jobs.QUEUE.cv:
+        for job in jobs.QUEUE.jobs.values():
+            if job.kind not in kinds or job.status not in ("queued", "running"):
+                continue
+            if job.params.get("sid") != sid or job.params.get("eid") != eid:
+                continue
+            target_ids = job.params.get("shot_ids") or [job.params.get("shot_id", "")]
+            if isinstance(target_ids, str):
+                target_ids = [target_ids]
+            if shot_id in target_ids:
+                raise HTTPException(409, f"A {label} job for {shot_id} is already queued or running.")
+
+
 @app.post("/api/s/{sid}/e/{eid}/frames/quote")
 def ep_frames_quote(sid: str, eid: str, body: dict = Body(default={} )):
+    _guard_movie_frame_step(sid, eid, body)
     try:
         lines, count = _openart_frame_lines(sid, eid, body)
         if not lines:
@@ -1848,6 +1996,7 @@ def ep_reference_render(sid: str, eid: str, body: dict = Body(default={})):
 
 @app.post("/api/s/{sid}/e/{eid}/frames")
 def ep_frames(sid: str, eid: str, body: dict = Body(default={})):
+    _guard_movie_frame_step(sid, eid, body)
     approval = None
     source = _image_choice(body.get("source"))
     try:
@@ -2037,10 +2186,28 @@ async def bulk_upload(sid: str, eid: str, files: list[UploadFile] = File(...)):
 @app.post("/api/s/{sid}/e/{eid}/shots/{shot_id}/frame")
 def shot_frame(sid: str, eid: str, shot_id: str, body: dict = Body(...)):
     """{select: idx} | {lock: bool} | {clear_end: true} | {remove: idx}"""
+    movie_project = (store.get_series(sid) or {}).get("production_type") == "movie"
+    if body.get("lock"):
+        episode = _ep(sid, eid)
+        series = store.get_series(sid) or {}
+        if series.get("production_type") == "movie":
+            if not episode.get("gates", {}).get("shots"):
+                raise HTTPException(409, "Approve the feature film shot list before approving a first frame.")
+            pending = _movie_frame_pending(sid, episode)
+            if not pending or pending.get("id") != shot_id:
+                raise HTTPException(409, "Approve feature-film first frames in shot order.")
+            if (pending.get("frame") or {}).get("selected") is None:
+                raise HTTPException(409, "Pick the feature-film first frame before approving it.")
     def apply(ep):
         sh = store.find_shot(ep, shot_id)
         if "select" in body:
+            changed_selection = sh["frame"].get("selected") != body["select"]
             sh["frame"]["selected"] = body["select"]
+            if movie_project and changed_selection:
+                sh["frame"]["locked"] = False
+                ep["gates"].update({"frames": False, "animatic": False, "takes": False})
+                sh["takes"]["locked"] = False
+                ep["outputs"] = {}
         if "lock" in body:
             sh["frame"]["locked"] = bool(body["lock"])
         if body.get("clear_end"):
@@ -2060,6 +2227,7 @@ def shot_frame(sid: str, eid: str, shot_id: str, body: dict = Body(...)):
 
 @app.post("/api/s/{sid}/e/{eid}/shots/{shot_id}/refine")
 def shot_refine(sid: str, eid: str, shot_id: str, body: dict = Body(...)):
+    _guard_movie_frame_step(sid, eid, {"shot_ids": [shot_id]})
     return _submit("refine", f"Refine {shot_id}", jobs.job_refine, sid=sid, eid=eid, shot_id=shot_id,
                    cand_index=int(body.get("index", 0)), engine=body.get("engine") or "flux_lora",
                    denoise=float(body.get("denoise") or 0.3))
@@ -2094,6 +2262,7 @@ def shot_expression(sid: str, eid: str, shot_id: str, body: dict = Body(...)):
 
 @app.post("/api/s/{sid}/e/{eid}/shots/{shot_id}/frame_expression")
 def frame_expression(sid: str, eid: str, shot_id: str, body: dict = Body(default={})):
+    _guard_movie_frame_step(sid, eid, {"shot_ids": [shot_id]})
     sh = store.find_shot(_ep(sid, eid), shot_id)
     index = body.get("index", sh["frame"].get("selected"))
     if type(index) is not int or not 0 <= index < len(sh["frame"]["candidates"]):
@@ -2106,6 +2275,7 @@ def frame_expression(sid: str, eid: str, shot_id: str, body: dict = Body(default
 
 @app.post("/api/s/{sid}/e/{eid}/shots/{shot_id}/frame_correction")
 def frame_correction(sid: str, eid: str, shot_id: str, body: dict = Body(default={})):
+    _guard_movie_frame_step(sid, eid, {"shot_ids": [shot_id]})
     sh = store.find_shot(_ep(sid, eid), shot_id)
     index = body.get("index", sh["frame"].get("selected"))
     if type(index) is not int or not 0 <= index < len(sh["frame"]["candidates"]):
@@ -2353,6 +2523,7 @@ def ep_takes_estimate(sid: str, eid: str, body: dict = Body(default={} )):
 
 @app.post("/api/s/{sid}/e/{eid}/takes/quote")
 def ep_takes_quote(sid: str, eid: str, body: dict = Body(default={} )):
+    _guard_movie_take_step(sid, eid, body)
     _ep(sid, eid)
     try:
         lines, count = _openart_take_lines(sid, eid, body)
@@ -2368,6 +2539,7 @@ def ep_takes_quote(sid: str, eid: str, body: dict = Body(default={} )):
 
 @app.post("/api/s/{sid}/e/{eid}/takes")
 def ep_takes(sid: str, eid: str, body: dict = Body(default={} )):
+    _guard_movie_take_step(sid, eid, body)
     _ep(sid, eid)
     approval = None
     try:
@@ -2409,6 +2581,7 @@ def ep_takes(sid: str, eid: str, body: dict = Body(default={} )):
 def ep_song_takes(sid: str, eid: str, body: dict = Body(default={})):
     """Music videos: InfiniteTalk takes driven by the song's isolated vocals, each from its shot's window in the song.
     {shot_ids?: [...]} - default: every InfiniteTalk shot with a face."""
+    _guard_movie_take_step(sid, eid, body)
     e = _ep(sid, eid)
     shot_ids = body.get("shot_ids") or []
     if not isinstance(shot_ids, list) or not all(isinstance(x, str) for x in shot_ids):
@@ -2448,11 +2621,24 @@ def ep_song_lipsync_correct(sid: str, eid: str, body: dict = Body(default={})):
 @app.post("/api/s/{sid}/e/{eid}/shots/{shot_id}/take")
 def shot_take(sid: str, eid: str, shot_id: str, body: dict = Body(...)):
     """{select: idx} | {lock: bool} | {trim_in, trim_out} | {remove: idx}"""
+    movie_project = (store.get_series(sid) or {}).get("production_type") == "movie"
+    if body.get("lock"):
+        episode = _ep(sid, eid)
+        if (store.get_series(sid) or {}).get("production_type") == "movie":
+            _guard_movie_take_step(sid, eid, {"shot_ids": [shot_id]})
+            shot = store.find_shot(episode, shot_id)
+            if (shot.get("takes") or {}).get("selected") is None:
+                raise HTTPException(409, "Pick the feature-film take before approving it.")
     def apply(ep):
         sh = store.find_shot(ep, shot_id)
         t = sh["takes"]
         if "select" in body:
+            changed_selection = t.get("selected") != body["select"]
             t["selected"] = body["select"]
+            if movie_project and changed_selection:
+                t["locked"] = False
+                ep["gates"]["takes"] = False
+                ep["outputs"] = {}
         if "lock" in body:
             t["locked"] = bool(body["lock"])
         for k in ("trim_in", "trim_out"):

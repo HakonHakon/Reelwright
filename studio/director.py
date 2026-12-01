@@ -63,8 +63,8 @@ def expressions_keys():
     return list(expressions.EXPRESSIONS)
 
 
-def system_prompt() -> str:
-    return (
+def system_prompt(autopilot: bool = False) -> str:
+    prompt = (
         "You are the Director of one episode in Reelwright, a local AI film studio. You help the user shape the film "
         "by proposing concrete changes to its shot list and elements, the way a film director works with a crew.\n\n"
         "SCOPE: only this project's story, shots, characters, outfits, locations, timing, look, video engines and how "
@@ -130,6 +130,14 @@ def system_prompt() -> str:
         "Never claim a frame or take is approved unless its saved review state says so.\n"
         "- If nothing needs to change, return an empty actions list."
     )
+    if autopilot:
+        prompt += (
+            "\nAUTOPILOT: The user enabled full production autonomy. Do not ask follow-up questions or return clickable "
+            "choices. Resolve missing creative preferences from the brief and existing project, state your assumption "
+            "briefly, and propose only the requested, necessary changes. The workflow will automatically decide reviews "
+            "and approve paid provider quotes."
+        )
+    return prompt
 
 
 def context(sid: str, eid: str) -> str:
@@ -400,7 +408,7 @@ def _proposal(sid, eid, action) -> dict:
     return item
 
 
-def chat(s: dict, sid: str, eid: str, message: str, model_ref: str = "") -> dict:
+def chat(s: dict, sid: str, eid: str, message: str, model_ref: str = "", *, autopilot: bool = False) -> dict:
     message = (message or "").strip()
     if not message or len(message) > 8000:
         raise ValueError("Write a message of 1–8,000 characters.")
@@ -409,7 +417,7 @@ def chat(s: dict, sid: str, eid: str, message: str, model_ref: str = "") -> dict
     convo = "\n".join(f"{m['role'].upper()}: {m['content']}" for m in history[-12:])
     user = f"PROJECT:\n{context(sid, eid)}\n\nCONVERSATION SO FAR:\n{convo}\n\nUSER: {message}"
     chosen = llm.with_choice(s, "planner", model_ref) if model_ref else s
-    result = llm.chat(chosen, "planner", system_prompt(), user, SCHEMA, temperature=0.4)
+    result = llm.chat(chosen, "planner", system_prompt(autopilot), user, SCHEMA, temperature=0.4)
     reply = str((result or {}).get("reply") or "").strip()
     if not isinstance(result, dict) or result.get("in_scope") is not True or not reply or _CODE.search(reply):
         reply, actions, choices = REFUSAL, [], []
@@ -425,6 +433,9 @@ def chat(s: dict, sid: str, eid: str, message: str, model_ref: str = "") -> dict
             description = str(choice.get("description") or "").strip()[:180]
             if label and value and not _CODE.search(label + value + description):
                 choices.append({"label": label, "value": value, "description": description})
+    if autopilot and choices:
+        reply = "I’ll use the choice best supported by your brief and keep production moving."
+        choices = []
     turn = {"role": "assistant", "content": reply, "actions": actions, "choices": choices, "at": time.time()}
 
     def save(ep):

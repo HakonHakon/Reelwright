@@ -1432,6 +1432,7 @@ def director_chat(sid: str, eid: str, request: Request, body: dict = Body(...)):
         conn = cloud.resolve_text(s, model_ref)[0] if model_ref else llm.provider(s, "planner")
     except cloud.CloudError as exc:
         raise HTTPException(400, str(exc)) from exc
+    autopilot = bool((movie_director.refresh(sid, eid) or {}).get("autopilot_enabled")) if movie_director.is_movie(sid) else False
     plan_use = nullcontext()
     if conn == "chatgpt_plan":
         _require_loopback(request)
@@ -1440,7 +1441,7 @@ def director_chat(sid: str, eid: str, request: Request, body: dict = Body(...)):
         plan_use = chatgpt_plan.assistant_plan_use()
     try:
         with plan_use:
-            turn = director.chat(s, sid, eid, message, model_ref)
+            turn = director.chat(s, sid, eid, message, model_ref, autopilot=autopilot)
         if movie_director.is_movie(sid):
             try:
                 applied = _apply_movie_actions(sid, eid, turn.get("actions") or [])
@@ -1452,7 +1453,8 @@ def director_chat(sid: str, eid: str, request: Request, body: dict = Body(...)):
                     # A free-text note can replace the workflow's pending review question.
                     def resume_from_note(ep):
                         movie_director.dismiss_pending(ep)
-                        ep["movie_director"].update({"paused": bool(turn.get("choices")), "mode": "run",
+                        workflow = ep["movie_director"]
+                        workflow.update({"paused": bool(turn.get("choices")) and not workflow.get("autopilot_enabled"), "mode": "run",
                                                       "updated_at": store.now()})
                     store.update_episode(sid, eid, resume_from_note)
                 advance_movie_workflow(sid, eid)
@@ -1848,7 +1850,56 @@ def _movie_lock(sid: str, eid: str):
 
 def advance_movie_workflow(sid: str, eid: str) -> dict | None:
     with _movie_lock(sid, eid):
-        return _advance_movie_workflow(sid, eid)
+        state = None
+        # Keep deciding through questions created by this same advance call, including asset and
+        # assembly questions. This keeps Autopilot moving even when no browser is open to pulse it.
+        for _ in range(128):
+            state = _advance_movie_workflow(sid, eid)
+            if not state or not state.get("autopilot_enabled") or state.get("paused") or state.get("active_job"):
+                return state
+            pending = state.get("pending_question") or {}
+            automatic = _movie_autopilot_choice(pending) if pending else None
+            if not automatic:
+                return state
+            choice_id, candidate_index = automatic
+            selected = next((item for item in pending.get("choices") or [] if item.get("id") == choice_id), {})
+            body = {"question_id": pending.get("id"), "choice_id": choice_id,
+                    "candidate_index": candidate_index,
+                    "actor": "assistant", "user_text": f"Autopilot: {selected.get('label') or choice_id}."}
+            try:
+                _answer_movie_director_locked(sid, eid, body, continue_workflow=False)
+            except (ValueError, TypeError, director.Invalid, openart.OpenArtError, openart_mcp.OpenArtMCPError) as exc:
+                movie_director.chat_event(sid, eid,
+                    f"Autopilot couldn’t apply that decision yet; I’m refreshing the workflow and will retry: {str(exc)[:300]}")
+                return movie_director.refresh(sid, eid)
+        return state
+
+
+def _movie_autopilot_choice(question: dict) -> tuple[str, int | None] | None:
+    """Choose a safe, deterministic answer for a feature-film question in autopilot mode."""
+    kind = question.get("kind")
+    payload = question.get("payload") or {}
+    choices = {str(item.get("id")): item for item in question.get("choices") or []}
+    preferred = {
+        "frame_review": "use_best_frame",
+        "take_review": "use_take",
+        "character_sheet_review": "continue_photo_only",
+        "missing_character_reference": "continue_without_sheet",
+        "frame_quote": "approve_quote",
+        "take_quote": "approve_quote",
+        "provider_approval": "approve_provider",
+        "recovery": "retry",
+        "assembly_choice": "rebuild_cut",
+    }.get(str(kind))
+    if kind == "location_plate_review":
+        preferred = "use_best_plate" if payload.get("best_file") else "retry_location_plate"
+    choice_id = preferred if preferred in choices else None
+    if not choice_id:
+        choice_id = next((key for key in choices if key not in {"pause", "cancel_quote"}), None)
+    if not choice_id:
+        return None
+    index = payload.get("index") if kind == "take_review" else None
+    return choice_id, index if isinstance(index, int) else None
 
 
 def _advance_movie_workflow(sid: str, eid: str) -> dict | None:
@@ -2088,7 +2139,7 @@ def _answer_movie_director(sid: str, eid: str, body: dict) -> dict:
         return _answer_movie_director_locked(sid, eid, body)
 
 
-def _answer_movie_director_locked(sid: str, eid: str, body: dict) -> dict:
+def _answer_movie_director_locked(sid: str, eid: str, body: dict, *, continue_workflow: bool = True) -> dict:
     candidate_index = body.get("candidate_index")
     if str(body.get("choice_id") or "") == "use_best_frame":
         current = movie_director.refresh(sid, eid) or {}
@@ -2110,7 +2161,8 @@ def _answer_movie_director_locked(sid: str, eid: str, body: dict) -> dict:
             earlier = str((first_pending or {}).get("id") or "the earlier shot")
             raise ValueError(f"Review and lock {earlier} before continuing.")
     state, question = movie_director.answer(sid, eid, str(body.get("question_id") or ""),
-                                             str(body.get("choice_id") or ""), body.get("user_text"))
+                                             str(body.get("choice_id") or ""), body.get("user_text"),
+                                             actor=str(body.get("actor") or "user"))
     choice = str(body.get("choice_id") or "")
     payload = question.get("payload") or {}
     kind = question.get("kind")
@@ -2214,7 +2266,7 @@ def _answer_movie_director_locked(sid: str, eid: str, body: dict) -> dict:
         store.update_episode(sid, eid, lambda ep: ep.__setitem__("movie_director", state))
     elif kind not in {"recovery"}:
         raise ValueError("That Director choice is not supported by this workflow.")
-    if choice not in {"pause", "cancel_quote"}:
+    if continue_workflow and choice not in {"pause", "cancel_quote"}:
         state = advance_movie_workflow(sid, eid) or state
     return state
 
@@ -2259,7 +2311,7 @@ def ep_movie_director_control(sid: str, eid: str, body: dict = Body(...)):
     _ep(sid, eid)
     try:
         state = movie_director.control(sid, eid, str(body.get("action") or ""))
-        return advance_movie_workflow(sid, eid) if not state.get("paused") else state
+        return advance_movie_workflow(sid, eid) if not state.get("paused") or state.get("autopilot_enabled") else state
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
 

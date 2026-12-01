@@ -20,6 +20,7 @@ def _initial(episode: dict) -> dict:
         "status": "planning",
         "stage": "planning",
         "paused": False,
+        "autopilot_enabled": False,
         "mode": "manual",
         "pending_question": None,
         "event_ids": [],
@@ -116,7 +117,8 @@ def ask(sid: str, eid: str, question: str, choices: list[dict], *, kind: str, pa
     return pending
 
 
-def answer(sid: str, eid: str, question_id: str, choice_id: str, user_text: str | None = None) -> tuple[dict, dict]:
+def answer(sid: str, eid: str, question_id: str, choice_id: str, user_text: str | None = None,
+           actor: str = "user") -> tuple[dict, dict]:
     """Consume a current workflow choice once; callers perform its validated operation."""
     state = refresh(sid, eid)
     question = (state or {}).get("pending_question") or {}
@@ -134,7 +136,8 @@ def answer(sid: str, eid: str, question_id: str, choice_id: str, user_text: str 
             if message.get("question_id") == question_id:
                 message["answered"] = True
                 break
-        messages.append({"role": "user", "content": str(user_text or choice["label"])[:2000], "at": time.time()})
+        messages.append({"role": actor if actor in {"user", "assistant"} else "user",
+                         "content": str(user_text or choice["label"])[:2000], "at": time.time()})
         del messages[:-MAX_MESSAGES]
     store.update_episode(sid, eid, save_answer)
     return state, question
@@ -345,12 +348,17 @@ def track_job(sid: str, eid: str, job, kind: str, shot_id: str | None) -> dict |
 
 
 def control(sid: str, eid: str, action: str) -> dict:
-    if action not in {"pause", "resume"}:
-        raise ValueError("Choose pause or resume.")
+    if action not in {"pause", "resume", "autopilot_on", "autopilot_off"}:
+        raise ValueError("Choose pause, resume, or an autopilot setting.")
     state = refresh(sid, eid)
     if state is None:
         raise ValueError("This project is not a feature film.")
-    state["paused"] = action == "pause"
+    if action in {"pause", "resume"}:
+        state["paused"] = action == "pause"
+    else:
+        state["autopilot_enabled"] = action == "autopilot_on"
+        if action == "autopilot_on":
+            state["paused"] = False
     state["updated_at"] = store.now()
     store.update_episode(sid, eid, lambda ep: ep.__setitem__("movie_director", state))
     return state

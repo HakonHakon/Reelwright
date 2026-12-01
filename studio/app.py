@@ -1790,6 +1790,31 @@ def _advance_movie_workflow(sid: str, eid: str) -> dict | None:
         return None
     state = movie_director.refresh(sid, eid)
     episode = store.get_episode(sid, eid) or {}
+    # The durable pointer can be briefly stale while a worker and a chat/pulse request finish together.
+    # Reconcile it against the queue before asking a new question or scheduling another production step.
+    live_job = next((item for item in jobs.QUEUE.list()
+                     if item.get("status") in {"queued", "running"}
+                     and (item.get("params") or {}).get("sid") == sid
+                     and (item.get("params") or {}).get("eid") == eid), None)
+    if live_job and (((state or {}).get("active_job") or {}).get("id") != live_job.get("id")):
+        kind = live_job.get("kind")
+        tracked_kind = ("frames" if kind in {"frames", "refine", "frame_correction", "frame_expression"}
+                        else "takes" if kind == "takes" else "review" if kind == "vision"
+                        else "assets" if kind in {"sheet", "plates"} else "assembly" if kind == "timeline"
+                        else "planning")
+        def reconcile(ep):
+            director_state = ep.setdefault("movie_director", movie_director._initial(ep))
+            movie_director.dismiss_pending(ep)
+            director_state = ep["movie_director"]
+            director_state["active_job"] = {"id": live_job["id"], "kind": tracked_kind,
+                                             "shot_id": (live_job.get("params") or {}).get("cid")
+                                                        or (live_job.get("params") or {}).get("lid"),
+                                             "status": live_job.get("status"),
+                                             "progress": live_job.get("progress")}
+            director_state["pending_question"] = None
+            director_state["updated_at"] = store.now()
+        store.update_episode(sid, eid, reconcile)
+        state = movie_director.refresh(sid, eid)
     if not state or state.get("mode") != "run" or state.get("paused") or state.get("active_job") or state.get("pending_question"):
         return state
     if state.get("recovery"):

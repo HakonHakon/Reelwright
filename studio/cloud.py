@@ -412,7 +412,7 @@ def chat_json(s: dict, conn_id: str, system: str, user: str, schema: dict,
     if c["type"] == "anthropic":
         return _anthropic_chat(s, c, model, system, user, schema, images or [])
     if c["type"] == "codex":
-        return _codex_chat(s, c, model, system, user, schema)
+        return _codex_chat(s, c, model, system, user, schema, images or [])
     if c["type"] == "claude_code":
         return _claude_code_chat(s, c, model, system, user, schema)
     if c["type"] == "chatgpt_plan":
@@ -454,9 +454,9 @@ def _strict_schema(schema):
     return schema
 
 
-def _codex_chat(s, c, model, system, user, schema):
+def _codex_chat(s, c, model, system, user, schema, images=()):
     """One non-interactive Codex run (the ChatGPT app's CLI, the user's subscription) in an empty read-only sandbox;
-    the final message is constrained to the schema and read back from a file."""
+    the final message is constrained to the schema and read back from a file. Images go in with --image, in order."""
     import shutil, subprocess, tempfile
     exe = next((p for p in CODEX_PATHS if os.path.isfile(p)), None) or shutil.which("codex")
     if not exe:
@@ -467,8 +467,18 @@ def _codex_chat(s, c, model, system, user, schema):
             json.dump(_strict_schema(schema), f)
         prompt = (f"{system}\n\n{user}\n\nAnswer directly from the text above. Do not run commands, read files or "
                   "browse; reply only with the final JSON.")
-        cmd = [exe, "exec", "--skip-git-repo-check", "--ephemeral", "--sandbox", "read-only", "--color", "never",
-               "--output-schema", sch, "-o", out]
+        cmd = [exe, "exec"]
+        for n, p in enumerate(images, 1):          # before the other flags: --image takes several values
+            data, _mime = _image_bytes(p)
+            path = os.path.join(work, f"image_{n:02d}.png")
+            with open(path, "wb") as f:
+                f.write(data)
+            cmd += ["--image", path]
+        if images:
+            prompt = prompt.replace("Answer directly from the text above.",
+                                    "Answer directly from the text above and the attached images.")
+        cmd += ["--skip-git-repo-check", "--ephemeral", "--sandbox", "read-only", "--color", "never",
+                "--output-schema", sch, "-o", out]
         if model:
             cmd += ["-m", model]
         try:

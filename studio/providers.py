@@ -2,6 +2,7 @@
 import base64
 import mimetypes
 import os
+import re
 import time
 import uuid
 
@@ -13,6 +14,7 @@ VIDEO_MODELS = [
     {"engine": "ltx_lipsync", "id": "ltx_lipsync", "name": "LTX-2.3 lip-sync · local, mouths follow the voiced lines"},
     {"engine": "infinitetalk", "id": "infinitetalk", "name": "InfiniteTalk · local, the speaker's mouth follows the voiced lines"},
     {"engine": "wan", "id": "wan", "name": "Wan 2.2 · local, silent"},
+    {"engine": "wan_animate", "id": "wan_animate", "name": "Wan 2.2 Animate · local, copies a reference video's movement (dance)"},
     {"engine": "minimax", "id": "MiniMax-Hailuo-2.3", "name": "MiniMax Hailuo 2.3 · cloud"},
     {"engine": "minimax", "id": "MiniMax-Hailuo-2.3-Fast", "name": "MiniMax Hailuo 2.3 Fast · cloud"},
     {"engine": "minimax", "id": "MiniMax-Hailuo-02", "name": "MiniMax Hailuo 02 · cloud"},
@@ -24,22 +26,50 @@ DIALOGUE_ENGINE = "infinitetalk"
 MOTION_ENGINE = "wan"
 
 
+def is_voiceover(shot: dict, line: dict) -> bool:
+    """A line heard over the picture (narration, inner voice): nobody on screen mouths it, even when the narrator is
+    the person we see walking."""
+    return bool(line.get("voiceover") or shot.get("voiceover"))
+
+
 def on_screen_speech(shot: dict) -> bool:
-    """True when someone visible in the shot speaks one of its lines (off-screen speakers are voice-over)."""
+    """True when someone visible in the shot speaks one of its lines (off-screen speakers and voice-over lines are
+    not lip-synced)."""
     cast = {str(c.get("id") or "") for c in shot.get("characters") or []}
-    return any((d.get("line") or "").strip() and str(d.get("speaker") or "") in cast for d in shot.get("dialogue") or [])
+    return any((d.get("line") or "").strip() and str(d.get("speaker") or "") in cast and not is_voiceover(shot, d)
+               for d in shot.get("dialogue") or [])
+
+
+SINGING = re.compile(r"\b(?:sings?|singing|sung|lip[- ]?syncs?|lip[- ]?syncing|mouths? (?:the |every )?(?:words|lyrics)|"
+                     r"performs? the (?:song|verse|chorus|hook|bridge)|raps?|rapping|belts? out)\b", re.I)
+
+
+def shot_sings(shot: dict) -> bool:
+    """A performer on screen sings this shot's window of the song. An explicit `sings` flag wins; otherwise the action
+    must say so. Before, every shot with a character in a song video counted as singing, so walk, run and dance
+    shots went to the talking-head lip-sync model (driven by silence) and moved stiffly."""
+    if not shot.get("characters"):
+        return False
+    if shot.get("sings") is not None:
+        return bool(shot.get("sings"))
+    return bool(SINGING.search(shot.get("action") or ""))
+
+
+def needs_lipsync(shot: dict, lip_sync_to_song: bool = False) -> bool:
+    return on_screen_speech(shot) or (lip_sync_to_song and shot_sings(shot))
 
 
 def choose_engine(shot: dict, chosen: str, model: str = "", lip_sync_to_song: bool = False) -> tuple[str, str, str]:
     """(engine, model, reason) for one shot. A lip-sync engine is used only where a face must follow a voice
-    (on-screen dialogue, or a performer singing the uploaded song); every other shot uses a motion engine, and
-    on-screen dialogue always goes to a lip-sync engine because cloud video models cannot follow our voice files."""
+    (on-screen dialogue, or a performer singing the uploaded song); every other shot (walking, dancing, b-roll,
+    voice-over) uses a motion engine, and on-screen dialogue always goes to a lip-sync engine because cloud video
+    models cannot follow our voice files."""
     speaks = on_screen_speech(shot)
-    sings = lip_sync_to_song and bool(shot.get("characters"))
+    sings = lip_sync_to_song and shot_sings(shot)
     if chosen in LIPSYNC_ENGINES:
         if speaks or sings:
             return chosen, model, "lip-sync: a face on screen follows the " + ("voice" if speaks else "song")
-        return MOTION_ENGINE, "", "no one speaks on screen, so a motion engine replaces lip-sync"
+        return MOTION_ENGINE, "", "no one speaks or sings on screen, so a motion engine replaces lip-sync"
     if speaks:
         return DIALOGUE_ENGINE, "", "on-screen dialogue needs lip-sync to the voiced line"
     return chosen, model, "chosen video engine"
@@ -77,6 +107,18 @@ def engine_problem(s, engine):
         except openart_mcp.OpenArtMCPError as exc:
             return str(exc)
         return ""
+    if engine == "wan_animate":
+        from . import comfy
+        a = s["wan_animate"]
+        try:
+            c = comfy.Comfy(s["comfy_host"], timeout=5)
+            missing = [x for x, (node, field) in ((a["unet"], ("UNETLoader", "unet_name")),
+                                                 (a["person_detector"], ("UNETLoader", "unet_name")),
+                                                 (a["pose_model"], ("CheckpointLoaderSimple", "ckpt_name")))
+                       if x not in c.options(node, field)]
+        except Exception:
+            return ""                    # ComfyUI not reachable: the render job reports what is missing
+        return (f"Wan 2.2 Animate is not installed in ComfyUI (missing {', '.join(missing)})." if missing else "")
     if engine == "ltx_lipsync":
         from . import lipsync_engine
         if not os.path.isfile(lipsync_engine.template(s)):

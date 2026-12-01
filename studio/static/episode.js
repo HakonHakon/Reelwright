@@ -58,50 +58,121 @@ async function paintElements(host, ctx) {
 }
 
 // The Director: chat about this episode; it proposes changes, you apply them one by one (studio/director.py).
-const Director = { open: false, busy: false };
+// It opens as a side panel (a full-screen sheet on phones) that stays open while you move between stages.
+const Director = { open: false, busy: false, draft: "" };
+const DIRECTOR_FIELDS = { action: "What happens", camera: "Camera", framing: "Framing", duration_s: "Length", engine: "Video engine",
+  video_model: "Video model", video_mode: "Video mode", location_id: "Location", time_of_day: "Time of day", light: "Light", characters: "Cast",
+  image_prompt_extra: "Frame notes", motion_prompt_extra: "Motion notes", sound: "Sound", notes: "Notes", start_mode: "Starts from",
+  appearance: "Appearance", acting_notes: "Acting notes", default_outfit: "Default outfit", outfit: "Outfit" };
+const DIRECTOR_EXAMPLES = ["Make shot 3 a close-up", "Maryam wears the red dress from scene 2 on", "We are 6 seconds too long"];
+function directorTarget(ctx, a) {
+  const shots = ctx.e.shots, t = String(a.target || "");
+  if (a.type === "edit_shot" || a.type === "delete_shot") {
+    if (t === "all") return { key: "shots:all", label: "Every shot" };
+    const ids = t.split(",").map((x) => x.trim()).filter(Boolean);
+    if (ids.length > 1) return { key: `shots:${t}`, label: `${ids.length} shots`, sub: ids.join(", ") };
+    const n = shots.findIndex((sh) => sh.id === t);
+    return { key: `shot:${t}`, label: n >= 0 ? `Shot ${n + 1}` : t, sub: t, shot: shots[n] };
+  }
+  if (a.type === "replan_scene") return { key: `scene:${t}`, label: `Scene ${t}`, sub: (ctx.e.scenes || []).find((sc) => sc.id === t)?.summary };
+  if (a.type === "edit_character") return { key: `char:${t}`, label: ctx.chars[t]?.name || t, sub: "Character", entity: ctx.chars[t] };
+  if (a.type === "edit_location") return { key: `loc:${t}`, label: ctx.locs[t]?.name || t, sub: "Location", entity: ctx.locs[t] };
+  const [kind, id] = t.split(":");
+  return { key: `el:${t}`, label: (kind === "location" ? ctx.locs[id] : ctx.chars[id])?.name || id || t, sub: kind === "location" ? "Location" : "Character" };
+}
+function directorValue(ctx, field, v) {
+  if (v == null || v === "") return "";
+  if (field === "duration_s") return `${Number(v) || v}s`;
+  if (field === "location_id") return ctx.locs[v]?.name || String(v);
+  if (Array.isArray(v)) return v.map((x) => ctx.chars[x?.id || x]?.name || x?.id || x).join(", ");
+  return typeof v === "object" ? "" : String(v);
+}
+function directorChange(ctx, a, target) {
+  const field = a.field || "", label = a.type === "delete_shot" ? "Delete this shot" : a.type === "replan_scene" ? "Re-plan the scene"
+    : a.type === "lock_element" ? "Lock" : a.type === "unlock_element" ? "Unlock" : DIRECTOR_FIELDS[field] || field || a.type;
+  const before = target.shot ? directorValue(ctx, field, target.shot[field]) : target.entity && field ? directorValue(ctx, field, target.entity[field]) : "";
+  const after = a.type === "delete_shot" || a.type.endsWith("_element") ? "" : directorValue(ctx, field, a.value);
+  const long = after.length > 140 || before.length > 140;
+  const short = !long && after && before;
+  const state = a.status === "applied" ? `<span class="dir-state ok">${ic("check")} Applied</span>`
+    : a.status === "invalid" ? `<span class="dir-state">Can’t apply</span>`
+    : `<button type="button" class="dir-apply" data-apply="${esc(a.id)}">Apply</button>`;
+  return `<li class="dir-change ${a.status === "proposed" ? "" : "done"}">
+    <div class="dir-change-head"><span class="dir-field">${esc(label)}</span>${state}</div>
+    ${short ? `<p class="dir-inline"><s>${esc(before)}</s> ${ic("chev")} <b>${esc(after)}</b></p>`
+      : `${before && a.status === "proposed" ? `<details class="dir-before"><summary>Now</summary><p>${esc(before)}</p></details>` : ""}
+         ${after ? `<p class="dir-after ${long ? "clamp" : ""}">${esc(after)}</p>${long ? `<button type="button" class="link dir-more">More</button>` : ""}` : ""}`}
+    ${a.reason ? `<p class="dir-reason">${esc(a.reason)}</p>` : ""}</li>`;
+}
 async function paintDirector(host, ctx) {
   if (!host) return;
+  document.body.classList.toggle("director-open", Director.open);
   if (!Director.open) { host.innerHTML = ""; return; }
   let messages = [];
   try { messages = (await GET(`${ctx.base}/director`)).messages; } catch (error) { toast(String(error.message || error), true); }
-  const card = (a) => `<div class="row small dir-action" style="border:1px solid var(--line,#ddd);border-radius:8px;padding:6px 8px;margin:4px 0">
-      <span class="grow"><b>${esc(a.summary || a.type)}</b>${a.reason ? `<br><span class="muted">${esc(a.reason)}</span>` : ""}
-      ${a.value && a.type !== "delete_shot" ? `<details><summary class="muted">value</summary><div style="white-space:pre-wrap">${esc(a.value)}</div></details>` : ""}</span>
-      ${a.status === "applied" ? `<span class="chip good">applied</span>` : a.status === "invalid" ? `<span class="chip">not applicable</span>`
-        : `<button class="primary small" data-apply="${esc(a.id)}">Apply</button>`}</div>`;
-  const msg = (m) => `<div class="assistant-message ${m.role === "user" ? "user" : "bot"}"><b>${m.role === "user" ? "You" : "Director"}</b>
-      <div>${esc(m.content).replace(/\n/g, "<br>")}</div>${(m.actions || []).map(card).join("")}</div>`;
   const pending = messages.flatMap((m) => (m.actions || []).filter((a) => a.status === "proposed"));
-  host.innerHTML = `<section class="card">
-    <div class="row"><h3 class="grow" style="margin:0">🎬 Director</h3>
-      ${pending.length > 1 ? `<button class="small" id="dir-apply-all">Apply all ${pending.length}</button>` : ""}
-      ${messages.length ? `<button class="small link" id="dir-clear">Clear chat</button>` : ""}</div>
-    <p class="muted small" style="margin:.2em 0 .6em">Ask for changes in your own words: “make shot 3 a close-up”, “Maryam wears the red dress from scene 2 on”, “we are 6 seconds too long”.
-      The Director proposes; nothing changes until you apply it. It never spends credits.</p>
-    <div class="assistant-thread" id="dir-thread" style="max-height:340px">${messages.map(msg).join("") || `<span class="muted small">No messages yet.</span>`}</div>
-    <div class="row" style="margin-top:6px"><textarea id="dir-input" rows="2" class="grow" maxlength="8000" placeholder="Tell the Director what to change…"></textarea>
-      <button class="primary" id="dir-send" ${Director.busy ? "disabled" : ""}>${Director.busy ? "Thinking…" : "Send"}</button></div></section>`;
-  const thread = $("#dir-thread", host); thread.scrollTop = thread.scrollHeight;
+  const reply = (m) => {
+    const groups = new Map();
+    for (const a of m.actions || []) {
+      const t = directorTarget(ctx, a);
+      if (!groups.has(t.key)) groups.set(t.key, { t, items: [] });
+      groups.get(t.key).items.push(a);
+    }
+    return `<div class="dir-msg bot"><p>${esc(m.content).replace(/\n/g, "<br>")}</p>${[...groups.values()].map(({ t, items }) => {
+      const open = items.filter((a) => a.status === "proposed");
+      return `<section class="dir-group"><header><div><b>${esc(t.label)}</b>${t.sub ? `<span>${esc(t.sub)}</span>` : ""}</div>
+        ${open.length > 1 ? `<button type="button" class="dir-apply" data-apply-group="${esc(open.map((a) => a.id).join(","))}">Apply ${open.length}</button>` : ""}</header>
+        <ul>${items.map((a) => directorChange(ctx, a, t)).join("")}</ul></section>`;
+    }).join("")}</div>`;
+  };
+  const thread = messages.map((m) => m.role === "user" ? `<div class="dir-msg user"><p>${esc(m.content).replace(/\n/g, "<br>")}</p></div>` : reply(m)).join("");
+  host.innerHTML = `<aside class="director-sheet" role="dialog" aria-label="Director" aria-modal="false">
+    <header class="dir-head"><div><h2>Director</h2><p>Proposes changes to this episode. Nothing changes until you apply it, and it never spends credits.</p></div>
+      ${messages.length ? `<button type="button" class="link" id="dir-clear">Clear</button>` : ""}
+      <button type="button" class="icon-btn" id="dir-close" aria-label="Close the Director">${ic("x")}</button></header>
+    <div class="dir-thread" id="dir-thread">${thread || `<div class="dir-empty"><b>Ask for a change in your own words</b>
+        <div class="dir-examples">${DIRECTOR_EXAMPLES.map((x) => `<button type="button" class="dir-example">${esc(x)}</button>`).join("")}</div></div>`}
+      ${Director.busy ? `<div class="dir-msg bot dir-thinking"><p>Thinking about it…</p></div>` : ""}</div>
+    ${pending.length > 1 ? `<div class="dir-applybar"><span>${pending.length} changes waiting</span><button type="button" class="primary" id="dir-apply-all">Apply all ${pending.length}</button></div>` : ""}
+    <form class="dir-compose" id="dir-form"><label class="sr-only" for="dir-input">Message the Director</label>
+      <textarea id="dir-input" rows="1" maxlength="8000" placeholder="Tell the Director what to change…" ${Director.busy ? "disabled" : ""}>${esc(Director.draft)}</textarea>
+      <button type="submit" class="primary" id="dir-send" ${Director.busy ? "disabled" : ""}>${Director.busy ? "Thinking…" : "Send"}</button></form></aside>`;
+  const threadEl = $("#dir-thread", host); threadEl.scrollTop = threadEl.scrollHeight;
+  const input = $("#dir-input", host);
+  const fit = () => { input.style.height = "auto"; input.style.height = `${Math.min(input.scrollHeight, 160)}px`; };
+  fit(); input.oninput = () => { Director.draft = input.value; fit(); };
   const applyOne = async (id) => {
     try { const r = await POST(`${ctx.base}/director/apply`, { id }); if (r.job) toast("Re-planning in the background (Activity)."); return true; }
     catch (error) { toast(String(error.message || error), true); return false; }
   };
-  const after = () => { if (typeof route === "function") route(); };
-  host.querySelectorAll("[data-apply]").forEach((b) => b.onclick = async () => { b.disabled = true; if (await applyOne(b.dataset.apply)) after(); else b.disabled = false; });
+  const applyMany = async (button, ids) => {
+    button.disabled = true; button.textContent = "Applying…";
+    for (const id of ids) if (!await applyOne(id)) break;
+    if (typeof route === "function") route();
+  };
+  host.querySelectorAll("[data-apply]").forEach((b) => b.onclick = () => applyMany(b, [b.dataset.apply]));
+  host.querySelectorAll("[data-apply-group]").forEach((b) => b.onclick = () => applyMany(b, b.dataset.applyGroup.split(",")));
   const all = $("#dir-apply-all", host);
-  if (all) all.onclick = async () => { all.disabled = true; for (const a of pending) await applyOne(a.id); after(); };
+  if (all) all.onclick = () => applyMany(all, pending.map((a) => a.id));
+  host.querySelectorAll(".dir-more").forEach((b) => b.onclick = () => { const p = b.previousElementSibling; p.classList.toggle("clamp"); b.textContent = p.classList.contains("clamp") ? "More" : "Less"; });
+  host.querySelectorAll(".dir-example").forEach((b) => b.onclick = () => { input.value = Director.draft = b.textContent; fit(); input.focus(); });
   const clear = $("#dir-clear", host);
-  if (clear) clear.onclick = async () => { await POST(`${ctx.base}/director/clear`, {}); paintDirector(host, ctx); };
-  const send = async () => {
-    const input = $("#dir-input", host), text = input.value.trim();
+  if (clear) clear.onclick = async () => { if (await ask("Clear this conversation? Changes you already applied stay.", "Clear")) { await POST(`${ctx.base}/director/clear`, {}); paintDirector(host, ctx); } };
+  const close = () => { Director.open = false; paintDirector(host, ctx); const t = $("#director-toggle"); if (t) { t.classList.remove("on"); t.setAttribute("aria-expanded", "false"); t.focus(); } };
+  $("#dir-close", host).onclick = close;
+  host.querySelector(".director-sheet").onkeydown = (e) => { if (e.key === "Escape") { e.stopPropagation(); close(); } };
+  const send = async (e) => {
+    e?.preventDefault();
+    const text = input.value.trim();
     if (!text || Director.busy) return;
-    Director.busy = true; paintDirector(host, ctx);
+    Director.busy = true; Director.draft = ""; paintDirector(host, ctx);
     try { await POST(`${ctx.base}/director/chat`, { message: text }); }
-    catch (error) { toast(String(error.message || error), true); }
+    catch (error) { Director.draft = text; toast(String(error.message || error), true); }
     Director.busy = false; paintDirector(host, ctx);
   };
-  $("#dir-send", host).onclick = send;
-  $("#dir-input", host).onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } };
+  $("#dir-form", host).onsubmit = send;
+  input.onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing && !matchMedia("(pointer: coarse)").matches) send(e); };
+  if (!messages.length && !Director.busy) input.focus({ preventScroll: true });
 }
 
 async function viewEpisode(view, sid, eid, tab) {
@@ -116,7 +187,7 @@ async function viewEpisode(view, sid, eid, tab) {
     $("#ep-head").innerHTML = `
     <div class="page-head"><div class="grow"><h1>${esc(e.title)}</h1>
       <div class="row sub"><span class="chip">${e.shots.length} shots</span><span class="chip">runtime ${fmtSec(e._runtime)}</span><span class="chip">est. render ${fmtSec(e._estimate_s)} at ${e._settings.takes_per_shot} takes/shot</span><span class="chip ${nDone === 6 ? "good" : "accent"}">${nDone}/6 stages done</span></div></div>
-      <button id="director-toggle" class="${Director.open ? "primary" : ""}" aria-expanded="${Director.open}">🎬 Director</button></div>
+      <button id="director-toggle" class="director-toggle ${Director.open ? "on" : ""}" aria-expanded="${Director.open}" aria-controls="director-panel">${ic("clapper")} Director</button></div>
     ${planNotices(e)}
     ${ELEMENT_TABS.includes(tab) ? `<div id="ep-elements">${ELEMENTS_HTML[ctx.eid] ?? ELEMENTS_PLACEHOLDER}</div>` : ""}
     <nav class="tabs" aria-label="Episode stages">${TABS.map(([k, label, gate, short], i) => `<a href="#/s/${sid}/e/${eid}/${k}" class="${k === tab ? "on" : ""} ${done[k] ? "done" : ""}" ${k === tab ? 'aria-current="page"' : ""}><span class="n">${done[k] ? ic("check") : i + 1}</span><span class="tl">${label.replace(/^\d+\.\s*/, "")}</span><span class="ts">${short}</span>${gate && g[gate] ? `<span class="gate chip good">approved</span>` : ""}</a>`).join("")}</nav>
@@ -568,6 +639,7 @@ async function tabShots(el, ctx) {
             ${f("Camera", cameraField(sh, i))}
             ${f("Location", known("location_id", i, sh.location_id, locIds, locIds.map((l) => ctx.locs[l]?.name || l)))}
             ${f("Time of day", known("time_of_day", i, sh.time_of_day || todValues(sh)[0], todValues(sh)))}
+            ${f("Light", `<input data-i="${i}" data-f="light" value="${esc(sh.light || "")}" placeholder="the scene's light and mood, e.g. golden sunset glow">`)}
             ${f("Characters", castEditor(sh, i), "span2")}
             ${f("Action", `<textarea data-i="${i}" data-f="action" data-entity-mentions rows="3" placeholder="Use @ to mention a project character or location">${esc(sh.action)}</textarea>`, "span2 tall")}
             ${f("Dialogue", dlgEditor(sh, i), "span2")}
@@ -874,6 +946,7 @@ function framesStatus(ctx) {
 }
 
 async function tabFrames(el, ctx) {
+  await loadExpressions(); wireExpressions(el, ctx);
   const shots = ctx.e.shots;
   let activeShotId = shots[0]?.id || "";
   let composerDirty = false;
@@ -1156,7 +1229,8 @@ async function tabFrames(el, ctx) {
       return;
     }
     if (foldClick(ev, el, ctx, "frames", $("#frames-list", el), frameCard)) return;
-    const t = ev.target.closest("[data-pick], [data-zoom], [data-gate], [data-lock], [data-clearend], [data-render], [data-qwenface], [data-refine], [data-asend]") || ev.target, ds = t.dataset;
+    const t = ev.target.closest("[data-pick], [data-zoom], [data-gate], [data-lock], [data-clearend], [data-render], [data-qwenface], [data-refine], [data-asend], [data-sentprompt]") || ev.target, ds = t.dataset;
+    if (ds.sentprompt != null && ds.shot) { const s = shots.find((x) => x.id === ds.shot); if (s) showSentPrompt(s, +ds.sentprompt); return; }
     if (composerDirty && t.matches("[data-pick], [data-rm], [data-gate], [data-lock], [data-clearend], [data-render], [data-qwenface], [data-refine], [data-asend]")) await saveComposer();
     if (ds.zoom) zoom(ds.zoom);
     if (t.classList.contains("shot-desc")) t.classList.toggle("open");
@@ -1210,6 +1284,46 @@ function isOpenArtImageFrameSource(source) {
   return String(source || "").startsWith("openart_cli_image:") || String(source || "").startsWith("openart_mcp_image:");
 }
 
+// ── Facial expressions forced per character (frames: Qwen edit; takes: prompt + negative) ──
+let EXPRESSIONS = null;
+async function loadExpressions() {
+  if (!EXPRESSIONS) EXPRESSIONS = await GET("/api/expressions").catch(() => ({ expressions: [], strengths: [] }));
+  return EXPRESSIONS;
+}
+function expressionRow(ctx, sh, withApply) {
+  const cast = sh.characters || [];
+  if (!cast.length || !EXPRESSIONS) return "";
+  const opts = (cur) => `<option value="">auto (from the story)</option>` + EXPRESSIONS.expressions.map((x) =>
+    `<option value="${esc(x.id)}" ${cur === x.id ? "selected" : ""}>${esc(x.label)}</option>`).join("");
+  const str = (cur) => EXPRESSIONS.strengths.map((x) => `<option value="${x}" ${(cur || "clear") === x ? "selected" : ""}>${x}</option>`).join("");
+  return `<div class="row small expr-row" style="margin:4px 0;gap:6px;flex-wrap:wrap">Face:
+    ${cast.map((c) => `<span class="row" style="gap:4px"><b>${esc(charName(ctx, c.id))}</b>
+      <select data-expr-shot="${esc(sh.id)}" data-expr-char="${esc(c.id)}" aria-label="Expression for ${esc(charName(ctx, c.id))}">${opts(c.expression)}</select>
+      <select data-expr-shot="${esc(sh.id)}" data-expr-char="${esc(c.id)}" data-expr-strength="1" aria-label="Strength" ${c.expression ? "" : "disabled"}>${str(c.expression_strength)}</select></span>`).join("")}
+    ${withApply && cast.some((c) => c.expression) && sh.frame.selected != null ? `<button data-expr-apply="${esc(sh.id)}" title="Edit the selected frame so the faces show the chosen expressions">Apply to frame</button>` : ""}</div>`;
+}
+function wireExpressions(el, ctx) {
+  el._exprCtx = ctx;
+  if (el._exprWired) return;
+  el._exprWired = true;
+  el.addEventListener("change", async (ev) => {
+    const t = ev.target, x = el._exprCtx;
+    if (!t.dataset.exprShot) return;
+    const row = t.closest(".expr-row");
+    const pick = row.querySelector(`select[data-expr-char="${t.dataset.exprChar}"]:not([data-expr-strength])`);
+    const strength = row.querySelector(`select[data-expr-char="${t.dataset.exprChar}"][data-expr-strength]`);
+    try {
+      await POST(`${x.base}/shots/${t.dataset.exprShot}/expression`, { character: t.dataset.exprChar, expression: pick.value, strength: strength.value });
+      toast(pick.value ? "Expression set. New frames and takes use it; Apply to frame changes the current frame." : "Expression back to auto.");
+      reload();
+    } catch (err) { toast(String(err.message || err), true); }
+  });
+  el.addEventListener("click", (ev) => {
+    const id = ev.target.dataset?.exprApply;
+    if (id) startJob(`${el._exprCtx.base}/shots/${id}/frame_expression`, {});
+  });
+}
+
 function frameCard(ctx, sh) {
   const who = (sh.characters || []).map((c) => esc(charName(ctx, c.id) + (c.position ? ` (${c.position})` : ""))).join(", ");
   const cands = sh.frame.candidates || [];
@@ -1227,6 +1341,7 @@ function frameCard(ctx, sh) {
       <button data-lock="${sh.frame.locked ? 0 : 1}" data-shot="${sh.id}">${sh.frame.locked ? "Unlock" : "Lock"}</button></div>
     <div class="muted small shot-desc" title="Click to show all">${esc(sh.action)}${(sh.dialogue || []).length ? " · " + sh.dialogue.map((d) => esc(charName(ctx, d.speaker) + ": " + d.line)).join(" / ") : ""}</div>
     ${chained ? `<p class="muted">Chained: this shot starts from the last frame of ${esc("the previous shot's")} selected take (made at the Takes stage).</p>` : ""}
+    ${expressionRow(ctx, sh, true)}
     <details class="frame-opts"><summary>Prompt, end frame &amp; refine${sh.end_frame ? " · end frame set" : ""}</summary>
       ${sh.first_frame ? `<p class="muted small">This prompt is compiled from the opening-frame blocking in Shot list. Later actions and portrait poses do not set the opening positions.</p>` : ""}
       <pre class="prompt">${esc(sh._image_prompt)}</pre>
@@ -1240,12 +1355,72 @@ function frameCard(ctx, sh) {
       <div class="meta"><span class="code">${esc(sh.id)}/${String.fromCharCode(65 + k)}</span>${sh.frame.selected === k ? `<span class="pick">picked</span>` : ""}<span>${sourceLabel(c.source)}${c.plate ? ", on location plate" : ""}</span> ${checkChip(c)}</div>
       <div class="acts">${sh.frame.selected === k ? ""  : `<button data-pick="${k}" data-shot="${sh.id}">Pick this</button>`}
         ${(sh.characters || []).length === 1 ? `<button data-qwenface="${k}" data-shot="${sh.id}" title="Correct this single character using the uploaded portrait">Correct face</button>` : ""}
+        <button data-sentprompt="${k}" data-shot="${sh.id}" title="The exact prompt, negative prompt, model, seed and references that made this image">Prompt</button>
         <details class="cand-more"><summary aria-label="More actions for ${esc(sh.id)}/${String.fromCharCode(65 + k)}">More</summary><div class="cand-pop">
           ${c.composition ? `<button data-zoom="${media(c.composition)}">View composition before identity</button>` : ""}
           <button data-refine="flux_lora" data-idx="${k}" data-shot="${sh.id}" title="img2img with the character LoRA">Refine with Flux + LoRA</button>
           <button data-refine="zimage" data-idx="${k}" data-shot="${sh.id}" title="img2img to match style">Refine with Z-Image</button>
           <button data-asend="${esc(c.file)}" data-shot="${sh.id}">Use as end frame</button></div></details>
         <button class="danger" data-rm="${k}" data-shot="${sh.id}" aria-label="Delete candidate ${String.fromCharCode(65 + k)}" title="Delete">✕</button></div></div>`).join("") || `<p class="muted" style="padding:20px">No candidates yet.</p>`}</div></div></div>`;
+}
+
+// The exact model call(s) behind one frame candidate, as recorded at generation time (cand.sent), or what an older
+// candidate kept (its prompt, seed, LoRAs, references) with a note that the full call was not recorded.
+const SENT_NOT_PROMPTED = { upload: "an uploaded photo", chain: "the last frame of the previous shot's take", reuse: "a copy of the scene master's frame" };
+function sentPromptStages(c) {
+  if (c.sent?.stages?.length) return { exact: true, stages: c.sent.stages };
+  if (!c.prompt && !(c.identity_prompts || []).length) return { exact: false, stages: [] };
+  const stages = [{ label: c.identity_prompts?.length ? "Step 1: composition" : "", engine: c.source, positive: c.prompt || "",
+    negative: "", models: [], loras: c.loras || [], input_images: c.refs || [], ref_labels: c.ref_labels || [],
+    settings: { seed: c.seed, ...(c.image_options || {}) } }];
+  (c.identity_prompts || []).forEach((p, i) => stages.push({ label: `Qwen edit pass ${i + 1}`, engine: "qwen_edit", positive: p, settings: {} }));
+  return { exact: false, stages };
+}
+function sentPromptText(sh, letter, c, info) {
+  const lines = [`${sh.id}/${letter} - ${c.file}`];
+  info.stages.forEach((st, i) => {
+    if (info.stages.length > 1 || st.label) lines.push("", `## ${st.label || `Call ${i + 1}`}`);
+    lines.push("", "PROMPT:", st.positive || "(none recorded)");
+    if (st.negative) lines.push("", "NEGATIVE:", st.negative);
+    const meta = [["Engine", st.engine], ["Model", (st.models || []).join(", ")],
+      ["LoRAs", (st.loras || []).map((l) => `${l.name} @${l.strength}`).join(", ")],
+      ...Object.entries(st.settings || {}).filter(([, v]) => v != null && v !== "").map(([k, v]) => [k, typeof v === "object" ? JSON.stringify(v) : v]),
+      ["References", (st.ref_labels?.length ? st.ref_labels : st.input_images || []).join("; ")]].filter(([, v]) => v !== undefined && v !== "");
+    if (meta.length) lines.push("", ...meta.map(([k, v]) => `${k}: ${v}`));
+  });
+  if (c.batch_index != null) lines.push("", `Batch index: ${c.batch_index} (image ${c.batch_index + 1} of the batch made with this seed)`);
+  return lines.join("\n");
+}
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); return true; } catch { /* not a secure origin (LAN address): fall back */ }
+  const area = document.createElement("textarea"); area.value = text; area.style.position = "fixed"; area.style.opacity = "0";
+  document.body.appendChild(area); area.select(); let ok = false; try { ok = document.execCommand("copy"); } catch { ok = false; } area.remove(); return ok;
+}
+function showSentPrompt(sh, k) {
+  const c = (sh.frame.candidates || [])[k]; if (!c) return;
+  const letter = String.fromCharCode(65 + k), info = sentPromptStages(c);
+  const kv = (label, value) => value === undefined || value === null || value === "" ? "" : `<dt>${esc(label)}</dt><dd>${esc(String(value))}</dd>`;
+  const stageHtml = info.stages.map((st, i) => {
+    const settings = Object.entries(st.settings || {}).filter(([, v]) => v != null && v !== "").map(([key, v]) => kv(key.replace(/_/g, " "), typeof v === "object" ? JSON.stringify(v) : v)).join("");
+    const refs = st.ref_labels?.length ? st.ref_labels : st.input_images || [];
+    return `<section class="sent-stage">${info.stages.length > 1 || st.label ? `<h4>${esc(st.label || `Call ${i + 1}`)}</h4>` : ""}
+      <div class="row sent-h"><b>Prompt</b><span class="grow"></span><button class="link" data-copystage="${i}">Copy prompt</button></div>
+      <pre class="prompt">${esc(st.positive || "(none recorded)")}</pre>
+      ${st.negative ? `<div class="sent-h"><b>Negative prompt</b></div><pre class="prompt">${esc(st.negative)}</pre>` : ""}
+      <dl class="sent-meta">${kv("engine", st.engine)}${kv("model", (st.models || []).join(", "))}${kv("LoRAs", (st.loras || []).map((l) => `${l.name} @${l.strength}`).join(", "))}${settings}${kv("references", refs.join("\n"))}</dl></section>`;
+  }).join("");
+  const why = info.exact ? `<p class="muted small">Exactly what was sent to the model${info.stages.length > 1 ? "s, call by call" : ""}${c.sent.recorded ? `, recorded ${esc(c.sent.recorded.replace("T", " ").slice(0, 16))}` : ""}.</p>`
+    : info.stages.length ? `<p class="notice small">This frame was made before full prompts were recorded. Shown is the prompt the studio kept for it; the negative prompt, model and sampler settings were not saved.</p>`
+    : `<p class="notice small">No prompt was recorded for this frame${SENT_NOT_PROMPTED[c.source] ? `: it is ${SENT_NOT_PROMPTED[c.source]}` : ` (source: ${esc(sourceLabel(c.source))})`}.${c.from || c.source_frame ? ` Made from ${esc(c.from || c.source_frame)}.` : ""}</p>`;
+  const full = sentPromptText(sh, letter, c, info);
+  modal(`<div class="sent-prompt"><div class="row"><h3 class="grow" style="margin:0">${esc(sh.id)}/${letter} prompt</h3>
+      ${info.stages.length ? `<button id="sent-copy-all" class="primary">Copy all</button>` : ""}<button id="sent-close">Close</button></div>
+    <div class="row small muted" style="margin:6px 0">${esc(sourceLabel(c.source))}${c.seed != null ? ` · seed ${esc(String(c.seed))}` : ""}${c.batch_index != null ? ` · batch image ${c.batch_index + 1}` : ""}</div>
+    ${why}${stageHtml}</div>`);
+  const body = $("#modal-body");
+  $("#sent-close").onclick = closeModal;
+  if ($("#sent-copy-all")) $("#sent-copy-all").onclick = async () => toast(await copyText(full) ? "Prompt details copied." : "Could not copy; select the text instead.", false);
+  body.querySelectorAll("[data-copystage]").forEach((b) => { b.onclick = async () => toast(await copyText(info.stages[+b.dataset.copystage].positive || "") ? "Prompt copied." : "Could not copy; select the text instead."); });
 }
 
 // ── 4. Animatic ─────────────────────────────────────────────────────────
@@ -1317,19 +1492,21 @@ async function tabAnimatic(el, ctx) {
 }
 
 // ── 5. Takes ────────────────────────────────────────────────────────────
-// The takes editor starts folded. Opening or closing it is remembered on this device.
+// The takes editor starts folded until the Takes stage is approved. After approval, opening or closing it is remembered on this device.
 const EDITOR_OPEN_KEY = "reelwright.takesEditorOpen";
 let editorOpen = (() => { try { return localStorage.getItem(EDITOR_OPEN_KEY) === "1"; } catch { return false; } })();
 async function tabTakes(el, ctx) {
   const shots = ctx.e.shots;
   const spf = ctx.e.stats?.spf || {};
   const models = await GET("/api/models");
+  ctx.motionLib = await GET("/api/motion_library").catch(() => []);
+  await loadExpressions(); wireExpressions(el, ctx);
   el.innerHTML = `
     ${(() => { const n = ctx.e.shots.filter((s) => s.takes?.openart_pending?.history_id).length; return n ? `<div class="notice row"><span class="grow">⚠ ${pl(n, "paid OpenArt video")} from an interrupted render ${n === 1 ? "was" : "were"} never downloaded. Collecting ${n === 1 ? "it" : "them"} spends no credits.</span><button class="primary" id="oa-resume">Collect</button></div>` : ""; })()}
     ${ctx.e.reference_rebuild?.source ? `<div class="card"><div class="row"><b class="grow">Reference film</b><button class="primary" id="reference-render">Resume reference render</button><button id="reference-activity">Show queue</button></div><p class="muted small">Recreate the reference performance with this project's characters. Completed shots are kept; dialogue and timing follow the original. ${ctx.e.reference_rebuild.shots_done || 0}/${ctx.e.shots.length} shots saved · ${esc(ctx.e.reference_rebuild.status || "ready")}</p></div>` : !ctx.e.gates.frames ? `<div class="notice">First frames aren't approved yet. Shots without a selected frame are skipped.</div>` : ""}
     <div id="take-history"></div>
     <div id="claude-overall">${claudeOverall(ctx.e)}</div>
-    <details class="take-editor-panel" ${editorOpen ? "open" : ""}><summary>Takes editor</summary><div id="take-timeline"></div></details>
+    <details class="take-editor-panel" ${ctx.e.gates?.takes && editorOpen ? "open" : ""}><summary>Takes editor</summary><div id="take-timeline"></div></details>
     <details class="take-library-panel" open><summary>Take library &amp; batch generation</summary>
     <div class="card row">
       <label class="row" style="margin:0">takes per shot <input id="ntakes" type="number" min="1" max="8" value="${ctx.e._settings.takes_per_shot}" style="width:60px"></label>
@@ -1360,7 +1537,23 @@ async function tabTakes(el, ctx) {
     const del = $("#delete-checked", el); del.disabled = !count; del.textContent = count ? `Delete checked (${count})` : "Delete checked";
   };
   $("#chk-all", el).onchange = (ev) => { boxes().forEach((b) => { b.checked = ev.target.checked; }); refreshChecks(); };
-  el.addEventListener("change", (ev) => { if (ev.target.matches("input[data-chk]")) { refreshChecks(); estimateTakeCosts(); } });
+  el.addEventListener("change", async (ev) => {
+    if (ev.target.matches("input[data-chk]")) { refreshChecks(); estimateTakeCosts(); }
+    const preset = ev.target.dataset.motionPreset;
+    if (preset) {
+      const fd = new FormData(); fd.append("preset", ev.target.value);
+      try { await FORM(`${ctx.base}/shots/${preset}/motion_ref`, fd); toast(ev.target.value ? "Motion set: this shot renders with Wan 2.2 Animate." : "Motion removed."); reload(); }
+      catch (err) { toast(String(err.message || err), true); }
+      return;
+    }
+    const up = ev.target.dataset.upmotion;
+    if (up && ev.target.files[0]) {
+      const fd = new FormData(); fd.append("file", ev.target.files[0]);
+      try { await FORM(`${ctx.base}/shots/${up}/motion_ref`, fd); toast("Motion reference set. Render this shot with Wan 2.2 Animate."); reload(); }
+      catch (err) { toast(String(err.message || err), true); }
+      ev.target.value = "";
+    }
+  });
   // Delete takes of the ticked shots, or of all shots. Locked shots are skipped. Only the lists change: the files stay on disk.
   const deleteTakes = async (ids) => {
     const items = {}; let takes = 0, locked = 0;
@@ -1459,7 +1652,7 @@ async function tabTakes(el, ctx) {
   const history = $("#take-timeline .edit-results", el); if (history) $("#take-history", el).appendChild(history);
   const panel = $(".take-editor-panel", el);
   // The editor measures its own size, so redraw it once it is shown.
-  panel.ontoggle = () => { editorOpen = panel.open; try { localStorage.setItem(EDITOR_OPEN_KEY, editorOpen ? "1" : "0"); } catch { /* private mode */ } if (panel.open) requestAnimationFrame(() => editor.draw()); };
+  panel.ontoggle = () => { if (ctx.e.gates?.takes) { editorOpen = panel.open; try { localStorage.setItem(EDITOR_OPEN_KEY, editorOpen ? "1" : "0"); } catch { /* private mode */ } } if (panel.open) requestAnimationFrame(() => editor.draw()); };
   const openEditor = () => { if (!panel.open) panel.open = true; };
   const oaResume = $("#oa-resume", el);
   if (oaResume) oaResume.onclick = async () => {
@@ -1515,6 +1708,16 @@ async function tabTakes(el, ctx) {
     if (ds.more && ds.shot) submitTakeBatch({ shot_ids: [ds.shot], takes: n(), force: true, ...modelChoice() });
     if (ds.face != null && ds.shot) startJob(`${ctx.base}/shots/${ds.shot}/face_correction`, { index: +ds.face, model: $(`#face-${ds.shot}`).value });
     if (ds.next && ds.shot) { await POST(`${ctx.base}/shots/${ds.shot}/next_from_last`); toast("Next shot's first frame set from this take."); reload(); }
+    if (ds.motionStarter) { startJob("/api/motion_library/starter", {}); toast("Rendering about 19 basic moves locally (Activity panel)."); }
+    if (ds.motionSave != null && ds.shot) {
+      const name = prompt("Name for this move in the motion library:", `${ds.shot} take ${+ds.motionSave + 1}`);
+      if (name) {
+        const tags = prompt("Tags (comma separated, e.g. walk, dance, talk, gesture, sit, turn):", "") ?? "";
+        await POST("/api/motion_library/from_take", { sid: ctx.sid, eid: ctx.eid, shot_id: ds.shot, index: +ds.motionSave, name, tags });
+        toast("Saved to the motion library."); reload();
+      }
+    }
+    if (ds.motionClear) { const fd = new FormData(); fd.append("clear", "1"); await FORM(`${ctx.base}/shots/${ds.motionClear}/motion_ref`, fd); toast("Motion reference removed."); reload(); }
     if (ds.trim && ds.shot) { await POST(`${ctx.base}/shots/${ds.shot}/take`, { trim_in: parseFloat($(`#ti-${ds.shot}`).value) || 0, trim_out: parseFloat($(`#to-${ds.shot}`).value) || 0 }); App.dirty = false; toast("Trim saved."); }
   };
   // Takes queued for Claude chat finish outside any Studio job, so poll while some are waiting. Poll quickly
@@ -1583,7 +1786,19 @@ function takeCard(ctx, sh) {
         <label for="face-${sh.id}" style="margin:6px 8px 2px">Face correction model</label>
         <select id="face-${sh.id}" style="margin:0 8px 6px;width:calc(100% - 16px)" aria-label="Face correction model"><option value="qwen_identity" ${ctx.e._settings.face_model === "qwen_identity" ? "selected" : ""}>Qwen Image Edit · every frame</option><option value="minimax_identity" ${ctx.e._settings.face_model === "minimax_identity" ? "selected" : ""}>Match character references · MiniMax H3</option><option value="keep" ${ctx.e._settings.face_model === "keep" ? "selected" : ""}>KEEP (main face, temporal)</option><option value="codeformer" ${ctx.e._settings.face_model === "codeformer" ? "selected" : ""}>CodeFormer (all faces)</option></select>
         <button data-next="1" data-shot="${sh.id}" title="Extract the last frame of the selected take as the next shot's first frame">Last frame → next shot's first frame</button></div></details></div>
+    ${expressionRow(ctx, sh, false)}
     <details><summary>motion prompt</summary><pre class="prompt">${esc(sh._motion_prompt)}</pre></details>
+    <div class="row small motion-ref" style="margin:4px 0">Motion <span class="muted">(Wan Animate copies it)</span>:
+      <select data-motion-preset="${esc(sh.id)}" aria-label="Motion library move for ${esc(sh.id)}" ${sh.motion_ref ? "disabled title=\"An uploaded video is used\"" : ""}>
+        <option value="">${(sh.reference && sh.reference.start_s != null) ? "source video's window" : "none (plain Wan)"}</option>
+        ${(ctx.motionLib || []).map((m) => `<option value="${esc(m.id)}" ${sh.motion_preset === m.id ? "selected" : ""}>${esc(m.name)} · ${m.people > 1 ? m.people + " people" : "1 person"}, ${esc(m.framing.replace("_", " "))}</option>`).join("")}
+        ${sh.motion_preset && !(ctx.motionLib || []).some((m) => m.id === sh.motion_preset) ? `<option value="${esc(sh.motion_preset)}" selected>${esc(sh.motion_preset)} (missing)</option>` : ""}
+      </select>
+      ${sh.motion_preset && !sh.motion_ref ? (() => { const m = (ctx.motionLib || []).find((x) => x.id === sh.motion_preset); return m ? `<a href="${media(m.file)}" target="_blank">preview</a>` : ""; })() : ""}
+      ${sh.motion_ref ? `<a href="${media(sh.motion_ref)}" target="_blank">${esc(sh.motion_ref.split("/").pop())}</a>${sh.motion_ref_start ? ` from ${sh.motion_ref_start}s` : ""}
+        <button class="link" data-motion-clear="${esc(sh.id)}">remove upload</button>` : ""}
+      <label class="btn file-pick" style="margin:0">Upload video<input type="file" accept="video/*,.mp4,.mov,.webm,.m4v" data-upmotion="${esc(sh.id)}" aria-label="Upload a motion reference video for ${esc(sh.id)}"></label>
+      ${(ctx.motionLib || []).length ? "" : `<button class="link" data-motion-starter="1">Build the starter library</button>`}</div>
     <div class="cands"><div class="cands-in">${items.map((t, k) => `<div class="cand ${sh.takes.selected === k || (sh.takes.selected == null && k === 0) ? "sel" : ""}">
       <div class="frame"><video playsinline preload="none" controls ${t.first_frame || f?.file ? `poster="${media(t.first_frame || f.file)}"` : ''} src="${media(t.file)}"></video></div>
       <div class="meta"><span class="code">${esc(sh.id)}/T${k + 1}</span>${sh.takes.selected === k || (sh.takes.selected == null && k === 0) ? `<span class="pick">picked</span>` : ""}<span>${esc(t.model || t.engine)}${t.face_correction ? " · " + esc(t.face_correction) + " corrected" : ""}, ${t.seconds}s, ${t.render_s}s render</span> ${(t.flags || []).map((x) => `<span class="chip warn">${esc(x)}</span>`).join(" ")}</div>
@@ -1592,6 +1807,7 @@ function takeCard(ctx, sh) {
         <button data-timeline-replace="${k}" data-shot="${sh.id}">Replace selected clip</button>
         <button data-timeline-overlay="${k}" data-shot="${sh.id}" title="Picture-in-picture / B-roll on top of the main track">Add as overlay</button>
         <button data-face="${k}" data-shot="${sh.id}">Correct faces</button>
+        <button data-motion-save="${k}" data-shot="${sh.id}" title="Keep this take's movement as a reusable motion reference">Save to motion library</button>
         <button class="danger" data-rm="${k}" data-shot="${sh.id}">✕</button></div></div>`).join("") || (pending.length ? "" : `<p class="muted" style="padding:20px">No takes yet.</p>`)}</div></div>
     ${pending.length ? `<div class="claude-queue">${pending.map(claudeQueueRow).join("")}
       <p class="muted small">Queued takes render when you ask Claude chat to "render pending RealWright takes".</p></div>` : ""}

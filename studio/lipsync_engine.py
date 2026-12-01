@@ -9,7 +9,7 @@ import json
 import math
 import os
 
-from . import media, store
+from . import media, providers, store
 from . import settings as settings_mod
 
 NEGATIVE = ("scene cut, jump cut, camera cut, transition, new scene, different location, different person, face changes, "
@@ -95,6 +95,8 @@ def frames_for(seconds, fps):
 
 
 def prompt(shot, bible):
+    from . import prompts
+    shot = prompts.staged(shot)
     chars = [(store.find_character(bible["characters"], ch.get("id")), ch) for ch in shot.get("characters", [])]
     chars = [(c, ch) for c, ch in chars if c]
     first = lambda c: (c.get("name") or c["id"]).split()[0]
@@ -113,10 +115,13 @@ def prompt(shot, bible):
             talk += f"{first(c)} does not speak: lips stay closed. "
     only = (f"Only {names} {'is' if len(chars) == 1 else 'are'} in the frame the whole time; nobody else enters the frame "
             f"and nobody leaves it. ") if chars else ""
+    face = prompts.expression_text(shot, bible)
     return ("One continuous unbroken shot that stays in this exact place with these exact people from start to end. " + only
-            + f"{shot.get('framing', '')} shot, camera: {shot.get('camera') or 'static'}. {shot.get('action', '')} {talk}"
-            "Same location, same lighting, same faces and clothes as the first frame the whole time. "
-            "Realistic restrained acting, natural blinking and breathing, subtle eye movement. Photorealistic cinematic film. "
+            + f"{shot.get('framing', '')} shot, camera: {shot.get('camera') or 'static'}. {shot.get('action', '')} "
+            + (face + ". " if face else "") + talk
+            + "Same location, same lighting, same faces and clothes as the first frame the whole time. "
+            + ("Clear, committed facial acting that keeps this expression, " if face else "Realistic restrained acting, ")
+            + "natural blinking and breathing, subtle eye movement. Photorealistic cinematic film. "
 
             + (shot.get("motion_prompt_extra") or ""))
 
@@ -126,7 +131,8 @@ def shot_audio(cfg, episode, shot, row, seconds, path):
     out so nobody on screen mouths them)."""
     on_screen = {ch.get("id") for ch in shot.get("characters", [])}
     voiced = line_takes(episode)
-    lines = [x for x in row["lines"] if x[0] in on_screen]
+    over = {(d.get("line") or "").strip() for d in shot.get("dialogue") or [] if providers.is_voiceover(shot, d)}
+    lines = [x for x in row["lines"] if x[0] in on_screen and x[1].strip() not in over]
     if not lines:
         media._run([cfg["ffmpeg"], "-y", "-v", "error", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo",
                     "-t", f"{seconds:.3f}", path])
@@ -149,37 +155,150 @@ def speaker_audio(cfg, episode, shot, row, speaker_id, seconds, path):
     return shot_audio(cfg, episode, speaker_shot, speaker_row, seconds, path)
 
 
-def speaker_masks(image_path, characters, speaker_ids, directory):
-    """Create two white speaker regions (left/right halves) for InfiniteTalk's spatial attention masks."""
+# ── Who talks where: InfiniteTalk's two-speaker mode ─────────────────────────────────────────────────────────────
+# In single-speaker mode InfiniteTalk's audio cross-attention reaches every face in the picture, so with two people in
+# frame both mouths move to the one voice. Its two-speaker mode takes two time-aligned audio streams and two masks of
+# the first frame; each picture token follows the stream of the person whose masked region it resembles most. So
+# every lip-synced shot with two or more faces runs in two-speaker mode: each speaker gets their own lines with silence
+# in the other's turns, and a listener gets a silent stream (silence drives a closed, still mouth).
+
+HIDDEN_FACE = ("offscreen", "back_of_head", "silhouette")
+_RANK = {"left": 0, "screen left": 0, "left side": 0, "foreground left": 0, "center": 1, "centre": 1, "middle": 1,
+         "right": 2, "screen right": 2, "right side": 2, "foreground right": 2}
+
+
+def visible_faces(shot):
+    """Ids of the shot's cast whose face the first frame shows (the plan's offscreen, back-of-head and silhouette
+    subjects have no mouth to drive)."""
+    hidden = {sub.get("id") for sub in ((shot.get("first_frame") or {}).get("subjects") or [])
+              if sub.get("visibility") in HIDDEN_FACE}
+    return [ch.get("id") for ch in shot.get("characters", []) if ch.get("id") and ch.get("id") not in hidden]
+
+
+def talk_plan(shot, row):
+    """How the voiced lines of a lip-sync shot reach the faces. None: one face (or nobody on screen speaks), so the
+    single-speaker mode is right. Otherwise {"slots": [[ids], [ids]], "voices": [speaker id | None, ...]}: slot k's
+    region is driven by voices[k]'s lines alone, and a None voice is silence (the listeners)."""
+    faces = visible_faces(shot)
+    over = {(d.get("line") or "").strip() for d in shot.get("dialogue") or [] if providers.is_voiceover(shot, d)}
+    talk = {}
+    for speaker, line, _at, duration in row["lines"]:
+        if speaker in faces and line.strip() not in over:
+            talk[speaker] = talk.get(speaker, 0.0) + float(duration)
+    if len(faces) < 2 or not talk:
+        return None
+    # The two who talk most (in order of their first line); a third voice has no stream of its own.
+    order = list(talk)
+    top = sorted(sorted(order, key=lambda cid: -talk[cid])[:2], key=order.index)
+    if len(top) == 2:
+        return {"slots": [[top[0]], [top[1]]], "voices": top}
+    return {"slots": [[top[0]], [cid for cid in faces if cid != top[0]]], "voices": [top[0], None]}
+
+
+def _fit(width, height, aspect):
+    """The centre crop (x0, y0, x1, y1) ComfyUI's common_upscale(..., "center") takes to reach `aspect`."""
+    if not aspect or abs(width / height - aspect) < 1e-3:
+        return 0, 0, width, height
+    if width / height > aspect:
+        w = round(height * aspect)
+        x0 = (width - w) // 2
+        return x0, 0, x0 + w, height
+    h = round(width / aspect)
+    y0 = (height - h) // 2
+    return 0, y0, width, y0 + h
+
+
+def _position_order(characters, ids):
+    by_id = {ch.get("id"): ch for ch in characters}
+    rank = lambda cid: _RANK.get(str(by_id.get(cid, {}).get("position") or "").strip().lower())
+    known = [rank(cid) for cid in ids]
+    # Unknown positions keep the cast order between the known ones (cast order is left to right by default).
+    return sorted(ids, key=lambda cid: (rank(cid) if rank(cid) is not None else ids.index(cid) * 2 / max(1, len(ids) - 1),
+                                        ids.index(cid))) if any(k is not None for k in known) else list(ids)
+
+
+def face_boxes(image, characters, ids, refs=None, min_face=24):
+    """{id: (x, y, w, h)} face box for each id in the first frame, and how they were matched ("identity",
+    "position" or "" when fewer faces than people were found). Faces are matched by likeness to each character's
+    reference photos when everyone has one and the best matching is convincing, else by planned screen position
+    (left to right)."""
+    from itertools import permutations
+    from . import detect
+    found = [f for f in detect.faces(image) if min(f[2], f[3]) >= min_face]
+    found = sorted(found, key=lambda f: -f[2] * f[3])[:len(ids)]
+    if len(found) < len(ids):
+        return {}, ""
+    refs = refs or {}
+    if all(refs.get(cid) for cid in ids):
+        embs = [detect.embedding(image, f) for f in found]
+        ref_embs = {cid: [e for e in (detect.reference_embedding(p) for p in refs[cid] if os.path.isfile(p))
+                          if e is not None] for cid in ids}
+        if all(ref_embs.values()):
+            sims = [[max(detect.similarity(emb, r) for r in ref_embs[cid]) for cid in ids] for emb in embs]
+            best, score = None, -9.0
+            for perm in permutations(range(len(found))):
+                total = sum(sims[perm[k]][k] for k in range(len(ids)))
+                if total > score:
+                    best, score = perm, total
+            worst = min(sims[best[k]][k] for k in range(len(ids)))
+            if worst >= detect.RESEMBLES - 0.05:
+                return {cid: tuple(float(v) for v in found[best[k]][:4]) for k, cid in enumerate(ids)}, "identity"
+    by_x = sorted(found, key=lambda f: f[0] + f[2] / 2)
+    return {cid: tuple(float(v) for v in by_x[k][:4]) for k, cid in enumerate(_position_order(characters, ids))}, \
+        "position"
+
+
+def speaker_masks(image_path, characters, slots, directory, refs=None, size=None):
+    """Two white region masks for InfiniteTalk's two-speaker mode, one per slot (a slot is a list of character ids).
+    Each person's region is their head and shoulders around the face found in the first frame; where two regions meet,
+    a pixel belongs to the nearer face, so the regions never overlap. Without enough faces the frame is split into
+    vertical strips by planned position. size=(W, H): the masks are cut and scaled like the node's start image (centre
+    crop to that shape), so they line up with the picture. Returns ([path1, path2], how) - how is "identity",
+    "position" or "strips"."""
     import cv2
     import numpy as np
     image = cv2.imread(image_path)
     if image is None:
         raise ValueError(f"Cannot read first frame for speaker masks: {image_path}")
     height, width = image.shape[:2]
+    ids = [cid for slot in slots for cid in slot]
+    try:
+        boxes, how = face_boxes(image, characters, ids, refs)
+    except Exception:                       # detector models unavailable: fall back to strips
+        boxes, how = {}, ""
+    label = np.full((height, width), -1, dtype=np.int32)
+    if boxes:
+        yy, xx = np.mgrid[0:height, 0:width].astype(np.float32)
+        best = np.full((height, width), np.inf, dtype=np.float32)
+        for k, cid in enumerate(ids):
+            x, y, w, h = boxes[cid]
+            cx, cy = x + w / 2, y + h / 2
+            inside = (xx >= x - 1.1 * w) & (xx <= x + 2.1 * w) & (yy >= y - 0.6 * h) & (yy <= y + 2.2 * h)
+            dist = np.hypot((xx - cx) / w, (yy - cy) / h)
+            take = inside & (dist < best)
+            label[take] = k
+            best[take] = dist[take]
+    else:
+        how = "strips"
+        order = _position_order(characters, ids)
+        edges = np.linspace(0, width, len(order) + 1).round().astype(int)
+        for k, cid in enumerate(order):
+            label[:, edges[k]:edges[k + 1]] = ids.index(cid)
     os.makedirs(directory, exist_ok=True)
-    by_id = {ch.get("id"): ch for ch in characters}
-    result = []
-    for index, speaker_id in enumerate(speaker_ids):
-        position = (by_id.get(speaker_id, {}).get("position") or "").lower()
-        if position in ("left", "left side", "screen left"):
-            side = "left"
-        elif position in ("right", "right side", "screen right"):
-            side = "right"
-        else:
-            # Character order in a two-person frame defaults to left-to-right.
-            side = "left" if index == 0 else "right"
-        mask = np.zeros((height, width), dtype=np.uint8)
-        split = width // 2
-        if side == "left":
-            mask[:, :split] = 255
-        else:
-            mask[:, split:] = 255
+    x0, y0, x1, y1 = _fit(width, height, size[0] / size[1] if size else None)
+    paths, start = [], 0
+    for index, slot in enumerate(slots):
+        members = list(range(start, start + len(slot)))
+        start += len(slot)
+        mask = np.isin(label, members).astype(np.uint8) * 255
+        mask = mask[y0:y1, x0:x1]
+        if size:
+            mask = cv2.resize(mask, (int(size[0]), int(size[1])), interpolation=cv2.INTER_NEAREST)
         path = os.path.join(directory, f"speaker_{index + 1}_mask.png")
         if not cv2.imwrite(path, mask):
             raise RuntimeError(f"Could not write speaker mask: {path}")
-        result.append(path)
-    return result
+        paths.append(path)
+    return paths, how
 
 
 def dialogue_track(cfg, episode, shot, row, seconds, path):

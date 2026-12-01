@@ -164,6 +164,19 @@ def frame_at(ffmpeg: str, video: str, dst: str, seconds: float) -> str:
     return dst
 
 
+def scene_cuts(ffmpeg: str, video: str, threshold: float = 0.3) -> list[float]:
+    """Times (s) where the picture jumps to a different shot. A take is one shot, so any cut means the model made its
+    own edit: measured on MiniMax-H3 (Dangerous Chemistry S01_SH01), a cut 0.04 s in replaced the approved first
+    frame with a new composition whose faces came from text. Pans and moving people stay under 0.3."""
+    import re as _re
+    kwargs = {"capture_output": True, "text": True}
+    if os.name == "nt":
+        kwargs["creationflags"] = 0x08000000
+    p = subprocess.run([ffmpeg, "-hide_banner", "-i", video, "-an", "-vf",
+                        f"select='gt(scene,{threshold})',showinfo", "-f", "null", "-"], **kwargs)
+    return [round(float(x), 2) for x in _re.findall(r"pts_time:([0-9.]+)", p.stderr or "")]
+
+
 def trim_letterbox(path: str, dark: int = 18, min_bar: float = 0.015) -> bool:
     """Remove black bars a model painted around a picture ("cinematic" letterbox): crop the near-black edge rows and
     columns, then crop to the original aspect ratio and scale back to the original size. True if it changed."""

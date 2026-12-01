@@ -25,6 +25,65 @@ def _loras(wf: dict, model_ref: list, loras: list[dict], start_id: int) -> list:
     return model_ref
 
 
+def _conditioning_text(wf: dict, link, depth: int = 0) -> str:
+    """The text a positive/negative conditioning link was encoded from, following conditioning wrappers."""
+    if not isinstance(link, list) or depth > 8 or str(link[0]) not in wf:
+        return ""
+    node = wf[str(link[0])]
+    inputs = node.get("inputs") or {}
+    if node.get("class_type") == "ConditioningZeroOut":
+        return "(none: zeroed conditioning, no negative prompt is used)"
+    for key in ("text", "prompt"):
+        if isinstance(inputs.get(key), str):
+            return inputs[key] or "(empty)"
+    return _conditioning_text(wf, inputs.get("conditioning"), depth + 1)
+
+
+def describe(wf: dict, label: str = "") -> dict:
+    """What a ComfyUI image graph actually sends: prompt, negative, models, LoRAs, sampler, size, input images.
+    Stored on each frame candidate so the Frames tab can show the exact generation inputs."""
+    out = {"label": label, "positive": "", "negative": "", "models": [], "loras": [], "input_images": [],
+           "settings": {}}
+    for node in wf.values():
+        kind, inputs = node.get("class_type"), node.get("inputs") or {}
+        if kind == "UNETLoader":
+            out["models"].append(inputs.get("unet_name"))
+        elif kind == "CheckpointLoaderSimple":
+            out["models"].append(inputs.get("ckpt_name"))
+        elif kind == "CLIPLoader":
+            out["settings"]["text_encoder"] = inputs.get("clip_name")
+        elif kind == "DualCLIPLoader":
+            out["settings"]["text_encoder"] = f"{inputs.get('clip_name1')} + {inputs.get('clip_name2')}"
+        elif kind in ("LoraLoaderModelOnly", "LoraLoader"):
+            out["loras"].append({"name": inputs.get("lora_name"), "strength": inputs.get("strength_model")})
+        elif kind == "LoadImage":
+            out["input_images"].append(inputs.get("image"))
+        elif kind == "ModelSamplingAuraFlow":
+            out["settings"]["shift"] = inputs.get("shift")
+        elif kind == "FluxGuidance":
+            out["settings"]["guidance"] = inputs.get("guidance")
+        elif kind in ("EmptySD3LatentImage", "EmptyFlux2LatentImage", "EmptyLatentImage"):
+            out["settings"].update(width=inputs.get("width"), height=inputs.get("height"),
+                                   batch=inputs.get("batch_size"))
+        elif kind == "ImageScale":
+            out["settings"].setdefault("width", inputs.get("width"))
+            out["settings"].setdefault("height", inputs.get("height"))
+        elif kind == "RandomNoise":
+            out["settings"]["seed"] = inputs.get("noise_seed")
+        elif kind == "KSamplerSelect":
+            out["settings"]["sampler"] = inputs.get("sampler_name")
+        elif kind == "Flux2Scheduler":
+            out["settings"]["steps"] = inputs.get("steps")
+        if kind in ("KSampler", "CFGGuider"):
+            out["positive"] = _conditioning_text(wf, inputs.get("positive"))
+            out["negative"] = _conditioning_text(wf, inputs.get("negative"))
+            for key, name in (("seed", "seed"), ("steps", "steps"), ("cfg", "cfg"), ("sampler_name", "sampler"),
+                              ("scheduler", "scheduler"), ("denoise", "denoise")):
+                if key in inputs and not isinstance(inputs[key], list):
+                    out["settings"][name] = inputs[key]
+    return out
+
+
 # ── Images ──────────────────────────────────────────────────────────────
 
 def flux_image(s: dict, prompt: str, seed: int, width: int, height: int, batch: int = 1,
@@ -245,7 +304,7 @@ def qwen_frame_insert(s: dict, source_image: str, character: dict, subject: dict
     describes what they look at by its place in the picture: Qwen knows no character names. The portrait in image 2
     usually smiles into the lens, so the acting comes first and the portrait's expression and gaze are excluded."""
     name = character.get("name") or character["id"]
-    expression = subject["expression"]
+    expression = subject.get("expression_text") or subject["expression"]
     if not re.search(r"\b(smil|grin|laugh)", expression, re.I):
         expression += "; not smiling, lips together"
     prompt = (f"Edit image 1. Add exactly one person to image 1, {subject['position']}, {subject['depth']}, "
@@ -264,7 +323,7 @@ def qwen_frame_performance(s: dict, source_image: str, who: str, subject: dict, 
                            height: int, seed: int, prefix: str = "studio/frame") -> dict:
     """Text-only edit of one person's expression and gaze. An inserted person inherits the portrait's smile and
     lens gaze; with no portrait in the conditioning, Qwen changes the acting and keeps the identity."""
-    expression = subject["expression"]
+    expression = subject.get("expression_text") or subject["expression"]
     if not re.search(r"\b(smil|grin|laugh)", expression, re.I):
         expression += "; mouth closed, no smile"
     prompt = (f"Edit image 1. Change ONLY {who}: expression {expression}. Head and eyes turn toward {target}, "
@@ -371,19 +430,31 @@ def ltx_i2v(s: dict, prompt: str, first_frame: str, frames: int, seed: int,
     return wf
 
 
-# ── Video: Wan 2.2 14B image-to-video, 4-step lightning (silent) ────────
+# ── Video: Wan 2.2 14B image-to-video (silent) ─────────────────────────
 
 def wan_i2v(s: dict, prompt: str, first_frame: str, frames: int, seed: int,
-            character_loras: list[dict] | None = None, prefix: str = "studio/take") -> dict:
+            character_loras: list[dict] | None = None, prefix: str = "studio/take",
+            interp_model: str | None = None, negative_extra: str = "") -> dict:
+    """Wan 2.2 high/low-noise pair with the lightx2v speed LoRAs.
+
+    The high-noise expert lays out the motion. Running it only with the 4-step distill (cfg 1) gives slow, small,
+    "slow-motion" movement, so the first `motion_steps` steps run the high-noise expert WITHOUT the speed LoRA at a
+    real CFG (the negative prompt then counts), the rest of the high-noise steps with it, and the low-noise expert
+    finishes the detail. Character LoRAs are scaled down on the high-noise side (high_lora_scale) so an identity
+    LoRA trained on stills does not stiffen the motion; the low-noise side keeps full strength for the face.
+    With interp_model, the 16 fps output is doubled with RIFE so the edit never has to invent frames itself."""
     w = s["wan"]
     steps = int(w["steps"])
-    split = max(1, steps // 2)
+    motion_steps = max(0, min(int(w.get("motion_steps", 0)), steps - 2))
+    high_end = max(motion_steps + 1, int(w.get("high_steps_end", max(1, steps // 2))))
+    high_end = min(high_end, steps - 1)
     wf = {
         "1": {"class_type": "UNETLoader", "inputs": {"unet_name": w["high"], "weight_dtype": "default"}},
         "2": {"class_type": "UNETLoader", "inputs": {"unet_name": w["low"], "weight_dtype": "default"}},
         "7": {"class_type": "CLIPLoader", "inputs": {"clip_name": w["text_encoder"], "type": "wan", "device": "default"}},
         "8": {"class_type": "CLIPTextEncode", "inputs": {"text": prompt, "clip": ["7", 0]}},
-        "9": {"class_type": "CLIPTextEncode", "inputs": {"text": w["negative"], "clip": ["7", 0]}},
+        "9": {"class_type": "CLIPTextEncode", "inputs": {"text": ", ".join(x for x in (w["negative"], negative_extra) if x),
+                                                          "clip": ["7", 0]}},
         "10": {"class_type": "VAELoader", "inputs": {"vae_name": w["vae"]}},
         "11": {"class_type": "LoadImage", "inputs": {"image": first_frame}},
         "12": {"class_type": "WanImageToVideo", "inputs": {
@@ -391,27 +462,127 @@ def wan_i2v(s: dict, prompt: str, first_frame: str, frames: int, seed: int,
             "width": int(w["width"]), "height": int(w["height"]), "length": int(frames), "batch_size": 1}},
     }
     extra = character_loras or []
+    scale = float(w.get("high_lora_scale", 1.0))
+    extra_high = [{**l, "strength": round(float(l.get("strength", 1.0)) * scale, 3)} for l in extra]
     # Wan 2.2 LoRAs come as a pair: "..._high_noise" for the high-noise model, "..._low_noise" for the low one.
     extra_low = [{**l, "name": l["name"].replace("high_noise", "low_noise")} if l.get("name") else l for l in extra]
-    high = _loras(wf, ["1", 0], [{"name": w["high_lightning"], "strength": 1.0}] + extra, 30)
+    high_base = _loras(wf, ["1", 0], extra_high, 30)                          # characters only (motion pass)
+    high = _loras(wf, high_base, [{"name": w["high_lightning"], "strength": 1.0}], 40)
     low = _loras(wf, ["2", 0], [{"name": w["low_lightning"], "strength": 1.0}] + extra_low, 50)
-    wf["5"] = {"class_type": "ModelSamplingSD3", "inputs": {"shift": float(w["shift"]), "model": high}}
-    wf["6"] = {"class_type": "ModelSamplingSD3", "inputs": {"shift": float(w["shift"]), "model": low}}
-    common = {"cfg": 1.0, "sampler_name": "euler", "scheduler": "simple", "steps": steps,
-              "positive": ["12", 0], "negative": ["12", 1]}
+    shift = float(w["shift"])
+    wf["4"] = {"class_type": "ModelSamplingSD3", "inputs": {"shift": shift, "model": high_base}}
+    wf["5"] = {"class_type": "ModelSamplingSD3", "inputs": {"shift": shift, "model": high}}
+    wf["6"] = {"class_type": "ModelSamplingSD3", "inputs": {"shift": shift, "model": low}}
+    common = {"sampler_name": "euler", "scheduler": "simple", "steps": steps,
+              "positive": ["12", 0], "negative": ["12", 1], "noise_seed": int(seed)}
+    latent = ["12", 2]
+    if motion_steps:
+        wf["19"] = {"class_type": "KSamplerAdvanced", "inputs": {
+            **common, "cfg": float(w.get("motion_cfg", 3.5)), "model": ["4", 0], "add_noise": "enable",
+            "latent_image": latent, "start_at_step": 0, "end_at_step": motion_steps,
+            "return_with_leftover_noise": "enable"}}
+        latent = ["19", 0]
     wf["20"] = {"class_type": "KSamplerAdvanced", "inputs": {
-        **common, "model": ["5", 0], "add_noise": "enable", "noise_seed": int(seed),
-        "latent_image": ["12", 2], "start_at_step": 0, "end_at_step": split,
+        **common, "cfg": 1.0, "model": ["5", 0], "add_noise": "disable" if motion_steps else "enable",
+        "latent_image": latent, "start_at_step": motion_steps, "end_at_step": high_end,
         "return_with_leftover_noise": "enable"}}
     wf["21"] = {"class_type": "KSamplerAdvanced", "inputs": {
-        **common, "model": ["6", 0], "add_noise": "disable", "noise_seed": int(seed),
-        "latent_image": ["20", 0], "start_at_step": split, "end_at_step": 10000,
+        **common, "cfg": 1.0, "model": ["6", 0], "add_noise": "disable",
+        "latent_image": ["20", 0], "start_at_step": high_end, "end_at_step": 10000,
         "return_with_leftover_noise": "disable"}}
     wf["22"] = {"class_type": "VAEDecode", "inputs": {"samples": ["21", 0], "vae": ["10", 0]}}
-    wf["23"] = {"class_type": "CreateVideo", "inputs": {"images": ["22", 0], "fps": float(w["fps"])}}
+    images, fps = ["22", 0], float(w["fps"])
+    mult = int(w.get("interpolate", 1) or 1)
+    if interp_model and mult > 1:
+        wf["25"] = {"class_type": "FrameInterpolationModelLoader", "inputs": {"model_name": interp_model}}
+        wf["26"] = {"class_type": "FrameInterpolate", "inputs": {
+            "interp_model": ["25", 0], "images": images, "multiplier": mult}}
+        images, fps = ["26", 0], fps * mult
+    wf["23"] = {"class_type": "CreateVideo", "inputs": {"images": images, "fps": fps}}
     wf["24"] = {"class_type": "SaveVideo", "inputs": {"video": ["23", 0], "filename_prefix": prefix,
                                                       "format": "auto", "codec": "auto"}}
     return wf
+
+
+# ── Video: Wan 2.2 Animate (motion from a reference video) ─────────────
+
+def wan_animate(s: dict, prompt: str, first_frame: str, driver_video: str, frames: int, seed: int,
+                prefix: str = "studio/take", interp_model: str | None = None, negative_extra: str = "") -> dict:
+    """The approved first frame (cast, clothes, room) performs the movement of a driving video: SDPose draws the
+    driver's skeleton each frame and Wan 2.2 Animate renders the first frame's people in those poses. Long takes are
+    chunks of `chunk` frames, each continuing from the last frames of the one before (Comfy's native extension), so
+    the motion keeps its momentum and the faces keep coming from the reference, not from the previous chunk."""
+    a, w = s["wan_animate"], s["wan"]
+    W, H = int(w["width"]), int(w["height"])
+    LEN, MOTION = int(a["chunk"]), int(a["motion_frames"])
+    wf = {
+        "unet": {"class_type": "UNETLoader", "inputs": {"unet_name": a["unet"], "weight_dtype": "default"}},
+        "lora": {"class_type": "LoraLoaderModelOnly", "inputs": {"model": ["unet", 0], "lora_name": a["lora"],
+                                                                 "strength_model": float(a.get("lora_strength", 1.0))}},
+        "shift": {"class_type": "ModelSamplingSD3", "inputs": {"model": ["lora", 0], "shift": float(a["shift"])}},
+        "clip": {"class_type": "CLIPLoader", "inputs": {"clip_name": w["text_encoder"], "type": "wan", "device": "default"}},
+        "pos": {"class_type": "CLIPTextEncode", "inputs": {"clip": ["clip", 0], "text": prompt}},
+        "neg": {"class_type": "CLIPTextEncode", "inputs": {"clip": ["clip", 0],
+                                                           "text": ", ".join(x for x in (w["negative"], negative_extra) if x)}},
+        "vae": {"class_type": "VAELoader", "inputs": {"vae_name": w["vae"]}},
+        "ref": {"class_type": "LoadImage", "inputs": {"image": first_frame}},
+        "cvl": {"class_type": "CLIPVisionLoader", "inputs": {"clip_name": a["clip_vision"]}},
+        "cve": {"class_type": "CLIPVisionEncode", "inputs": {"clip_vision": ["cvl", 0], "image": ["ref", 0], "crop": "none"}},
+        "drv": {"class_type": "LoadVideo", "inputs": {"file": driver_video}},
+        "drvc": {"class_type": "GetVideoComponents", "inputs": {"video": ["drv", 0]}},
+        "sdp": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": a["pose_model"]}},
+        "det": {"class_type": "UNETLoader", "inputs": {"unet_name": a["person_detector"], "weight_dtype": "default"}},
+        "box": {"class_type": "RTDETR_detect", "inputs": {"model": ["det", 0], "image": ["drvc", 0], "threshold": 0.5,
+                                                          "class_name": "person", "max_detections": int(a.get("max_people", 2))}},
+        "kp": {"class_type": "SDPoseKeypointExtractor", "inputs": {"model": ["sdp", 0], "vae": ["sdp", 2],
+                                                                   "image": ["drvc", 0], "batch_size": 16, "bboxes": ["box", 0]}},
+        "pose": {"class_type": "SDPoseDrawKeypoints", "inputs": {"keypoints": ["kp", 0], "draw_body": True, "draw_hands": True,
+                                                                 "draw_face": False, "draw_feet": True, "stick_width": 4,
+                                                                 "face_point_size": 2, "score_threshold": 0.3, "draw_head": True}},
+    }
+    chunks = 1 + max(0, -(-(frames - LEN) // (LEN - MOTION)))
+    prev, offset, joined = None, None, None
+    for k in range(chunks):
+        node = {"positive": ["pos", 0], "negative": ["neg", 0], "vae": ["vae", 0], "width": W, "height": H,
+                "length": LEN, "batch_size": 1, "clip_vision_output": ["cve", 0], "reference_image": ["ref", 0],
+                "pose_video": ["pose", 0], "continue_motion_max_frames": MOTION,
+                "video_frame_offset": offset if offset else 0}
+        if prev:
+            node["continue_motion"] = [prev, 0]
+        wf[f"an{k}"] = {"class_type": "WanAnimateToVideo", "inputs": node}
+        wf[f"ks{k}"] = {"class_type": "KSampler", "inputs": {
+            "model": ["shift", 0], "positive": [f"an{k}", 0], "negative": [f"an{k}", 1], "latent_image": [f"an{k}", 2],
+            "seed": int(seed) + k, "steps": int(a["steps"]), "cfg": float(a.get("cfg", 1.0)), "sampler_name": "euler",
+            "scheduler": "simple", "denoise": 1.0}}
+        wf[f"tl{k}"] = {"class_type": "TrimVideoLatent", "inputs": {"samples": [f"ks{k}", 0], "trim_amount": [f"an{k}", 3]}}
+        wf[f"dec{k}"] = {"class_type": "VAEDecode", "inputs": {"samples": [f"tl{k}", 0], "vae": ["vae", 0]}}
+        wf[f"new{k}"] = {"class_type": "ImageFromBatch", "inputs": {"image": [f"dec{k}", 0], "batch_index": [f"an{k}", 4],
+                                                                   "length": 4096}}
+        joined = f"new{k}" if joined is None else _image_batch(wf, joined, f"new{k}", k)
+        prev, offset = f"dec{k}", [f"an{k}", 5]
+    wf["cut"] = {"class_type": "ImageFromBatch", "inputs": {"image": [joined, 0], "batch_index": 0, "length": int(frames)}}
+    images, fps = ["cut", 0], float(w["fps"])
+    mult = int(w.get("interpolate", 1) or 1)
+    if interp_model and mult > 1:
+        wf["rifel"] = {"class_type": "FrameInterpolationModelLoader", "inputs": {"model_name": interp_model}}
+        wf["rife"] = {"class_type": "FrameInterpolate", "inputs": {"interp_model": ["rifel", 0], "images": images,
+                                                                   "multiplier": mult}}
+        images, fps = ["rife", 0], fps * mult
+    wf["vid"] = {"class_type": "CreateVideo", "inputs": {"images": images, "fps": fps}}
+    wf["save"] = {"class_type": "SaveVideo", "inputs": {"video": ["vid", 0], "filename_prefix": prefix,
+                                                        "format": "auto", "codec": "auto"}}
+    return wf
+
+
+def _image_batch(wf: dict, a: str, b: str, k: int) -> str:
+    wf[f"cat{k}"] = {"class_type": "ImageBatch", "inputs": {"image1": [a, 0], "image2": [b, 0]}}
+    return f"cat{k}"
+
+
+def wan_output_fps(s: dict, interp_model: str | None) -> int:
+    """Frame rate of a Wan take as saved: the model's 16 fps, doubled when RIFE runs."""
+    mult = int(s["wan"].get("interpolate", 1) or 1)
+    return int(s["wan"]["fps"]) * (mult if interp_model and mult > 1 else 1)
 
 
 # ── Frame counts ────────────────────────────────────────────────────────
@@ -564,6 +735,10 @@ def infinitetalk(s: dict, image: str, audio: str, prompt: str, frames: int, seed
             wf[f"trim{k}"] = {"class_type": "ImageFromBatch", "inputs": {"image": [f"dec{k}", 0], "batch_index": MOTION, "length": LEN - MOTION}}
             wf[f"cat{k}"] = {"class_type": "ImageBatch", "inputs": {"image1": [prev, 0], "image2": [f"trim{k}", 0]}}
             prev = f"cat{k}"
+    if LEN + (chunks - 1) * (LEN - MOTION) > frames:
+        # The last chunk runs past the shot (and past its audio, into silence): keep only the shot's frames.
+        wf["trim"] = {"class_type": "ImageFromBatch", "inputs": {"image": [prev, 0], "batch_index": 0, "length": int(frames)}}
+        prev = "trim"
     wf["vid"] = {"class_type": "CreateVideo", "inputs": {"images": [prev, 0], "fps": float(it["fps"])}}
     wf["save"] = {"class_type": "SaveVideo", "inputs": {"video": ["vid", 0], "filename_prefix": prefix, "format": "mp4", "codec": "auto"}}
     return wf

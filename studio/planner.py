@@ -1,9 +1,12 @@
 """Story -> bible draft, scenes and shots. The LLM is schema-constrained to bible ids."""
 
+import copy
 import math
 import re
 
-from . import llm, prompts, store
+from . import expressions, llm, prompts, store
+
+EXPRESSION_KEYS = tuple(expressions.EXPRESSIONS)
 
 FRAMINGS = ["extreme wide", "wide", "full", "medium wide", "medium", "medium close-up", "close-up",
             "extreme close-up", "over-the-shoulder", "two-shot", "insert"]
@@ -158,6 +161,11 @@ _LISTED_SHOT = re.compile(r"^\s*(?:shot\s*)?\d{1,3}[.):]\s+(\d{1,2}:\d{2}(?:[.,]
                           re.I | re.M)
 _FORMAT_WORDS = re.compile(r"\b(film|video|movie|montage|clip|short|trailer|teaser|reel|runtime|length|duration|"
                            r"long|format|commercial|advert|episode|drama|cut|sequence|story)\b", re.I)
+
+
+def listed_shots(story: str) -> list[str]:
+    """The timecode ranges of a numbered shot plan written in the brief ("3. 00:03.6–00:05.1 — …")."""
+    return _LISTED_SHOT.findall(story or "")
 
 
 def brief_budget(story: str) -> dict:
@@ -432,21 +440,25 @@ def _shot_schema(b: dict, scene: dict) -> dict:
         "type": "object",
         "properties": {"shots": {"type": "array", "items": {"type": "object", "properties": {
             "framing": {"type": "string", "enum": FRAMINGS},
-            "camera": {"type": "string", "description": "camera angle and movement, e.g. slow push-in, eye level"},
+            "camera": {"type": "string", "description": "camera angle and ALL camera movement, e.g. 'eye level, slow tracking alongside', 'slow push-in', 'static'. A moving subject (walk, run, dance) usually gets a tracking or follow move. Never write camera moves in action"},
             "characters": {"type": "array", "items": {"type": "object", "properties": {
                 "id": _ids_schema(cids), "position": {"type": "string", "enum": POSITIONS}},
                 "required": ["id", "position"]}},
-            "action": {"type": "string", "description": "one main visible action; include linked @character and @location mentions inline in the action; do not append Cast:/Location: metadata; do not use camera-facing portrait posing as a default"},
+            "sings": {"type": "boolean", "description": "music videos only: true when a performer on screen sings or mouths this shot's part of the song, face large and toward camera. False for walking, dancing, b-roll and reaction shots"},
+            "action": {"type": "string", "description": "one main visible action, with the body movement concrete (direction, pace, rhythm, e.g. 'walks slowly toward camera, shoulders hunched, heavy steps'); no camera moves here; include linked @character and @location mentions inline in the action; do not append Cast:/Location: metadata; do not use camera-facing portrait posing as a default"},
             "performances": {"type": "array", "description": "one explicit physical pose, body orientation and eyeline for every character in this shot's cast", "items": {
                 "type": "object", "properties": {
                     "character": _ids_schema(cids),
-                    "pose": {"type": "string", "description": "specific visible stance, arm/hand position, gesture and prop interaction for this character in this exact moment"},
+                    "pose": {"type": "string", "description": "specific visible stance, arm/hand position, gesture and prop interaction for this character at the shot's first instant (its first frame)"},
                     "facing": {"type": "string", "description": "where the torso and head are physically turned, in relation to the other people, prop, or movement"},
-                    "gaze_target": {"type": "string", "description": "specific person, prop, path, or offscreen point the eyes focus on; use camera only when the story explicitly calls for direct address, a selfie, or a photo"}},
-                "required": ["character", "pose", "facing", "gaze_target"]}},
+                    "gaze_target": {"type": "string", "description": "a person IN this shot, a prop, a path, or a direction off frame ('a point just off frame left') the eyes focus on; never name a person who is not in this shot; use camera only when the story explicitly calls for direct address, a selfie, or a photo"},
+                    "expression": {"type": "string", "enum": list(EXPRESSION_KEYS), "description": "the face this character shows in this moment"},
+                    "expression_strength": {"type": "string", "enum": ["subtle", "clear", "intense"]}},
+                "required": ["character", "pose", "facing", "gaze_target", "expression"]}},
             "dialogue": {"type": "array", "items": {"type": "object", "properties": {
                 "speaker": _ids_schema(cids), "line": {"type": "string"},
-                "emotion": {"type": "string", "description": "acting direction for the voice, 3-8 words, e.g. thrilled, shouting with joy"}}, "required": ["speaker", "line"]}},
+                "emotion": {"type": "string", "description": "acting direction for the voice, 3-8 words, e.g. thrilled, shouting with joy"},
+                "voiceover": {"type": "boolean", "description": "true for narration or inner voice heard over the picture: no one on screen moves their lips, even if the narrator is the person we see"}}, "required": ["speaker", "line"]}},
             "sound": {"type": "string"},
             "action_seconds": {"type": "number", "description": "seconds of action besides speech, 1-6"},
             "continuous_with_previous": {"type": "boolean"},
@@ -480,6 +492,17 @@ SHOT_CONTINUITY_RULES = (
     "through the space, with sound carrying the mood."
 )
 
+ENGINE_RULES = (
+    " How the shots get rendered (plan for it): a shot where a visible face speaks a line, or a performer sings the "
+    "song (sings=true), goes to a lip-sync model that animates a talking or singing face and barely moves the body, "
+    "so keep those shots medium to close, the face large and toward camera, the body mostly still. Every other shot "
+    "(walking, running, dancing, gestures, b-roll) goes to a motion model that moves bodies well but cannot move lips "
+    "to a voice. So never put on-screen dialogue on a walking, running or dancing shot: make narration over movement "
+    "a voice-over line (voiceover=true), or cut to a closer still shot for the spoken line. One continuous movement "
+    "per shot, 3-6 seconds: a dance or walk longer than 8 seconds is split into separate cuts of about 5 seconds, "
+    "so describe its beats in order, one sentence each. Camera moves go only in camera, never in action."
+)
+
 
 def _budget_brief(scene: dict) -> str:
     budget = scene.get("budget") or {}
@@ -505,6 +528,13 @@ def plan_shots(s: dict, b: dict, scene: dict, prev: dict | None = None, nxt: dic
         "the path or focal point during movement. No one looks into the camera unless the story explicitly asks "
         "for direct address, a selfie or a photo; never leave eyelines implied or use generic 'looks forward'. "
         "The action text must also state the visible beat in present tense, not merely summarize intention. "
+        "Name only people who are IN this shot (its characters list) in its action, pose, facing and gaze_target: "
+        "the image model draws every person the text names, so a listener outside the frame is a direction, e.g. "
+        "'looks at a point just off frame right', never 'looks at the Man offscreen'. Never quote the spoken line "
+        "in action (it is drawn as a caption); it belongs only in dialogue. Each pose is the shot's FIRST instant "
+        "(its first frame): a shot that changes state (waking, standing up, turning) poses the starting state and "
+        "lets action describe the change, and gives a neutral expression when the face changes during the shot. "
+        "In a close-up describe only what the frame shows (face, shoulders, a raised hand), not legs or feet. "
         "Include each cast member and the assigned location as inline @mentions at the point they appear in the action. "
         "Never append a trailing Cast: or Location: list. "
         "split long dialogue across shots so no shot has more than about 20 words; "
@@ -521,7 +551,7 @@ def plan_shots(s: dict, b: dict, scene: dict, prev: dict | None = None, nxt: dic
          "exact time range. Do not add establishing coverage, reaction shots, exits, entrances, travel, props or "
          "movements absent from the source. Preserve abrupt cuts and shot order. Never let details from other "
          "timestamps leak into this shot. " if reference_mode else "") +
-        ("" if reference_mode else SHOT_CONTINUITY_RULES)
+        ("" if reference_mode else SHOT_CONTINUITY_RULES) + ENGINE_RULES
     )
     user = (f"{_bible_brief(b)}\n\nSCENE {scene['id']} at {scene.get('location_id')} ({scene.get('time_of_day', '')}):\n"
             f"Summary: {scene.get('summary', '')}\nCharacters: {scene.get('characters')}\n"
@@ -543,14 +573,21 @@ def plan_shots(s: dict, b: dict, scene: dict, prev: dict | None = None, nxt: dic
         store.normalize_cast(b["characters"], sh)
         for ch in sh.get("characters", []):
             ch["outfit"] = _match_outfit(b, ch["id"], outfits.get(ch["id"]))
+        for perf in sh.get("performances") or []:     # the face each character shows is forced in frame and take
+            entry = next((ch for ch in sh.get("characters", []) if ch.get("id") == perf.get("character")), None)
+            if entry is not None and perf.get("expression") in EXPRESSION_KEYS and perf["expression"] != "neutral":
+                entry["expression"] = perf["expression"]
+                entry["expression_strength"] = perf.get("expression_strength") if perf.get("expression_strength") in (
+                    "subtle", "clear", "intense") else "clear"
         action = _shot_action_with_performance(sh, b, scene)
         shots.append(new_shot(
             scene_id=scene["id"], id=f"{scene['id']}_SH{i:02d}",
-            location_id=scene.get("location_id"), time_of_day=_match_tod(b, scene),
+            location_id=scene.get("location_id"), time_of_day=_match_tod(b, scene), light=scene_light(b, scene),
             framing=sh.get("framing", "medium"), camera=sh.get("camera", ""),
             characters=sh.get("characters", []), action=action,
             dialogue=[d for d in sh.get("dialogue", []) if d.get("line", "").strip()],
             sound=sh.get("sound", ""), action_seconds=float(sh.get("action_seconds") or 2),
+            **({"sings": bool(sh["sings"])} if "sings" in sh else {}),
             # A chained shot never gets its own reference-built frame (it starts from the previous take's last
             # frame), so identity drifts with every link. The planner only records the hint; chaining stays a
             # deliberate choice in the shot list.
@@ -631,9 +668,17 @@ def _match_tod(b, scene):
     return next(iter(loc.get("variants") or {"day": ""}), t)
 
 
+def scene_light(b, scene) -> str:
+    """The scene's own time-of-day text when it says more than the location variant the shot is matched to
+    ("Dusk, golden-hour romantic fantasy" vs "dusk"): the frame prompt draws this light, so two scenes at the same
+    variant keep their different moods."""
+    t = str(scene.get("time_of_day") or "").strip()
+    return t if t and t.lower() != _match_tod(b, scene).lower() else ""
+
+
 def new_shot(**fields) -> dict:
     shot = {
-        "id": "", "scene_id": "", "order": 0, "location_id": "", "time_of_day": "",
+        "id": "", "scene_id": "", "order": 0, "location_id": "", "time_of_day": "", "light": "",
         "framing": "medium", "camera": "", "characters": [], "action": "", "dialogue": [],
         "sound": "", "action_seconds": 2.0, "duration_s": 0.0, "duration_locked": False,
         "start_mode": "new", "frame_source": "", "engine": "", "end_frame": "",
@@ -672,6 +717,69 @@ def compute_duration(shot: dict, b: dict, max_seconds: float) -> float:
     return round(min(max(total, floor), max_seconds), 1)
 
 
+MOTION_SHOT_MAX_SECONDS = 8.0     # longer body movement is split into cuts (Wan chains degrade after ~8 s)
+MOTION_SHOT_TARGET_SECONDS = 5.0
+
+
+def split_motion_shots(shots: list[dict], max_seconds: float = MOTION_SHOT_MAX_SECONDS,
+                       target_seconds: float = MOTION_SHOT_TARGET_SECONDS) -> list[dict]:
+    """A long shot without on-screen speech or singing (a dance, a walk) becomes several cuts of about 5 s, each
+    with its part of the action in order and its own first frame. One long motion take is rendered as chained
+    pieces, and faces, light and even the room drift a little at every hand-over; a cut resets all of that.
+    Lip-sync shots are left alone. Returns the new list (the split shots keep the original's order)."""
+    from . import prompts, providers
+    out = []
+    for sh in shots:
+        d = float(sh.get("duration_s") or 0)
+        if (d <= max_seconds or not sh.get("characters") or providers.on_screen_speech(sh) or providers.shot_sings(sh)
+                or sh.get("cutaway")):
+            out.append(sh)
+            continue
+        k = max(2, math.ceil(d / target_seconds - 0.2))
+        staged = prompts.staged(sh)
+        parts = [x for x in re.split(r"(?<=[.!?])\s+", staged.get("action") or "") if x.strip()]
+        for i in range(k):
+            if len(parts) >= k:
+                action = " ".join(parts[round(i * len(parts) / k):round((i + 1) * len(parts) / k)])
+            else:
+                action = staged.get("action") or ""
+                if i:
+                    action = "Continuing the same movement: " + action
+            piece = copy.deepcopy(sh)
+            piece.update(id=sh["id"] if i == 0 or not sh.get("id") else f"{sh['id']}_{i + 1}", action=action,
+                         camera=staged.get("camera", ""), duration_s=round(d / k, 2),
+                         action_seconds=round(d / k - 0.5, 2), start_mode="new",
+                         flows_from_previous=bool(i) or sh.get("flows_from_previous", False),
+                         frame={"candidates": [], "selected": None, "locked": False, "bible_sig": ""},
+                         takes={"items": [], "selected": None, "locked": False, "trim_in": 0.0, "trim_out": 0.0},
+                         split_from=sh.get("id") or "")
+            if i:
+                piece.pop("first_frame", None)       # blocking describes the opening moment of the original only
+            out.append(piece)
+    for n, sh in enumerate(out):
+        sh["order"] = n
+    return out
+
+
+def assign_motion_presets(shots: list[dict], log=print) -> int:
+    """Give each body-movement shot (no on-screen speech, no singing) the motion-library clip that fits its action,
+    so it renders with Wan Animate following a real movement. Shots that already have one keep it."""
+    from . import motion_library, providers
+    rows = motion_library.items()
+    n = 0
+    for sh in shots:
+        if (sh.get("motion_preset") or sh.get("motion_ref") or not sh.get("characters")
+                or providers.on_screen_speech(sh) or providers.shot_sings(sh)):
+            continue
+        row = motion_library.match(sh, rows)
+        if row:
+            sh["motion_preset"] = row["id"]
+            n += 1
+    if n:
+        log(f"  motion library: {n} shot(s) follow a library move (Wan Animate)")
+    return n
+
+
 def plan_episode(s: dict, sid: str, story: str, log=print, reference_mode: bool = False) -> tuple[list, list, dict]:
     """(scenes, shots, check): check compares the plan with the runtime / shot count the brief asks for."""
     b = store.bible(sid)
@@ -700,6 +808,14 @@ def plan_episode(s: dict, sid: str, story: str, log=print, reference_mode: bool 
         fit_durations(shots, scenes, b, s["ltx"]["max_seconds"])
     check = plan_check(budget, shots)
     log(("✓ " if check["ok"] else "⚠ ") + check["message"])
+    if not reference_mode and not budget["shots"]:       # a shot count stated in the brief is a hard limit
+        before = len(shots)
+        shots = split_motion_shots(shots)
+        if len(shots) > before:
+            log(f"  split long movement shots into cuts of about {MOTION_SHOT_TARGET_SECONDS:.0f}s: "
+                f"{before} -> {len(shots)} shots (same runtime)")
+    if not reference_mode:
+        assign_motion_presets(shots, log)
     return scenes, shots, check
 
 

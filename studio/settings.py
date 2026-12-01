@@ -31,6 +31,8 @@ DEFAULTS = {
     "ffprobe": "",
     "candidates_per_shot": 4,
     "takes_per_shot": 2,
+    # local takes whose faces drift from the character references are re-rendered with a new seed (free, GPU time)
+    "likeness_rerolls": 2,
     "image": {"width": 1344, "height": 768},
     "video": {"width": 1024, "height": 576, "fps": 24},
     "flux": {
@@ -124,10 +126,30 @@ DEFAULTS = {
         "width": 848,
         "height": 480,
         "fps": 16,
-        "steps": 4,
-        "shift": 5.0,
+        # 6 steps on one schedule: 0-2 high-noise WITHOUT the speed LoRA at cfg motion_cfg (it lays out the motion;
+        # the 4-step distill alone gives slow, small movement), 2-3 high-noise with it, 3-6 low-noise with it.
+        "steps": 6,
+        "motion_steps": 2,
+        "motion_cfg": 2.0,          # 3.5 smeared limbs and made Wan repaint clothes from the prompt (A/B, 2026-11-30)
+        "high_steps_end": 3,
+        "high_lora_scale": 1.0,     # character LoRAs on the high-noise side (lower lost the faces in A/B tests)
+        "interpolate": 2,           # RIFE doubles 16 fps to 32 fps in ComfyUI; ffmpeg's minterpolate warped fast limbs
+        "interp_model": "rife_v4.26.safetensors",
+        "shift": 8.0,               # 5.0 ghosted (double exposure) on walks across the frame with the motion pass (A/B 2026-12-01)
         "max_seconds": 5,
+        "chain": True,              # a longer shot is built from chained clips (each segment's faces checked)
+        "chain_max_seconds": 10,        # at most 2 pieces: past ~8 s light, room and faces drift; plan cuts instead
+        "chain_segment_seconds": 5.0,   # each piece starts on a frame of the one before chosen for its faces
+        "handover_window": 0.3,         # ...from the last 30% of the segment before
         "negative": "blurry, static, deformed, extra fingers, watermark, subtitles, text",
+    },
+    "wan_animate": {                  # Wan 2.2 Animate: the first frame performs a driving video's movement (SDPose)
+        "unet": "wan2.2_animate_14B_int8_convrot.safetensors",
+        "lora": "lightx2v_I2V_14B_480p_cfg_step_distill_rank64_bf16.safetensors",
+        "clip_vision": "clip_vision_h.safetensors",
+        "pose_model": "sdpose_wholebody_fp16.safetensors",
+        "person_detector": "rt_detr_v4-x-hgnet_fp16.safetensors",
+        "max_people": 2, "steps": 6, "cfg": 1.0, "shift": 5.0, "chunk": 77, "motion_frames": 5, "max_seconds": 20,
     },
     "ltx_lipsync": {
         "template": "workflows/ltx2.3_ia2v_api.json",

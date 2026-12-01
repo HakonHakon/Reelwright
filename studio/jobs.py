@@ -18,7 +18,7 @@ from collections import deque
 from contextlib import nullcontext
 
 from . import comfy as comfy_mod
-from . import blocking, claude_bridge, elements, cloud, higgsfield, llm, media, planner, prompts, store, workflows, providers, lipsync_engine, lipsync, openart, openart_mcp, openart_images
+from . import blocking, claude_bridge, elements, motion_library, cloud, higgsfield, llm, media, planner, prompts, store, workflows, providers, lipsync_engine, lipsync, openart, openart_mcp, openart_images
 from . import settings as settings_mod
 
 
@@ -257,6 +257,11 @@ def _gpu_prepare(job: Job, s: dict, c: comfy_mod.Comfy):
     llm.unload(s["ollama_host"], [s["planner_model"], s["vision_model"]])
     from . import voices
     voices.unload(s)
+
+
+def _sent(stages: list) -> dict:
+    """The record the Frames tab shows behind a candidate's "Prompt" button: every model call that made it."""
+    return {"stages": copy.deepcopy(stages), "recorded": store.now()}
 
 
 def _seed() -> int:
@@ -649,14 +654,20 @@ def _refs_prompt(base: str, groups, has_plate: bool, mention_entities: bool = Fa
 
 def _render_images(job, s, c, source, prompt, seed, n, loras, prefix, init_image=None, denoise=1.0,
                    ref_images=None, ref_files=None, openart_approval=None, shot_id="", sid="", eid="", aspect="16:9",
-                   image_options=None, ref_labels=None):
-    """ComfyUI output items, or {"data": png bytes} items for the cloud sources (ref_files: local paths)."""
+                   image_options=None, ref_labels=None, sent=None, label=""):
+    """ComfyUI output items, or {"data": png bytes} items for the cloud sources (ref_files: local paths).
+    sent: a list to append what was actually sent to the model (prompt, negative, model, seed, refs)."""
     w, h = s["image"]["width"], s["image"]["height"]
+    record = (lambda stage: sent.append(stage)) if isinstance(sent, list) else (lambda stage: None)
     openart_source = openart_images.parse_source(source)
     if openart_source:
         engine, model = openart_source
         n = 1
         mode = "image2image" if ref_files else "text2image"
+        record({"label": label, "engine": engine, "positive": openart_images.fit(prompt),
+                "negative": "(OpenArt takes no negative prompt)", "models": [model], "loras": [],
+                "input_images": list(ref_files or []), "ref_labels": list(ref_labels or []),
+                "settings": {"mode": mode, "aspect": aspect, **(image_options or {})}})
         line = openart.authorize_generation(openart_approval, shot_id, model, int(n), engine)
         try:
             data = openart_images.generate(job, engine, model, mode, prompt, n, aspect, ref_files or [],
@@ -671,6 +682,14 @@ def _render_images(job, s, c, source, prompt, seed, n, loras, prefix, init_image
     if cloud.is_image_source(source):
         neg = (s.get("_negative") or "").strip()
         full = prompt + (f" Avoid: {neg}." if neg else "")
+        try:
+            model_name = cloud.resolve_image(s, source)[1]
+        except Exception:
+            model_name = source
+        record({"label": label, "engine": source, "positive": full,
+                "negative": f"(sent inside the prompt as 'Avoid: {neg}.')" if neg else "(none)",
+                "models": [model_name], "loras": [], "input_images": list(ref_files or []),
+                "ref_labels": list(ref_labels or []), "settings": {"width": w, "height": h, "count": n}})
         try:
             data = cloud.generate_images(s, source, full, n, w, h,
                                          [store.abs_media(r) for r in (ref_files or [])], log=job.say)
@@ -689,6 +708,7 @@ def _render_images(job, s, c, source, prompt, seed, n, loras, prefix, init_image
             wf = workflows.flux_image(s, prompt, seed, w, h, n, loras, prefix, init_image, denoise)
     else:
         wf = workflows.zimage_image(s, prompt, seed, w, h, n, prefix, init_image, denoise)
+    record({**workflows.describe(wf, label), "engine": source})
     res = c.run(wf, cancel=lambda: job.cancel_flag)
     if not res["images"]:
         raise RuntimeError("ComfyUI returned no images")
@@ -1001,6 +1021,22 @@ def job_assistant_build(job, sid, eid, reference_files=None, model_ref="", video
     refs = [rel for rel in (reference_files or (e.get("assistant") or {}).get("reference_files") or [])
             if isinstance(rel, str) and os.path.isfile(store.abs_media(rel))]
     planning_story = e["story"]
+    watched = (e.get("assistant") or {}).get("videos") or []
+    video_plan = (e.get("assistant") or {}).get("video_plan") or ""
+    for item in watched:
+        text = str(item.get("text") or "")
+        if video_plan != "recreate" or len(planner.listed_shots(planning_story)) >= 2:
+            # A numbered, timecoded list fixes the shot count. As inspiration the breakdown should inform, not
+            # dictate; and when the Assistant's draft already lists the shots, a second numbered list would
+            # double the count.
+            text = re.sub(r"^(\d{1,3})\. ", "- ", text, flags=re.M)
+        planning_story += (f"\n\nSOURCE VIDEO {item.get('name') or ''} — "
+                           + ("RECREATE THIS SHOT BY SHOT (keep its shot order, timing and dialogue):"
+                              if video_plan == "recreate" else "REFERENCE ONLY (borrow look, mood and structure):")
+                           + f"\n{text}")
+    if watched:
+        job.say(f"Planning from the breakdown of {', '.join(str(v.get('name')) for v in watched)}"
+                f"{' (shot-by-shot recreation)' if video_plan == 'recreate' else ''}.")
     if refs:
         try:
             if llm.provider(s, "vision") == "ollama":
@@ -1151,7 +1187,8 @@ def job_assistant_build(job, sid, eid, reference_files=None, model_ref="", video
         job.say(f"Defined the project look and grade ({aspect}).")
 
         job.say("Planning scenes and shots…")
-        scenes, shots, check = planner.plan_episode(s, sid, planning_story, log=job.say)
+        scenes, shots, check = planner.plan_episode(s, sid, planning_story, log=job.say,
+                                                    reference_mode=bool(watched) and video_plan == "recreate")
         planner.add_entity_mentions(shots, sid)
     if not shots:
         raise ValueError("The Assistant did not produce any shots. Add more story detail and try again.")
@@ -1379,7 +1416,9 @@ def _reference_frame_candidates(job, s, c, sh, b, n, sig, out_dir, prefix):
         seed = _seed()
         job.say(f"{sh['id']}: step 1/2 - {n} compositions via Z-Image Turbo (text only)"
                 + (f", retry {round_no + 1}/{rounds} with new seeds" if round_no else "") + "...")
-        items = _render_images(job, s, c, "zimage", prompt, seed, n, [], prefix + "/composition")
+        composition_sent = []
+        items = _render_images(job, s, c, "zimage", prompt, seed, n, [], prefix + "/composition",
+                               sent=composition_sent, label="Step 1: composition (Z-Image Turbo, text only)")
         compositions = _save_outputs(c, items, out_dir, "layout_")
         composition_indices = {path: index for index, path in enumerate(compositions)}
         job.check()
@@ -1439,6 +1478,7 @@ def _reference_frame_candidates(job, s, c, sh, b, n, sig, out_dir, prefix):
         k = composition_indices[composition]
         current = composition
         identity_prompts = []
+        stages = copy.deepcopy(composition_sent)
         for offset in range(0, len(references), per_pass):
             job.check()
             group = references[offset:offset + per_pass]
@@ -1448,6 +1488,9 @@ def _reference_frame_candidates(job, s, c, sh, b, n, sig, out_dir, prefix):
             wf = workflows.qwen_frame_identity(s, source, group, s["image"]["width"],
                                                 s["image"]["height"], seed + k,
                                                 prefix + "/identity")
+            stages.append({**workflows.describe(wf, "Step 2: Qwen identity pass ("
+                                                + ", ".join(ch["name"] for ch, _, _ in group) + ")"),
+                           "engine": "qwen_edit"})
             result = c.run(wf, cancel=lambda: job.cancel_flag)
             job.check()
             if len(result["images"]) != 1:
@@ -1459,6 +1502,7 @@ def _reference_frame_candidates(job, s, c, sh, b, n, sig, out_dir, prefix):
             job.check()
             subject = blocking.subject_for(sh, ch["id"])
             role = roles.get(ch["id"], {})
+            subject = {**subject, "expression_text": blocking._expression(subject, role, ch.get("name") or ch["id"])}
             clothes = (ch.get("outfits") or {}).get(role.get("outfit") or ch.get("default_outfit") or "default", "")
             target = _place_of(sh, b, subject["gaze_target"])
             job.say(f"{sh['id']}: adding {ch['name']} into the frame ({subject['zone']}), candidate {accepted_index + 1}...")
@@ -1466,6 +1510,7 @@ def _reference_frame_candidates(job, s, c, sh, b, n, sig, out_dir, prefix):
                                              clothes, target, c.upload(store.abs_media(rel), f"studio_{token}_insref{n_ins}"
                                              f"{os.path.splitext(rel)[1]}"), s["image"]["width"], s["image"]["height"],
                                              seed + k + 100, prefix + "/insert")
+            stages.append({**workflows.describe(wf, f"Insert {ch['name']} (Qwen edit)"), "engine": "qwen_edit"})
             result = c.run(wf, cancel=lambda: job.cancel_flag)
             job.check()
             if len(result["images"]) != 1:
@@ -1477,6 +1522,8 @@ def _reference_frame_candidates(job, s, c, sh, b, n, sig, out_dir, prefix):
                 wf = workflows.qwen_frame_performance(
                     s, c.upload(current, f"studio_{token}_perf{k}_{n_ins}.png"), _place_of(sh, b, ch["id"]), subject,
                     target, s["image"]["width"], s["image"]["height"], seed + k + 200, prefix + "/performance")
+                stages.append({**workflows.describe(wf, f"{ch['name']}'s expression and gaze (Qwen edit)"),
+                               "engine": "qwen_edit"})
                 result = c.run(wf, cancel=lambda: job.cancel_flag)
                 job.check()
                 if len(result["images"]) != 1:
@@ -1495,7 +1542,7 @@ def _reference_frame_candidates(job, s, c, sh, b, n, sig, out_dir, prefix):
                       "refs": [rel for _, rel in found], "composition": store.rel(composition),
                       "first_frame": copy.deepcopy(sh.get("first_frame")),
                       "composition_check": composition_checks.get(composition),
-                      "identity_prompts": identity_prompts, "check": None})
+                      "identity_prompts": identity_prompts, "sent": _sent(stages), "check": None})
     # The next shot must be able to load Z-Image without holding Qwen's models in VRAM.
     c.free()
     if sh.get("first_frame") is not None and cands:
@@ -1667,11 +1714,14 @@ def job_frames(job, sid, eid, shot_ids=None, force=False, source_override="", ch
                 loras = prompts.image_loras(sh, b, float(s["flux"]["second_lora_scale"])) if eng == "flux_lora" else []
                 prompt, seed, dn = prompts.image_prompt(sh, b), _seed(), float(cont["punch_in_denoise"])
                 job.say(f"{sh['id']}: punch-in from master {master['id']} ({framing}, crop {frac:.2f}, {pos}, denoise {dn})...")
+                sent = []
                 items = _render_images(job, s, c, eng, prompt, seed, candidate_count, loras, f"studio/{eid}/{sh['id']}",
-                                       init_image=name, denoise=dn)
+                                       init_image=name, denoise=dn, sent=sent,
+                                       label=f"Punch-in on {os.path.basename(sel['file'])}")
                 paths = _save_outputs(c, items, out_dir, "p")
                 cands = [{"file": store.rel(p), "source": "punch_in", "from": sel["file"], "seed": seed,
-                          "sig": sig, "prompt": prompt, "loras": loras, "check": None} for p in paths]
+                          "batch_index": k, "sig": sig, "prompt": prompt, "loras": loras, "sent": _sent(sent),
+                          "check": None} for k, p in enumerate(paths)]
         elif src == "qwen_2511":
             found = _qwen2511_refs(sh, b, int(s["qwen_2511"].get("max_refs", 3)))
             seed = _seed()
@@ -1684,17 +1734,22 @@ def job_frames(job, sid, eid, shot_ids=None, force=False, source_override="", ch
                 job.say(f"{sh['id']}: {candidate_count} candidates via Qwen 2511 from {len(found)} photo(s) "
                         f"({', '.join(ch['name'] for ch, _ in found)})...")
                 wf = workflows.qwen2511_image(s, prompt, seed, w, h, candidate_count, names, f"studio/{eid}/{sh['id']}")
+                sent = [{**workflows.describe(wf, "Qwen Image Edit 2511 from reference photos"), "engine": "qwen_2511",
+                         "ref_labels": [f"image{i + 1}: {ch['name']} ({rel})" for i, (ch, rel) in enumerate(found)]}]
                 items = c.run(wf, cancel=lambda: job.cancel_flag)["images"]
                 c.free()                        # the next shot may need Z-Image; Qwen 2511 fills the 3090
             else:                               # nobody's face is in the shot (insert, back of head): text is enough
                 prompt = prompts.image_prompt(sh, b)
                 job.say(f"{sh['id']}: no visible face with a photo - {candidate_count} candidates via Z-Image (text)...")
-                items = _render_images(job, s, c, "zimage", prompt, seed, candidate_count, [], f"studio/{eid}/{sh['id']}")
+                sent = []
+                items = _render_images(job, s, c, "zimage", prompt, seed, candidate_count, [], f"studio/{eid}/{sh['id']}",
+                                       sent=sent, label="Z-Image (text only)")
             paths = _save_outputs(c, items, out_dir, "c")
             job.say(f"  {len(paths)} images in {time.time() - t0:.0f}s")
             cands = [{"file": store.rel(p), "source": "qwen_2511" if found else "zimage", "seed": seed,
                       "batch_index": k, "sig": sig, "prompt": prompt, "loras": [], "plate": None,
-                      "refs": [rel for _, rel in found], "check": _identity_check(p, sh, b) if found else None}
+                      "refs": [rel for _, rel in found], "sent": _sent(sent),
+                      "check": _identity_check(p, sh, b) if found else None}
                      for k, p in enumerate(paths)]
             for cand in cands:
                 if cand["check"] and cand["check"]["issues"]:
@@ -1750,17 +1805,19 @@ def job_frames(job, sid, eid, shot_ids=None, force=False, source_override="", ch
                     f"{f' from {len(ref_files)} reference image(s)' if ref_files else ''}"
                     f"{f' on location plate (denoise {denoise})' if plate else ''}...")
             t0 = time.time()
+            sent = []
             items = _render_images(job, s, c, src, prompt, seed, candidate_count, loras, f"studio/{eid}/{sh['id']}",
                                    init_image=init_name, denoise=denoise,
                                    ref_files=ref_files, openart_approval=openart_approval,
                                    shot_id=sh["id"], sid=sid, eid=eid,
                                    aspect=b["style"].get("aspect") or "16:9", image_options=image_options or {},
-                                   ref_labels=ref_labels)
+                                   ref_labels=ref_labels, sent=sent,
+                                   label=f"{src}" + (f" on location plate {os.path.basename(plate)}" if plate else ""))
             paths = _save_outputs(c, items, out_dir, "c")
             job.say(f"  {len(paths)} images in {time.time() - t0:.0f}s")
             cands = [{"file": store.rel(p), "source": src, "seed": seed, "batch_index": k, "sig": sig,
                       "prompt": prompt, "loras": loras, "plate": plate, "refs": ref_files,
-                      "ref_labels": ref_labels,
+                      "ref_labels": ref_labels, "sent": _sent(sent),
                       "image_options": image_options or {},
                       "check": _identity_check(p, sh, b) if is_cloud and found else None}
                      for k, p in enumerate(paths)]
@@ -1887,12 +1944,16 @@ def job_refine(job, sid, eid, shot_id, cand_index, engine="flux_lora", denoise=0
     loras = prompts.image_loras(sh, b, float(s["flux"]["second_lora_scale"])) if engine == "flux_lora" else []
     seed = _seed()
     job.say(f"Refining {shot_id} candidate {cand_index} with {engine} (denoise {denoise})...")
+    sent = []
     items = _render_images(job, s, c, engine, prompts.image_prompt(sh, b), seed, 2, loras,
-                           f"studio/{eid}/{shot_id}_refine", init_image=name, denoise=float(denoise))
+                           f"studio/{eid}/{shot_id}_refine", init_image=name, denoise=float(denoise),
+                           sent=sent, label=f"Refine {os.path.basename(cand['file'])} with {engine}")
     paths = _save_outputs(c, items, _ep_path(sid, eid, "frames", shot_id), "r")
     sig = store.bible_signature(b, sh)
     _add_candidates(sid, eid, shot_id, [{"file": store.rel(p), "source": f"refine:{engine}", "seed": seed,
-                                         "sig": sig, "from": cand["file"], "check": None} for p in paths])
+                                         "sig": sig, "from": cand["file"], "batch_index": k,
+                                         "prompt": sent[0]["positive"] if sent else None, "sent": _sent(sent),
+                                         "check": None} for k, p in enumerate(paths)])
     job.say("Done.")
 
 
@@ -1932,6 +1993,7 @@ def _anchor_end(s, sh) -> bool:
     """Static close / punch-in shots: use the first frame as the end guide so LTX can't cut away."""
     if not (s.get("continuity") or {}).get("anchor_end", True):
         return False
+    sh = prompts.staged(sh)
     if any(w in (sh.get("camera") or "").lower() for w in MOVING_CAMERA):
         return False
     return sh.get("start_mode") == "punch_in" or (sh.get("framing") or "").lower() in prompts.CLOSE_FRAMINGS
@@ -2047,17 +2109,361 @@ def take_identity_check(s, path, sh, b, seconds) -> dict | None:
         media.frame_at(s["ffmpeg"], path, still, max(0.0, float(seconds or 0) / 2))
     except media.MediaError:
         return None
-    return _identity_check(still, sh, b)
+    check = _identity_check(still, sh, b)
+    check["cuts"] = media.scene_cuts(s["ffmpeg"], path)
+    return check
+
+
+LIKENESS_ENGINES = {"wan", "wan_animate", "ltx", "minimax_local", "ltx_lipsync", "infinitetalk"}   # local: a re-roll costs only time
+LIKENESS_SAMPLES = (0.05, 0.5, 0.95)
+DRIFT_DROP = 0.25      # a face this much less like its references than at the start has turned into someone else
+
+
+def has_motion_source(sh) -> bool:
+    return bool(sh.get("motion_ref") or (sh.get("motion_preset") and motion_library.get(sh["motion_preset"]))
+                or (sh.get("reference") or {}).get("start_s") is not None)
+
+
+def motion_driver(s, sid, eid, e, sh, seconds, out_dir) -> str | None:
+    """The driving clip for Wan Animate at Wan's size and 16 fps, `seconds` long (its last frame held if the source is
+    shorter): the shot's uploaded motion reference from motion_ref_start, else its motion-library clip, else (a
+    reconstructed episode) the shot's own window of the source video. None when the shot has none of these."""
+    src, start = "", 0.0
+    preset = motion_library.get(sh.get("motion_preset") or "") if sh.get("motion_preset") else None
+    if sh.get("motion_ref") and os.path.exists(store.abs_media(sh["motion_ref"])):
+        src, start = store.abs_media(sh["motion_ref"]), float(sh.get("motion_ref_start") or 0)
+    elif preset and os.path.exists(store.abs_media(preset["file"])):
+        src = store.abs_media(preset["file"])
+    else:
+        ref = sh.get("reference") or {}
+        source = ((e.get("reference_rebuild") or {}).get("source") or (e.get("source_video_analysis") or {}).get("source"))
+        if source and ref.get("start_s") is not None and os.path.exists(store.abs_media(source)):
+            src, start = store.abs_media(source), float(ref["start_s"])
+    if not src:
+        return None
+    W, H, fps = int(s["wan"]["width"]), int(s["wan"]["height"]), int(s["wan"]["fps"])
+    frames = workflows.wan_frames(seconds, fps)
+    os.makedirs(out_dir, exist_ok=True)
+    dst = os.path.join(out_dir, f"{sh['id']}_driver_{int(time.time())}.mp4")
+    media._run([s["ffmpeg"], "-y", "-v", "error", "-ss", f"{start:.3f}", "-i", src, "-an",
+                "-vf", f"fps={fps},scale={W}:{H}:force_original_aspect_ratio=decrease,pad={W}:{H}:(ow-iw)/2:(oh-ih)/2,"
+                       f"setsar=1,tpad=stop_mode=clone:stop_duration={seconds + 1:.2f}",
+                "-frames:v", str(frames), "-c:v", "libx264", "-crf", "16", "-pix_fmt", "yuv420p", dst])
+    return dst
+
+
+def washed_out(s, path: str) -> float | None:
+    """Time (s) where a take dissolves into a bright haze (the picture loses most of its contrast against its own
+    first frame: a known Wan failure on bright scenes), or None."""
+    from PIL import Image, ImageStat
+    import tempfile
+    with tempfile.TemporaryDirectory(prefix="rw_wash_") as tmp:
+        try:
+            media._run([s["ffmpeg"], "-y", "-v", "error", "-i", path, "-vf", "fps=2,scale=160:-1,format=gray",
+                        os.path.join(tmp, "f%04d.png")])
+        except media.MediaError:
+            return None
+        frames = sorted(os.listdir(tmp))
+        stds = [ImageStat.Stat(Image.open(os.path.join(tmp, f))).stddev[0] for f in frames]
+    if len(stds) < 3 or stds[0] < 8:
+        return None
+    for i, v in enumerate(stds[1:], 1):
+        if v < stds[0] * 0.55:
+            return i / 2.0
+    return None
+
+
+def job_motion_starter(job, only=None):
+    """Render the motion library's starter set locally: Z-Image draws neutral studio figures (one and two people,
+    full body and waist up), Wan 2.2 animates each basic move from them. Moves already in the library are skipped."""
+    s, c = _ctx()
+    have = {x["id"] for x in motion_library.items()}
+    todo = [m for m in motion_library.STARTER if m[0] not in have and (not only or m[0] in only)]
+    rev = [r for r in motion_library.REVERSED if r[0] not in have and (not only or r[0] in only)]
+    if not todo and not rev:
+        job.say("The starter moves are already in the library.")
+        return
+    _gpu_prepare(job, s, c)
+    work = os.path.join(motion_library.root(), "_work")
+    os.makedirs(work, exist_ok=True)
+    cfg = copy.deepcopy(s)
+    cfg["wan"].update(width=480, height=848)               # portrait; landscape projects get it letterboxed
+    bases = {}
+    job.progress = [0, len(todo) + len(rev)]
+    for key in sorted({m[5] for m in todo}):
+        job.check()
+        job.say(f"Drawing the neutral figure '{key}'...")
+        res = c.run(workflows.zimage_image(s, motion_library.BASES[key], 7100 + len(bases), 576, 1024,
+                                           prefix="studio/motion_base"), cancel=lambda: job.cancel_flag)
+        bases[key] = _save_outputs(c, res["images"][:1], work, f"base_{key}")[0]
+    done = 0
+    for mid, name, tags, framing, people, base, motion in todo:
+        job.check()
+        job.say(f"[{done + 1}/{len(todo) + len(rev)}] {name}...")
+        wf = workflows.wan_i2v(cfg, motion + " Plain bright studio, steady locked-off camera, the people stay fully in "
+                               "frame, natural real-time speed.", c.upload(bases[base], f"motion_base_{base}.png"),
+                               workflows.wan_frames(5.0, int(cfg["wan"]["fps"])), 4100 + done, None, "studio/motion")
+        for attempt in range(3):                       # a hazy, washed-out render is re-rolled (local, free)
+            wf["20"]["inputs"]["noise_seed"] = wf["21"]["inputs"]["noise_seed"] = 4100 + done + 7919 * attempt
+            if "19" in wf:
+                wf["19"]["inputs"]["noise_seed"] = 4100 + done + 7919 * attempt
+            res = c.run(wf, cancel=lambda: job.cancel_flag)
+            clip = _save_outputs(c, res["videos"][:1], work, f"{mid}_a{attempt}")[0]
+            haze = washed_out(s, clip)
+            if haze is None:
+                break
+            job.say(f"  washed out at {haze:.1f}s - re-rolling")
+        motion_library.add(clip, name, tags, framing, people, "starter", motion, mid, 5.0, move=True)
+        done += 1
+        job.progress = [done, len(todo) + len(rev)]
+    for mid, name, tags, framing, people, src_id in rev:
+        src_row = motion_library.get(src_id)
+        if not src_row:
+            continue
+        out = os.path.join(work, f"{mid}.mp4")
+        media._run([s["ffmpeg"], "-y", "-v", "error", "-i", store.abs_media(src_row["file"]), "-vf", "reverse", "-an",
+                    "-c:v", "libx264", "-crf", "16", "-pix_fmt", "yuv420p", out])
+        motion_library.add(out, name, tags, framing, people, "starter", f"{src_row['name']}, played backwards", mid,
+                           src_row.get("seconds") or 5.0, move=True)
+        done += 1
+        job.progress = [done, len(todo) + len(rev)]
+    job.say(f"Motion library: {len(motion_library.items())} moves.")
+
+
+def wan_interp(s, c) -> str | None:
+    """The RIFE model for doubling Wan's 16 fps in ComfyUI, when configured and installed (else None: the edit
+    falls back to ffmpeg)."""
+    name = s["wan"].get("interp_model") or ""
+    if int(s["wan"].get("interpolate", 1) or 1) < 2 or not name:
+        return None
+    try:
+        return name if name in c.options("FrameInterpolationModelLoader", "model_name") else None
+    except Exception:
+        return None
+
+
+def _face_refs(sh, b) -> dict:
+    return {cid: rs for cid, rs in ((c["id"], [store.abs_media(r) for r in elements.character_refs(c)])
+                                    for c, _ in prompts.characters_in(sh, b)) if rs}
+
+
+def _frame_likeness(path: str, refs: dict) -> float:
+    """Worst character's best face similarity in one still (0 when someone's face is not found)."""
+    from . import detect
+    try:
+        faces = detect.analyze(path, refs)["faces"]
+    except Exception:
+        return 0.0
+    return min((max((f["sims"].get(cid, 0) for f in faces), default=0) for cid in refs), default=0.0)
+
+
+def chain_handover(s, seg: str, refs: dict, work: str, tag: str) -> tuple[str, str, float]:
+    """Where the next chained segment starts. Wan only sees one start image, so a last frame with a turned or
+    blurred face hands a worse face to the next segment and identity drifts with every link. Among the last
+    `handover_window` of the segment, pick the frame whose faces look most like the references, cut the segment
+    there, and start the next one from it. Returns (segment, start frame, likeness)."""
+    info = media.probe(s["ffprobe"], seg)
+    fps = info["fps"] or 16.0
+    total = max(1, round(info["video_duration"] * fps))
+    window = float(s["wan"].get("handover_window", 0.3))
+    picks = sorted({total - 1 - round(k * window * total / 4) for k in range(5)})
+    best = None
+    for k in reversed(picks):                    # latest first: a tie keeps the later frame
+        if k < 1:
+            continue
+        still = os.path.join(work, f"{tag}_f{k}.png")
+        media._run([s["ffmpeg"], "-y", "-v", "error", "-i", seg, "-vf", f"select=eq(n\\,{k})", "-fps_mode", "passthrough",
+                    "-frames:v", "1", still])
+        if not os.path.exists(still):
+            continue
+        score = _frame_likeness(still, refs) if refs else 0.0
+        # prefer later frames on ties: a frame cut earlier shortens the segment and costs render time
+        if best is None or score > best[1] + 0.03:
+            best = (k, score, still)
+    if best is None:
+        last = media.last_frame(s["ffmpeg"], seg, os.path.join(work, f"{tag}_last.png"))
+        return seg, last, 0.0
+    k, score, still = best
+    if k < total - 1:
+        cut = os.path.splitext(seg)[0] + "_cut.mp4"
+        media._run([s["ffmpeg"], "-y", "-v", "error", "-i", seg, "-vf", f"trim=end_frame={k + 1},setpts=PTS-STARTPTS",
+                    "-an", "-c:v", "libx264", "-crf", "16", "-pix_fmt", "yuv420p", cut])
+        seg = cut
+    return seg, still, score
+
+
+def wan_chain(job, s, c, sh, b, first, seconds, seed, prefix, out_dir, eid):
+    """A Wan take longer than one clip: segments of up to wan.chain_segment_seconds, each starting on a frame of the
+    one before (the best-likeness frame near its end, see chain_handover). A segment that loses a face is re-rolled
+    (local, free) so drift is not carried into the next one; the best attempt is kept. Segments are added until
+    the shot is covered. Returns (path, render seconds, frames)."""
+    fps = int(s["wan"]["fps"])
+    seg_max = min(float(s["wan"]["max_seconds"]), float(s["wan"].get("chain_segment_seconds") or s["wan"]["max_seconds"]))
+    interp = wan_interp(s, c)
+    out_fps = workflows.wan_output_fps(s, interp)
+    n = max(1, math.ceil(seconds / seg_max - 0.15))
+    tries = 1 + int(s.get("likeness_rerolls", 2))
+    refs = _face_refs(sh, b)
+    work = os.path.join(out_dir, f"{sh['id']}_chain_{seed}")
+    os.makedirs(work, exist_ok=True)
+    cur, parts, render_s, frames_total, covered, i = first, [], 0.0, 0, 0.0, 0
+    while seconds - covered > 0.4 and i < 2 * n + 2:
+        length = max(1.0, min(seconds / n, seconds - covered + 0.3))
+        frames = workflows.wan_frames(length, fps)
+        best = None
+        for attempt in range(tries):
+            job.check()
+            name = c.upload(cur, f"studio_{eid}_{sh['id']}_seg{i}_{seed}.png")
+            wf = workflows.wan_i2v(s, prompts.motion_prompt(sh, b, "wan", segment=(min(i, n - 1), n)), name, frames,
+                                   seed + 7919 * i + 104729 * attempt, prompts.video_loras(sh, b), f"{prefix}_seg",
+                                   interp_model=interp, negative_extra=prompts.expression_negative(sh))
+            res = c.run(wf, cancel=lambda: job.cancel_flag)
+            if not res["videos"]:
+                raise RuntimeError("ComfyUI returned no video")
+            seg = _save_outputs(c, res["videos"][:1], work, f"seg{i}_a{attempt}")[0]
+            render_s += res["seconds"]
+            info = media.probe(s["ffprobe"], seg)
+            likeness = take_likeness(s, seg, sh, b, info["duration"])
+            drift = likeness_drift(likeness, b)
+            if media.scene_cuts(s["ffmpeg"], seg):
+                drift.append("model-made cut")
+            score = likeness_score({"likeness": likeness}) - (1 if drift else 0)
+            if best is None or score > best[0]:
+                best = (score, seg)
+            job.say(f"  segment {i + 1}/{n} attempt {attempt + 1}: "
+                    + (", ".join(f"{k} {'/'.join('-' if v is None else f'{v:.2f}' for v in vs)}" for k, vs in likeness.items()) or "no faces")
+                    + (f" - {'; '.join(drift)}" if drift else ""))
+            if not drift:
+                break
+        seg = best[1]
+        last_needed = seconds - covered - media.probe(s["ffprobe"], seg)["video_duration"] <= 0.4
+        if not last_needed:
+            seg, cur, hand = chain_handover(s, seg, refs, work, f"seg{i}")
+            job.say(f"  hand-over frame for segment {i + 2}: likeness {hand:.2f}")
+        seg_s = media.probe(s["ffprobe"], seg)["video_duration"]
+        if parts:                                   # its first frame repeats the previous segment's hand-over frame
+            trimmed = os.path.splitext(seg)[0] + "_trim.mp4"
+            media._run([s["ffmpeg"], "-y", "-v", "error", "-i", seg, "-vf", "trim=start_frame=1,setpts=PTS-STARTPTS",
+                        "-an", "-c:v", "libx264", "-crf", "16", "-pix_fmt", "yuv420p", trimmed])
+            seg = trimmed
+        parts.append(seg)
+        frames_total += frames
+        covered += seg_s
+        i += 1
+    os.makedirs(out_dir, exist_ok=True)
+    path = os.path.join(out_dir, f"{sh['id']}_t_chain_{seed}.mp4")
+    normalised = []
+    for k, part in enumerate(parts):            # one codec/timebase so the concat demuxer can copy
+        dst = os.path.join(work, f"part{k}.mp4")
+        media._run([s["ffmpeg"], "-y", "-v", "error", "-i", part, "-an", "-r", str(out_fps), "-c:v", "libx264",
+                    "-crf", "16", "-pix_fmt", "yuv420p", "-video_track_timescale", "16000", dst])
+        normalised.append(dst)
+    media.concat(s["ffmpeg"], normalised, path)
+    return path, render_s, frames_total
+
+
+def take_likeness(s, path, sh, b, seconds) -> dict:
+    """{character id: [start, middle, end]}: best face similarity to all of that character's references at 5%, 50%
+    and 95% of a take; None where no face was visible at all."""
+    from . import detect
+    refs = {c["id"]: [store.abs_media(r) for r in elements.character_refs(c)] for c, _ in prompts.characters_in(sh, b)}
+    refs = {cid: rs for cid, rs in refs.items() if rs}
+    if not refs:
+        return {}
+    out = {cid: [] for cid in refs}
+    base = os.path.splitext(path)[0]
+    for i, frac in enumerate(LIKENESS_SAMPLES):
+        still = f"{base}_lk{i}.png"
+        try:
+            media.frame_at(s["ffmpeg"], path, still, float(seconds or 0) * frac)
+            measured = detect.analyze(still, refs)
+        except Exception:
+            return {}
+        finally:
+            if os.path.exists(still):
+                os.remove(still)
+        # No face at all: everyone turned away or left, nothing to judge. A face that shrank or blurred until the
+        # detector lost it is drift (re-rolls are free, so this errs on the strict side).
+        for cid in refs:
+            out[cid].append(round(max((f["sims"].get(cid, 0) for f in measured["faces"]), default=0), 3)
+                            if measured["faces"] else None)
+    return out
+
+
+def likeness_drift(likeness: dict, b: dict) -> list[str]:
+    """Flags for characters whose face the video lost: right at the start, then unlike the references later."""
+    from . import detect
+    flags = []
+    for cid, values in (likeness or {}).items():
+        start, later = values[0], [v for v in values[1:] if v is not None]
+        if start is None or start < detect.RESEMBLES or not later:
+            continue
+        worst = min(later)
+        if worst < detect.RESEMBLES or worst < start - DRIFT_DROP:
+            c = store.find_character(b["characters"], cid) or {}
+            flags.append(f"identity drift: {c.get('name') or cid} {start:.2f} at the start, {worst:.2f} later")
+    return flags
+
+
+def likeness_score(item: dict) -> float:
+    """Worst measured likeness of any character over the take (higher is better; unmeasured takes rank last)."""
+    values = [v for vs in (item.get("likeness") or {}).values() for v in vs if v is not None]
+    return min(values) if values else -1.0
+
+
+class _Attempts:
+    """range(n) that can grow: retry() adds one more pass (a free local re-roll of a drifted take)."""
+    def __init__(self, n):
+        self.n, self.rerolls = n, 0
+
+    def __iter__(self):
+        i = 0
+        while i < self.n:
+            yield i
+            i += 1
+
+    def retry(self):
+        self.n += 1
+        self.rerolls += 1
 
 
 def identity_flags(check: dict | None) -> list[str]:
     if not check:
         return []
     flags = [issue.replace("detector: ", "identity: ") for issue in check.get("critical") or []]
+    if check.get("cuts"):
+        flags.append(f"the model cut to a new shot at {', '.join(f'{x:.1f}s' for x in check['cuts'][:3])}")
     for cid, score in (check.get("identity_similarity") or {}).items():
         if check.get("identity_match") is False and score is not None:
             flags.append(f"identity drift: {cid} looks like its reference only {score:.2f}")
     return flags
+
+
+LIPSYNC_ENGINES = ("infinitetalk", "ltx_lipsync")
+
+
+def _voice_missing_lines(job, s, sid, eid, e, b, todo, engine_override=""):
+    """Lip-sync engines are driven by the voiced lines; a line without a voice take renders a silent, unmoving mouth.
+    Projects built by the assistant pick InfiniteTalk for dialogue shots but never ran "Voice all dialogue" (Cut), so
+    voice the missing lines here (VoiceStudio, local, cached per line) before rendering. True if anything was voiced."""
+    from . import dialogue, voices
+    voiced = lipsync_engine.line_takes(e)
+    missing = [sh["id"] for sh in todo
+               if (engine_override or sh.get("engine") or b["style"].get("default_engine") or "ltx") in LIPSYNC_ENGINES
+               and any((d.get("line") or "").strip() and (d.get("line") or "").strip() not in voiced
+                       for d in sh.get("dialogue") or [])]
+    if not missing:
+        return False
+    try:
+        voices.require(s)
+    except Exception as error:
+        raise ValueError(f"{', '.join(missing)}: lip-sync needs the dialogue voiced, and VoiceStudio is not "
+                         f"reachable ({error}). Start VoiceStudio, or voice the lines on the Cut page, then render again.")
+    job.say(f"Voicing the dialogue first ({', '.join(missing)} had unvoiced lines; lip-sync is driven by the voice)...")
+    # Every shot, not only `missing`: job_dialogue rebuilds all dialogue clips on the Cut timeline, and unchanged
+    # lines come from its cache.
+    dialogue.job_dialogue(job, sid, eid)
+    return True
 
 
 def job_takes(job, sid, eid, shot_ids=None, takes=None, force=False, engine_override="", model_override="",
@@ -2100,6 +2506,8 @@ def job_takes(job, sid, eid, shot_ids=None, takes=None, force=False, engine_over
         problem = providers.engine_problem(s, engine)
         if problem:  # say so now, before any model is unloaded
             raise ValueError(problem)
+    if _voice_missing_lines(job, s, sid, eid, e, b, todo, engine_override):
+        e = store.get_episode(sid, eid)
     if engines - CLOUD_ENGINES:
         _gpu_prepare(job, s, c)
     job.progress = [0, len(todo) * n_takes]
@@ -2110,6 +2518,21 @@ def job_takes(job, sid, eid, shot_ids=None, takes=None, force=False, engine_over
         e = store.get_episode(sid, eid)  # refresh: chained shots need the latest previous take
         sh = store.find_shot(e, sh["id"])
         engine = engine_override or sh.get("engine") or b["style"].get("default_engine") or "ltx"
+        if (not engine_override and engine in LIPSYNC_ENGINES
+                and not providers.needs_lipsync(sh, lip_sync_to_song=bool(song_file(e)))):
+            # Walking, dancing and voice-over shots planned before the routing fix still say InfiniteTalk; a
+            # talking-head model driven by silence gives stiff bodies and sliding feet, so they render with Wan.
+            job.say(f"{sh['id']}: no one speaks or sings on screen - rendering with {providers.MOTION_ENGINE} "
+                    f"instead of {engine} (lip-sync is only for faces that follow a voice)")
+            engine = providers.MOTION_ENGINE
+        if engine == "wan_animate" and not has_motion_source(sh):
+            job.say(f"{sh['id']}: Wan Animate needs a motion reference (Takes page: pick a library move or upload a "
+                    "video); rendering with Wan instead")
+            engine = providers.MOTION_ENGINE
+        elif (not engine_override and engine == providers.MOTION_ENGINE and has_motion_source(sh)
+              and not providers.engine_problem(s, "wan_animate")):
+            job.say(f"{sh['id']}: has a motion reference - rendering with Wan 2.2 Animate")
+            engine = "wan_animate"
         if last_engine and engine != last_engine and last_engine not in CLOUD_ENGINES:
             c.free()
         last_engine = engine
@@ -2166,6 +2589,9 @@ def job_takes(job, sid, eid, shot_ids=None, takes=None, force=False, engine_over
             job.say(f"{sh['id']}: end anchored to the first frame (hold the framing)")
         max_s = 30.0 if engine in ("openart", "openart_mcp") else 15.0 if engine == "higgsfield" else float(s[engine]["max_seconds"])
         seconds = min(float(sh.get("duration_s") or 3), max_s)
+        # Wan clips stop at max_seconds; with wan.chain on, a longer shot is built from chained segments
+        wan_seconds = (min(float(sh.get("duration_s") or 3), float(s["wan"].get("chain_max_seconds", 20)))
+                       if engine == "wan" and s["wan"].get("chain") else seconds)
         if engine in ("ltx_lipsync", "infinitetalk"):
             row = next(r for r in lipsync_engine.layout(e, max_s) if r["id"] == sh["id"])
             seconds = row["len"]
@@ -2228,7 +2654,8 @@ def job_takes(job, sid, eid, shot_ids=None, takes=None, force=False, engine_over
                 done += 1
                 job.progress = [done, len(todo) * n_takes]
             continue
-        for t in range(n_takes):
+        attempts = _Attempts(n_takes)
+        for t in attempts:
             job.check()
             seed = _seed()
             prefix = f"studio/{eid}/{sh['id']}"
@@ -2281,25 +2708,30 @@ def job_takes(job, sid, eid, shot_ids=None, takes=None, force=False, engine_over
                 lipsync_engine.shot_audio(s, e, sh, row, seconds, voice)
                 voice16 = os.path.join(out_dir, f"{sh['id']}_voice16k.wav")
                 media._run([s["ffmpeg"], "-y", "-v", "error", "-i", voice, "-ar", "16000", "-ac", "1", voice16])
-                visible = {ch.get("id") for ch in sh.get("characters", [])}
-                speakers = list(dict.fromkeys(line[0] for line in row["lines"] if line[0] in visible))
                 audio2_name, masks = None, None
-                if len(speakers) == 2:
-                    voice2 = os.path.join(out_dir, f"{sh['id']}_speaker2.wav")
-                    lipsync_engine.speaker_audio(s, e, sh, row, speakers[1], seconds, voice2)
-                    voice1 = os.path.join(out_dir, f"{sh['id']}_speaker1.wav")
-                    lipsync_engine.speaker_audio(s, e, sh, row, speakers[0], seconds, voice1)
-                    voice1_16 = os.path.join(out_dir, f"{sh['id']}_speaker1_16k.wav")
-                    voice2_16 = os.path.join(out_dir, f"{sh['id']}_speaker2_16k.wav")
-                    for source, target in ((voice1, voice1_16), (voice2, voice2_16)):
-                        media._run([s["ffmpeg"], "-y", "-v", "error", "-i", source, "-ar", "16000", "-ac", "1", target])
-                    voice16 = voice1_16
-                    audio2_name = c.upload(os.path.join(out_dir, f"{sh['id']}_speaker2_16k.wav"),
-                                           f"studio_{eid}_{sh['id']}_speaker2_16k.wav")
-                    mask_paths = lipsync_engine.speaker_masks(first, sh.get("characters", []), speakers,
-                                                              os.path.join(out_dir, f"{sh['id']}_masks"))
+                plan = lipsync_engine.talk_plan(sh, row)
+                if plan:
+                    # Two or more faces: one audio stream per region, so only the speaker's mouth follows their
+                    # lines (single-speaker mode drives every face in frame with the whole track).
+                    streams = []
+                    for k, who in enumerate(plan["voices"]):
+                        raw = os.path.join(out_dir, f"{sh['id']}_speaker{k + 1}.wav")
+                        lipsync_engine.speaker_audio(s, e, sh, row, who, seconds, raw)
+                        streams.append(os.path.join(out_dir, f"{sh['id']}_speaker{k + 1}_16k.wav"))
+                        media._run([s["ffmpeg"], "-y", "-v", "error", "-i", raw, "-ar", "16000", "-ac", "1",
+                                    streams[-1]])
+                    voice16 = streams[0]
+                    audio2_name = c.upload(streams[1], f"studio_{eid}_{sh['id']}_speaker2_16k.wav")
+                    mask_paths, how = lipsync_engine.speaker_masks(
+                        first, sh.get("characters", []), plan["slots"], os.path.join(out_dir, f"{sh['id']}_masks"),
+                        refs=_face_refs(sh, b), size=workflows.infinitetalk_size(s))
                     masks = tuple(c.upload(path, f"studio_{eid}_{sh['id']}_mask{i + 1}.png")
                                   for i, path in enumerate(mask_paths))
+                    names = lambda ids: " + ".join((b["characters"].get(x) or {}).get("name") or x for x in ids)
+                    job.say(f"  two-speaker lip-sync: {names(plan['slots'][0])} voiced"
+                            + (f", {names(plan['slots'][1])} voiced" if plan["voices"][1]
+                               else f", {names(plan['slots'][1])} silent")
+                            + f" (regions by {how})")
                 wf = workflows.infinitetalk(s, first_name, c.upload(voice16, f"studio_{eid}_{sh['id']}_voice16k.wav"),
                                             prompts.infinitetalk_prompt(sh, b), frames, seed, prefix,
                                             audio2=audio2_name, masks=masks)
@@ -2312,10 +2744,23 @@ def job_takes(job, sid, eid, shot_ids=None, takes=None, force=False, engine_over
                 lipsync_engine.shot_audio(s, e, sh, row, length, voice)
                 wf = lipsync_engine.workflow(s, first_name, c.upload(voice, f"studio_{eid}_{sh['id']}_voice.wav"),
                                              lipsync_engine.prompt(sh, b), length, seed, prefix)
+            elif engine == "wan_animate":
+                frames = workflows.wan_frames(seconds, int(s["wan"]["fps"]))
+                driver = motion_driver(s, sid, eid, e, sh, seconds, out_dir)
+                wf = workflows.wan_animate(s, prompts.motion_prompt(sh, b, "wan"), first_name,
+                                           c.upload(driver, f"studio_{eid}_{sh['id']}_driver.mp4"), frames, seed,
+                                           prefix, interp_model=wan_interp(s, c),
+                                           negative_extra=prompts.expression_negative(sh))
+            elif engine == "wan" and wan_seconds > seconds + 0.5:
+                job.say(f"{sh['id']}: take {t + 1}/{n_takes} (wan, {wan_seconds:.1f}s in chained segments)...")
+                path, render_s, frames = wan_chain(job, s, c, sh, b, first, wan_seconds, seed, prefix, out_dir, eid)
+                res = {"videos": [path], "seconds": render_s}
+                wf = None
             elif engine == "wan":
                 frames = workflows.wan_frames(seconds, int(s["wan"]["fps"]))
                 wf = workflows.wan_i2v(s, prompts.motion_prompt(sh, b, "wan"), first_name, frames, seed,
-                                       prompts.video_loras(sh, b), prefix)
+                                       prompts.video_loras(sh, b), prefix, interp_model=wan_interp(s, c),
+                                       negative_extra=prompts.expression_negative(sh))
             else:
                 frames = workflows.ltx_frames(seconds, int(s["video"]["fps"]))
                 voice_name = None
@@ -2326,11 +2771,12 @@ def job_takes(job, sid, eid, shot_ids=None, takes=None, force=False, engine_over
                         voice_name = c.upload(vpath, f"studio_voice_{os.path.basename(vpath)}")
                 wf = workflows.ltx_i2v(s, prompts.motion_prompt(sh, b, "ltx"), first_name, frames, seed,
                                        end_name, voice_name, prefix)
-            job.say(f"{sh['id']}: take {t + 1}/{n_takes} ({engine}, {frames} frames, {seconds:.1f}s)...")
-            res = c.run(wf, cancel=lambda: job.cancel_flag)
-            if not res["videos"]:
-                raise RuntimeError("ComfyUI returned no video")
-            path = _save_outputs(c, res["videos"][:1], out_dir, f"{sh['id']}_t")[0]
+            if wf is not None:
+                job.say(f"{sh['id']}: take {t + 1}/{n_takes} ({engine}, {frames} frames, {seconds:.1f}s)...")
+                res = c.run(wf, cancel=lambda: job.cancel_flag)
+                if not res["videos"]:
+                    raise RuntimeError("ComfyUI returned no video")
+                path = _save_outputs(c, res["videos"][:1], out_dir, f"{sh['id']}_t")[0]
             raw_take = None
             if engine == "infinitetalk" and row["lines"]:
                 # InfiniteTalk returns picture only: the voice drove the mouth but is not in the file, so the cut
@@ -2349,7 +2795,7 @@ def job_takes(job, sid, eid, shot_ids=None, takes=None, force=False, engine_over
                 except lipsync.NoFace:
                     job.say("  no face found for the lip-sync pass; keeping the take as rendered")
             info = media.probe(s["ffprobe"], path)
-            flags = media.qc_video(path, seconds, info["duration"])
+            flags = media.qc_video(path, seconds if wf is not None else wan_seconds, info["duration"])
             spf = res["seconds"] / max(1, frames)
             job.say(f"  done in {res['seconds']:.0f}s ({spf:.2f} s/frame){' - flags: ' + ', '.join(flags) if flags else ''}")
             item = {"file": store.rel(path), "engine": engine, "model": {"minimax_local": "MiniMax-H3", "ltx_lipsync": "LTX-2.3 lip-sync"}.get(engine, engine), "seed": seed, "frames": frames,
@@ -2358,10 +2804,32 @@ def job_takes(job, sid, eid, shot_ids=None, takes=None, force=False, engine_over
                     "sig": store.bible_signature(b, sh), "created": store.now()}
             if raw_take:
                 item["raw"] = store.rel(raw_take); item["model"] += " + LatentSync"
+            if engine in LIKENESS_ENGINES:
+                item["likeness"] = take_likeness(s, path, sh, b, info["duration"])
+                drift = likeness_drift(item["likeness"], b)
+                if engine in ("wan", "wan_animate"):
+                    haze = washed_out(s, path)
+                    if haze is not None:
+                        drift.append(f"washed out from {haze:.1f}s")
+                cuts = media.scene_cuts(s["ffmpeg"], path)
+                if cuts:
+                    drift.append(f"the model cut to a new shot at {', '.join(f'{x:.1f}s' for x in cuts[:3])}")
+                item["flags"] = item["flags"] + drift
+                if drift:
+                    job.say("  ⚠ " + "; ".join(drift))
+                    if attempts.rerolls < int(s.get("likeness_rerolls", 2)):
+                        attempts.retry()
+                        job.progress = [done, len(todo) * n_takes + attempts.rerolls]
+                        job.say("  re-rolling with a new seed (local, free)")
 
             def apply(ep, sid_=sh["id"], item_=item, eng=engine, spf_=spf):
                 shot = store.find_shot(ep, sid_)
                 shot["takes"]["items"].append(item_)
+                items_ = shot["takes"]["items"]
+                if not shot["takes"].get("locked") and any(x.get("likeness") for x in items_):
+                    # the take that keeps the faces best plays, until the user picks one
+                    if shot["takes"].get("selected") is None:
+                        shot["takes"]["selected"] = max(range(len(items_)), key=lambda i: likeness_score(items_[i]))
                 old = ep["stats"]["spf"].get(eng)
                 ep["stats"]["spf"][eng] = round(spf_ if not old else old * 0.7 + spf_ * 0.3, 3)
             store.update_episode(sid, eid, apply)
@@ -2636,13 +3104,29 @@ def _first_frame_for(job, s, sid, eid, e, sh):
             return None
         dst = _ep_path(sid, eid, "frames", sh["id"], f"chain_{int(time.time())}.png")
         media.last_frame(s["ffmpeg"], store.abs_media(take["file"]), dst)
+        b = _episode_bible(sid, e)
+        check = _identity_check(dst, sh, b) if _character_refs(sh, b) else None
+        lost = bool(check) and check.get("identity_match") is False
+        # Chaining a frame whose faces drifted passes the drift on to every later shot. Measured on 31 chained
+        # frames: mean likeness 0.23, against 0.70 for frames drawn from the photos.
+        own = next((i for i, cand in reversed(list(enumerate(sh["frame"].get("candidates") or [])))
+                    if cand.get("source") != "chain" and os.path.exists(store.abs_media(cand.get("file") or ""))), None)
 
         def apply(ep):
             shot = store.find_shot(ep, sh["id"])
             shot["frame"]["candidates"].append({"file": store.rel(dst), "source": "chain", "seed": None,
-                                                "from": take["file"], "check": None})
-            shot["frame"]["selected"] = len(shot["frame"]["candidates"]) - 1
+                                                "from": take["file"], "check": check})
+            if not (lost and own is not None):
+                shot["frame"]["selected"] = len(shot["frame"]["candidates"]) - 1
         store.update_episode(sid, eid, apply)
+        if lost:
+            detail = "; ".join(i.replace("detector: ", "") for i in check.get("issues") or [] if "resemble" in i)
+            if own is not None:
+                job.say(f"{sh['id']}: the previous take ends on faces unlike the cast ({detail}); "
+                        "starting from this shot's own frame instead of chaining.")
+                return store.abs_media(sh["frame"]["candidates"][own]["file"])
+            job.say(f"{sh['id']}: ⚠ chained from a frame whose faces drifted ({detail}); render a frame for this "
+                    "shot or re-roll the previous take.")
         return dst
     sel = _selected_frame(sh)
     if not sel and sh.get("frame_from"):
@@ -2758,6 +3242,53 @@ def job_frame_correction(job, sid, eid, shot_id, source_file):
         ep["gates"]["frames"] = False
     store.update_episode(sid, eid, apply)
     job.say("Qwen-corrected frame added for review. Original retained.")
+
+
+def job_frame_expression(job, sid, eid, shot_id, source_file):
+    """Force the shot's chosen facial expressions onto a frame: a Qwen edit that changes only the faces' expression
+    (concrete brows, eyes, mouth, tears) and keeps identity, pose, clothes and light. Adds a new candidate."""
+    from . import expressions
+    s, c = _ctx()
+    e = store.get_episode(sid, eid)
+    s = settings_mod.for_episode(s, e)
+    sh = store.find_shot(e, shot_id)
+    b = _episode_bible(sid, e)
+    if not any(x["file"] == source_file for x in sh["frame"]["candidates"]):
+        raise ValueError("Source frame was removed")
+    faces = []
+    for ch, key, strength in expressions.forced(sh):
+        c_ = store.find_character(b["characters"], ch.get("id")) or {}
+        faces.append(expressions.describe(c_.get("name") or ch.get("id"), key, strength))
+    if not faces:
+        raise ValueError("Choose an expression for at least one character first")
+    _gpu_prepare(job, s, c)
+    out_dir = _ep_path(sid, eid, "frames", shot_id)
+    name = c.upload(store.abs_media(source_file), f"studio_{eid}_{shot_id}_expr_src.png")
+    prompt = ("Edit image 1. Change ONLY the facial expressions: " + "; ".join(faces) + ". The expression must be "
+              "clearly readable. Keep every person's identity, face shape, hair, age, skin, clothes, pose, hands, gaze "
+              "direction, size and position exactly. Keep everything else in image 1 exactly as it is: the framing, the "
+              "background, the props and the lighting.")
+    job.say(f"{shot_id}: setting expression - " + "; ".join(faces))
+    seed = _seed()
+    wf = workflows.qwen_edit_image(s, prompt, seed, s["image"]["width"], s["image"]["height"], 1, [name],
+                                   f"studio/{eid}/expression")
+    sent = [{**workflows.describe(wf, f"Expression edit of {os.path.basename(source_file)}"), "engine": "qwen_edit",
+             "ref_labels": [f"image1: {source_file}"]}]
+    res = c.run(wf, cancel=lambda: job.cancel_flag)
+    if len(res["images"]) != 1:
+        raise RuntimeError("Qwen expression edit must return exactly one image")
+    path = _save_outputs(c, res["images"], out_dir, "expr_")[0]
+
+    def apply(ep):
+        shot = store.find_shot(ep, shot_id)
+        shot["frame"]["candidates"].append({"file": store.rel(path), "source": "expression", "source_frame": source_file,
+                                            "prompt": prompt, "seed": seed, "sent": _sent(sent),
+                                            "sig": store.bible_signature(b, shot),
+                                            "check": None})
+        shot["frame"]["selected"] = len(shot["frame"]["candidates"]) - 1
+        ep["gates"]["frames"] = False
+    store.update_episode(sid, eid, apply)
+    job.say("New frame with the expression added and selected; the original is kept.")
 
 
 def job_face_correction(job, sid, eid, shot_id, source_file, model="keep"):

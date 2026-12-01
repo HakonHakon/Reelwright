@@ -19,9 +19,10 @@ from fastapi.staticfiles import StaticFiles
 from PIL import Image
 
 from . import comfy as comfy_mod
-from . import assistant, beats, director, elements, blocking, chatgpt_plan, claude_bridge, cloud, dialogue, higgsfield, jobs, llm, media, planner, prompts, store, providers, timeline, voices, openart, openart_mcp, openart_images
+from . import assistant, beats, director, elements, blocking, expressions, motion_library, chatgpt_plan, claude_bridge, cloud, dialogue, higgsfield, jobs, llm, media, planner, prompts, store, providers, timeline, voices, openart, openart_mcp, openart_images
 from . import settings as settings_mod
 from . import shotparser_import
+from . import video_brief
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SHOT_PARSER_URL = os.environ.get("SHOT_PARSER_URL", "http://127.0.0.1:8765").rstrip("/")
@@ -34,6 +35,7 @@ EDITABLE_SHOT_FIELDS = {
     "video_model", "image_prompt_extra", "motion_prompt_extra", "image_prompt_override", "motion_prompt_override", "notes",
     "cover", "cutaway", "cue_line", "frame_from", "post_sync", "face",
     "first_frame", "screen_text", "source_analysis", "source_video_props", "video_mode", "min_seconds",
+    "sings", "voiceover", "motion_ref_start", "motion_preset", "light",
 }
 
 
@@ -216,6 +218,11 @@ def _required_model_options(s):
         require("CLIPLoader", "clip_name", s["wan"]["text_encoder"])
         require("VAELoader", "vae_name", s["wan"]["vae"])
         require("LoraLoaderModelOnly", "lora_name", s["wan"]["high_lightning"], s["wan"]["low_lightning"])
+    if "wan_animate" in engines:
+        a = s["wan_animate"]
+        require("UNETLoader", "unet_name", a["unet"], a["person_detector"])
+        require("CheckpointLoaderSimple", "ckpt_name", a["pose_model"])
+        require("LoraLoaderModelOnly", "lora_name", a["lora"])
     if "minimax_local" in engines:
         h = s["minimax_local"]
         require("UNETLoader", "unet_name", h["unet"])
@@ -461,6 +468,12 @@ def assistant_chat(request: Request, body: dict = Body(...)):
         raise HTTPException(400, str(exc)) from None
     if attached:
         context.append(attached)
+    try:
+        watched = assistant.videos_context(body.get("videos"))
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from None
+    if watched:
+        context.append(watched)
     user = ("\n".join(context) + "\n\n" if context else "") + "\n".join(cleaned)
     model_ref = str(body.get("model_ref") or "").strip()
     s = _s()
@@ -486,6 +499,36 @@ def assistant_chat(request: Request, body: dict = Body(...)):
     except (llm.LLMError, cloud.CloudError) as exc:
         raise HTTPException(502, str(exc)) from exc
     return assistant.enforce(result, attachment_names)
+
+
+VIDEO_EXTS = {".mp4", ".mov", ".webm", ".m4v", ".mkv"}
+
+
+@app.post("/api/assistant/watch")
+def assistant_watch(request: Request, video: UploadFile = File(...), model_ref: str = Form(""), note: str = Form("")):
+    """Let the Assistant "see" an attached video. OpenAI's APIs take images and audio but not video, so the Studio
+    samples a keyframe per shot and transcribes the audio locally, and the chosen model reads both. Keyframes and
+    the transcript (not the video file) go to that model; the file itself stays on this PC."""
+    s = _s()
+    ref = model_ref.strip()
+    try:
+        conn = cloud.resolve_text(s, ref)[0] if ref else llm.provider(s, "planner")
+    except cloud.CloudError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    if conn == "chatgpt_plan":
+        _require_loopback(request)
+        if not chatgpt_plan.status().get("sharing"):
+            raise HTTPException(400, "Connect ChatGPT and approve plan usage before selecting this model.")
+    name = os.path.basename(video.filename or "video")
+    with tempfile.TemporaryDirectory(prefix="reelwright-watch-upload-") as staging:
+        path = _stage_upload(video, staging, VIDEO_EXTS, 400 * 1024 * 1024, name)
+        try:
+            result = video_brief.analyze(s, path, ref, note[:2000])
+        except media.MediaError as exc:
+            raise HTTPException(400, f"{name}: the video could not be read.") from exc
+        except video_brief.VideoBriefError as exc:
+            raise HTTPException(400, f"{name}: {exc}") from exc
+    return {"name": name, **result}
 
 
 def _stage_upload(upload: UploadFile, directory: str, allowed: set[str], limit: int, label: str) -> str:
@@ -522,6 +565,8 @@ async def assistant_create(
     references: list[UploadFile] = File(default=[]),
     attachments: list[UploadFile] = File(default=[]),
     attachment_roles: str = Form(""),
+    videos: str = Form(""),
+    video_plan: str = Form(""),
 ):
     """Create a project and queue its bible/scene/shot planning with local uploads."""
     story = story.strip()
@@ -542,6 +587,11 @@ async def assistant_create(
             raise HTTPException(400, "Attachment roles must be JSON.") from None
         roles = {item["name"]: item["role"] for item in assistant.clean_roles(
             parsed_roles, [os.path.basename(upload.filename) for upload in attachments])}
+    try:
+        watched = assistant.clean_videos(json.loads(videos) if videos.strip() else [])
+    except ValueError:
+        raise HTTPException(400, "Video breakdowns must be JSON.") from None
+    video_plan = video_plan.strip() if video_plan.strip() in assistant.VIDEO_PLANS else ""
     if loop_music.strip().lower() not in ("true", "false", "1", "0", "yes", "no", "on", "off"):
         raise HTTPException(400, "Choose whether short music should loop.")
     loop_music_value = loop_music.strip().lower() in ("true", "1", "yes", "on")
@@ -667,7 +717,8 @@ async def assistant_create(
             ep["music"] = {"file": music_rel, "volume": 1.0 if music_rel else 0.25, "duck": False}
             ep["assistant"] = {"status": "queued", "reference_files": reference_rels,
                                "reference_roles": reference_role_rels, "other_files": other_files,
-                               "model_ref": model_ref.strip(), "video_engine": engine}
+                               "model_ref": model_ref.strip(), "video_engine": engine,
+                               "videos": watched, "video_plan": video_plan if watched else ""}
             if music_rel:
                 ep.setdefault("audio_assets", []).append(music_rel)
             for item in other_files:
@@ -1861,6 +1912,98 @@ async def shot_upload_frame(sid: str, eid: str, shot_id: str, file: UploadFile =
     return _decorate(sid, store.update_episode(sid, eid, apply))
 
 
+@app.post("/api/s/{sid}/e/{eid}/shots/{shot_id}/motion_ref")
+async def shot_motion_ref(sid: str, eid: str, shot_id: str, file: UploadFile = File(None), start: float = Form(0.0),
+                          clear: str = Form(""), preset: str | None = Form(None)):
+    """A driving video for the Wan Animate engine: the shot's first frame performs this clip's movement (from
+    `start` seconds). `clear` removes the uploaded clip; `preset` picks a motion-library clip ("" removes it)."""
+    e = _ep(sid, eid)
+    store.find_shot(e, shot_id)
+    if preset is not None and file is None and not clear:
+        if preset and not motion_library.get(preset):
+            raise HTTPException(400, "That motion is no longer in the library.")
+
+        def set_preset(ep):
+            store.find_shot(ep, shot_id)["motion_preset"] = preset
+        return _decorate(sid, store.update_episode(sid, eid, set_preset))
+    rel = ""
+    if file is not None and not clear:
+        if not (file.content_type or "").startswith("video/") and not re.search(r"\.(mp4|mov|webm|mkv|m4v)$", file.filename or "", re.I):
+            raise HTTPException(400, "Choose a video file (MP4, MOV or WebM) as the motion reference.")
+        raw = await _save_upload(file, os.path.join(store.ep_dir(sid, eid), "motion"), f"{shot_id}_{file.filename or 'motion.mp4'}")
+        try:
+            media.probe(_s()["ffprobe"], raw)
+        except media.MediaError as exc:
+            raise HTTPException(400, "Could not read this video.") from exc
+        rel = store.rel(raw)
+
+    def apply(ep):
+        sh = store.find_shot(ep, shot_id)
+        sh["motion_ref"], sh["motion_ref_start"] = rel, max(0.0, float(start or 0)) if rel else 0.0
+    return _decorate(sid, store.update_episode(sid, eid, apply))
+
+
+# ── motion library (driving clips for Wan Animate, shared by all projects) ─
+
+@app.get("/api/motion_library")
+def motion_library_list():
+    return motion_library.items()
+
+
+@app.post("/api/motion_library")
+async def motion_library_add(file: UploadFile = File(...), name: str = Form(""), tags: str = Form(""),
+                             framing: str = Form("full_body"), people: int = Form(1), description: str = Form("")):
+    if not (file.content_type or "").startswith("video/") and not re.search(r"\.(mp4|mov|webm|mkv|m4v)$", file.filename or "", re.I):
+        raise HTTPException(400, "Choose a video file (MP4, MOV or WebM).")
+    raw = await _save_upload(file, os.path.join(motion_library.root(), "_uploads"))
+    try:
+        info = media.probe(_s()["ffprobe"], raw)
+    except media.MediaError as exc:
+        raise HTTPException(400, "Could not read this video.") from exc
+    return motion_library.add(raw, name or os.path.splitext(file.filename or "motion")[0], tags, framing, people,
+                              "upload", description, seconds=info["duration"], move=True)
+
+
+@app.post("/api/motion_library/from_take")
+def motion_library_from_take(body: dict = Body(...)):
+    sid, eid, shot_id = str(body.get("sid") or ""), str(body.get("eid") or ""), str(body.get("shot_id") or "")
+    e = _ep(sid, eid)
+    sh = store.find_shot(e, shot_id)
+    items = sh["takes"].get("items") or []
+    try:
+        take = items[int(body.get("index", sh["takes"].get("selected") or 0))]
+    except (ValueError, TypeError, IndexError):
+        raise HTTPException(400, "No such take.") from None
+    src = store.abs_media(take["file"])
+    info = media.probe(_s()["ffprobe"], src)
+    framing = body.get("framing") or motion_library.shot_framing(sh)
+    return motion_library.add(src, body.get("name") or f"{shot_id} take", body.get("tags") or motion_library.shot_tags(sh),
+                              framing if framing != "close" else "medium",
+                              int(body.get("people") or max(1, len(sh.get("characters") or []))), "take",
+                              (sh.get("action") or "")[:300], seconds=info["duration"])
+
+
+@app.post("/api/motion_library/starter")
+def motion_library_starter(body: dict = Body(default={})):
+    return _submit("motion", "Motion library: starter moves", jobs.job_motion_starter, only=body.get("only") or None)
+
+
+@app.post("/api/motion_library/{item_id}")
+def motion_library_update(item_id: str, body: dict = Body(...)):
+    try:
+        return motion_library.update(item_id, **{k: v for k, v in body.items()
+                                                  if k in ("name", "tags", "framing", "people", "description")})
+    except KeyError:
+        raise HTTPException(404, "No such motion") from None
+
+
+@app.delete("/api/motion_library/{item_id}")
+def motion_library_delete(item_id: str):
+    if not motion_library.remove(item_id):
+        raise HTTPException(404, "No such motion")
+    return {"deleted": item_id}
+
+
 @app.post("/api/s/{sid}/e/{eid}/bulk_upload")
 async def bulk_upload(sid: str, eid: str, files: list[UploadFile] = File(...)):
     """Files named by shot id (S03_SH02.png) become uploaded first frames."""
@@ -1920,6 +2063,45 @@ def shot_refine(sid: str, eid: str, shot_id: str, body: dict = Body(...)):
     return _submit("refine", f"Refine {shot_id}", jobs.job_refine, sid=sid, eid=eid, shot_id=shot_id,
                    cand_index=int(body.get("index", 0)), engine=body.get("engine") or "flux_lora",
                    denoise=float(body.get("denoise") or 0.3))
+
+
+@app.get("/api/expressions")
+def expression_options():
+    return {"expressions": expressions.options(), "strengths": list(expressions.STRENGTHS)}
+
+
+@app.post("/api/s/{sid}/e/{eid}/shots/{shot_id}/expression")
+def shot_expression(sid: str, eid: str, shot_id: str, body: dict = Body(...)):
+    """Force a cast member's facial expression in this shot: {character, expression ("" clears), strength}."""
+    _ep(sid, eid)
+    key, strength = str(body.get("expression") or ""), str(body.get("strength") or "clear")
+    if key and key not in expressions.EXPRESSIONS:
+        raise HTTPException(400, f"Unknown expression {key!r}")
+    if strength not in expressions.STRENGTHS:
+        raise HTTPException(400, "Strength must be subtle, clear or intense")
+
+    def apply(ep):
+        sh = store.find_shot(ep, shot_id)
+        entry = next((ch for ch in sh.get("characters") or [] if ch.get("id") == body.get("character")), None)
+        if entry is None:
+            raise HTTPException(400, "That character is not in this shot")
+        if key:
+            entry["expression"], entry["expression_strength"] = key, strength
+        else:
+            entry.pop("expression", None); entry.pop("expression_strength", None)
+    return _decorate(sid, store.update_episode(sid, eid, apply))
+
+
+@app.post("/api/s/{sid}/e/{eid}/shots/{shot_id}/frame_expression")
+def frame_expression(sid: str, eid: str, shot_id: str, body: dict = Body(default={})):
+    sh = store.find_shot(_ep(sid, eid), shot_id)
+    index = body.get("index", sh["frame"].get("selected"))
+    if type(index) is not int or not 0 <= index < len(sh["frame"]["candidates"]):
+        raise HTTPException(400, "Choose an existing frame first")
+    if not expressions.forced(sh):
+        raise HTTPException(400, "Choose an expression for at least one character first")
+    return _submit("frame_expression", f"Set expression: {shot_id}", jobs.job_frame_expression,
+                   sid=sid, eid=eid, shot_id=shot_id, source_file=sh["frame"]["candidates"][index]["file"])
 
 
 @app.post("/api/s/{sid}/e/{eid}/shots/{shot_id}/frame_correction")

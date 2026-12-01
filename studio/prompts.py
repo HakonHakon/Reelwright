@@ -5,7 +5,7 @@ The LLM never writes final prompts. Editing a bible entry changes every prompt t
 
 import re
 
-from . import blocking, store
+from . import blocking, expressions, store
 
 CLOSE_FRAMINGS = {"medium close-up", "close-up", "extreme close-up", "insert"}
 
@@ -25,15 +25,44 @@ def _char_text(c: dict, outfit: str | None, with_trigger: bool, include_appearan
         chosen = variants.group(1).split(";")[0].strip(" .;,\n")
         outfit_desc = ", ".join(x for x in (prefix, chosen) if x)
     outfit_desc = re.sub(r"\s+throughout\b", "", outfit_desc, flags=re.I)
-    appearance = c.get("appearance", "").strip() if include_appearance else ""
-    # Planner meta-text about what references do is useful to a person editing the bible, not to a renderer.
-    appearance = re.split(r"\b(?:His|Her|Their) facial geometry\b", appearance, maxsplit=1, flags=re.I)[0].strip(" .;,\n")
+    appearance = appearance_text(c, outfit_desc) if include_appearance else ""
     parts = []
     if with_trigger and c.get("trigger"):
         parts.append(c["trigger"])
     parts.append(c.get("name", c["id"]))
     desc = ", ".join(p for p in [appearance, outfit_desc.strip()] if p)
     return f"{' '.join(parts)} ({desc})" if desc else " ".join(parts)
+
+
+_PHOTO_META = re.compile(r"\b(?:background|backdrop|reference (?:photo|image|notes))\b", re.I)
+_CLOTHES_SENTENCE = re.compile(
+    r"\b(?:wearing|dressed in|paired with|clad in|outfit|wears (?!glasses|spectacles|a beard|a moustache|a mustache))\b|"
+    r"^(?:The|Their|His|Her) (?:dress|outfit|shirt|sweater|jumper|jacket|coat|skirt|trousers|pants|jeans|shoes|"
+    r"clothes|clothing)\b", re.I)
+
+
+def appearance_text(c: dict, outfit_desc: str = "") -> str:
+    """The character's appearance as a frame prompt uses it. Appearance written from a photo caption ("The background
+    is a neutral, solid gray", "They are wearing a floor-length dress") describes the photo, not the person: the
+    background sentence is dropped, and when the shot has an outfit, so are the clothing sentences, which otherwise
+    contradict it (Five More Minutes: a floor-length dress and heels in shots that ask for a knit sweater)."""
+    appearance = (c.get("appearance") or "").strip()
+    # Planner meta-text about what references do is useful to a person editing the bible, not to a renderer.
+    appearance = re.split(r"\b(?:His|Her|Their) facial geometry\b", appearance, maxsplit=1, flags=re.I)[0].strip(" .;,\n")
+    keep = []
+    for sentence in re.split(r"(?<=[.!?])\s+", appearance):
+        if _PHOTO_META.search(sentence):
+            continue
+        if len((outfit_desc or "").strip()) > 15 and _CLOTHES_SENTENCE.search(sentence.strip()):
+            continue
+        keep.append(sentence.strip())
+    return " ".join(x for x in keep if x).strip(" .;,\n")
+
+
+
+def _outfit_of(c: dict, ch: dict | None) -> str:
+    outfits = c.get("outfits") or {}
+    return outfits.get((ch or {}).get("outfit") or c.get("default_outfit") or "default") or outfits.get("default", "")
 
 
 def _location_text(loc: dict | None, tod: str | None) -> str:
@@ -73,6 +102,10 @@ _COMPACT = [
     (re.compile(r"Candid story moment, not a portrait pose\. No character looks into the camera lens\. Aim each "
                 r"character's eyes and head toward the scene partner, prop, path, or activity described in the moment; "
                 r"use a natural body turn that supports that action\."),
+     "Candid moment, not posed; nobody looks at the camera; eyes and body follow the action."),
+    (re.compile(r"Candid story moment, not a portrait pose\. No character looks into the camera lens\. Aim the "
+                r"character's eyes and head toward the off-frame point, prop, path, or activity described in the "
+                r"moment; use a natural body turn that supports that action\."),
      "Candid moment, not posed; nobody looks at the camera; eyes and body follow the action."),
     (re.compile(r"Clear paired composition: keep every named character separately visible and unoccluded within the "
                 r"requested framing\. Show each character's own stated pose, gesture, and prop use; keep both faces "
@@ -144,9 +177,8 @@ def prompt_removables(shot: dict, bible: dict, has_refs: bool, has_plate: bool) 
         if text:
             out.append(blocking.still_style(_place_only(text, names) if empty else text, size))
     if has_refs:                                         # the photos carry identity; the text only risks conflict
-        for c, _ch in characters_in(shot, bible):
-            appearance = re.split(r"\b(?:His|Her|Their) facial geometry\b", c.get("appearance", "").strip(),
-                                  maxsplit=1, flags=re.I)[0].strip(" .;,\n")
+        for c, ch in characters_in(shot, bible):
+            appearance = appearance_text(c, _outfit_of(c, ch))
             if appearance:
                 out.append(appearance)
     if shot.get("image_prompt_extra"):
@@ -166,12 +198,14 @@ def still_performance_instruction(shot: dict) -> str:
         r"address(?:es|ing)?\s+(?:the\s+)?camera|speak(?:s|ing)?\s+(?:directly\s+)?to\s+(?:the\s+)?camera|"
         r"direct-to-camera|to\s+camera|selfie|pose\s+for\s+(?:a\s+)?photo)\b",
         action, re.I)
+    cast = shot.get("characters") or []
+    solo = len(cast) == 1
     base = ("Natural, unposed performance; follow the moment's stated eyeline and expression."
             if camera_address else
             "Candid story moment, not a portrait pose. No character looks into the camera lens. "
-            "Aim each character's eyes and head toward the scene partner, prop, path, or activity "
-            "described in the moment; use a natural body turn that supports that action.")
-    cast = shot.get("characters") or []
+            + ("Aim the character's eyes and head toward the off-frame point, prop, path, or activity "
+               if solo else "Aim each character's eyes and head toward the scene partner, prop, path, or activity ")
+            + "described in the moment; use a natural body turn that supports that action.")
     framing = (shot.get("framing") or "").lower()
     action = str(shot.get("action") or "")
     offscreen = re.search(r"\b(?:off[ -]?screen|voice[- ]over|over[- ]the[- ]shoulder|from behind)\b", action, re.I)
@@ -180,7 +214,84 @@ def still_performance_instruction(shot: dict) -> str:
                  "the requested framing. Show each character's own stated pose, gesture, and prop use; keep both "
                  "faces readable and their bodies oriented toward the interaction. Do not turn a character's back "
                  "to camera or hide their action unless the shot explicitly asks for it.")
+    if only_cast_rule(shot):
+        base += " " + only_cast_rule(shot)
+    if _SEQUENCE.search(action):
+        # "jolts from sleep, sits up and turns" drew the man twice, asleep and sitting (S02_SH01): a still is one instant.
+        base += (" One frozen instant at the very start of the moment, before the movement it describes happens; "
+                 "each person appears exactly once.")
     return base
+
+
+def only_cast_rule(shot: dict) -> str:
+    """A one-person shot of a conversation came out with the partner in it, whole or as a shoulder in the foreground,
+    in five of seven Five More Minutes shots: say plainly that nobody else is in the picture."""
+    cast = shot.get("characters") or []
+    if not cast or (shot.get("framing") or "").lower() == "over-the-shoulder" or _CROWD.search(str(shot.get("action") or "")):
+        return ""
+    n = len(cast)
+    return (f"Exactly {'one person' if n == 1 else f'{n} people'} in the picture: nobody else, no second figure, no "
+            "partial person, shoulder or back of a head in the foreground or background.")
+
+
+_CROWD = re.compile(r"\b(?:crowd|people|passers?-?by|audience|guests|strangers|onlookers|others|everyone|waiters?|"
+                    r"dancers|students|customers|patrons|family|friends|band)\b", re.I)
+_SEQUENCE = re.compile(r"\b(?:then|jolts?|wakes?(?: up)?|sits? up|stands? up|gets? up|rises|"
+                       r"pushes (?:himself|herself|themselves) up(?:right)?|turns (?:around|away|toward|to)|"
+                       r"from \w+ to \w+)\b", re.I)
+_QUOTED = re.compile(r"\s*[,:]?\s*(?:[\u201c\u201e\"\u00ab][^\u201d\u201c\"\u00bb]{1,400}[\u201d\"\u00bb])")
+_OFF_FRAME = "a point just off frame"
+
+
+def still_action(shot: dict, bible: dict) -> str:
+    """The shot's action as a still prompt can use it. Two things in a planner's action make an image model draw what
+    is not in the shot: the spoken line in quotes (drawn as a caption or a speech bubble) and a person who is not in
+    the shot's cast ("looks at the Man's eyes offscreen right" drew the man beside her). The quote goes; an absent
+    person becomes a direction, "a point just off frame right", which names nobody."""
+    action = str(shot.get("action") or "")
+    lead, sep, performance = action.partition("Performance and eyelines:")
+    if sep and _SEQUENCE.search(lead):
+        # "jolts from sleep, pushes himself upright and turns toward the kitchen" drew him twice, asleep on the sofa and
+        # standing at the island, in every candidate (S02_SH01). The planner's pose is the first instant; a still that
+        # changes state keeps only the place from the action and draws that pose.
+        place = re.match(r"\s*((?:At|In|On|Inside|Outside|Before)\b[^,]{0,80}),", lead)
+        action = (place.group(1) + ". " if place else "") + "Opening instant: " + performance.strip()
+    action = _QUOTED.sub(lambda m: "." if re.search(r"[.!?\u2026]\W*$", m.group(0)) else "", action)
+    cast = {str(ch.get("id") or "") for ch in shot.get("characters") or []}
+    present = set()
+    for cid in cast:
+        c = store.find_character(bible.get("characters") or {}, cid)
+        if c:
+            present.add(str(c.get("id") or cid))
+    aliases = set()
+    for c in (bible.get("characters") or {}).values():
+        if str(c.get("id") or "") in present:
+            continue
+        for alias in (str(c.get("name") or ""), str(c.get("id") or "")):
+            if alias and re.fullmatch(r"[\w -]+", alias, re.UNICODE):
+                aliases.add(alias)
+    if cast and aliases:
+        names = "|".join(sorted((re.escape(a) for a in aliases), key=len, reverse=True))
+        person = (rf"@?(?:\bthe\s+|\ba\s+)?(?:(?:seated|sleeping|standing|other|groggy|waiting)\s+)?(?<!\w)(?:{names})(?!\w)"
+                  rf"(?:['\u2019]s\s+(?:eyes|face|gaze|chest|shoulders?|direction|back))?")
+        tail = (r"(?:[^.;,]{0,40}?\b(?:off[ -]?screen|off[ -]?frame|out of frame|below frame|beyond (?:the )?frame)"
+                r"(?:\s+(?:to\s+(?:the\s+)?)?(?:frame\s+)?(left|right))?)?")
+
+        def repl(m):
+            return _OFF_FRAME + (f" {m.group(1)}" if m.group(1) else "")
+        action = re.sub(person + tail, repl, action, flags=re.I)
+        # "toward a point just off frame left offscreen left" / "a point just off frame's eyes" never stay doubled
+        action = re.sub(rf"({re.escape(_OFF_FRAME)}(?: left| right)?)(?:\s+(?:just\s+)?(?:off[ -]?screen|off[ -]?frame)"
+                        r"(?:\s+(?:left|right))?)+", r"\1", action, flags=re.I)
+    if (shot.get("framing") or "").lower() in CLOSE_CROP and cast:
+        # A close-up whose pose says "hands open against her thighs" came out waist-up or wider (S01_SH02): leave out
+        # the clauses about what a close frame does not show.
+        clauses = re.split(r"(?<=[;.])\s+", action)
+        action = " ".join(x for x in clauses if not _LOWER_BODY.search(x))
+    return _tidy(action)
+
+
+_LOWER_BODY = re.compile(r"\b(?:thighs?|hips?|legs?|knees?|feet|foot|waist|abdomen|lap)\b", re.I)
 
 
 def _mention_aliases(shot: dict, bible: dict) -> dict[str, str]:
@@ -330,6 +441,23 @@ def _ensure_image_lora_triggers(prompt: str, shot: dict, bible: dict) -> str:
     return f"{', '.join(missing)}, {prompt}" if missing else prompt
 
 
+CLOSE_CROP = {
+    "extreme close-up": "Only the face fills the picture; nothing below the chin is visible",
+    "close-up": "The camera is close: the head and shoulders fill the picture; hands below the chest, hips, legs and "
+                "feet are outside the frame",
+    "medium close-up": "Framed from the chest up: the face is large; nothing below the chest is visible",
+}
+
+
+def shot_light(shot: dict) -> str:
+    """The scene's own light for this shot ("Dusk, golden-hour romantic fantasy"), when it says more than the
+    location's time-of-day key: both scenes of Five More Minutes matched the key "dusk", whose variant text was
+    empty, so the golden fantasy and the cool reality were drawn in the same blue dusk."""
+    light = str(shot.get("light") or "").strip()
+    tod = str(shot.get("time_of_day") or "").strip()
+    return "" if not light or light.lower() == tod.lower() else light
+
+
 def image_prompt(shot: dict, bible: dict, composition: bool = False,
                  reference_ids: set[str] | None = None) -> str:
     """First-frame prompt: a still moment, composition first."""
@@ -373,17 +501,26 @@ def image_prompt(shot: dict, bible: dict, composition: bool = False,
         setting = ", ".join(x for x in [variant, loc.get("palette", "")] if x)
     else:
         setting = _location_text(loc, shot.get("time_of_day")) if loc else ""
+    light = shot_light(shot)
     crop = ("The frame is cropped tight to what the moment names; the rest of the person is cut off by the frame "
             "edge: no face, no head, no upper body in the picture") if parts_only else ""
+    if not parts_only and chars and framing in CLOSE_CROP:
+        # The planner's pose names hands on thighs and feet on the floor; repeated last, the crop keeps it close.
+        crop = CLOSE_CROP[framing]
+    moment = still_action(shot, bible)
     lines = [
         _insert_lead(shot.get("action", "")) if parts_only else
         (f"{framing.capitalize()} shot" if framing else ""),
-        f"Moment: {shot.get('action', '')}" if close and shot.get("action") else "",
+        # The light right after the framing: placed after the room, "golden-hour" lost to "dusk" and a twilight grade.
+        f"Light: {light}" if light else "",
+        f"Moment: {moment}" if close and moment else "",
         still_performance_instruction(shot),
         crop,
         "; ".join(chars),
         f"Setting: {setting}" if setting else "",
-        "" if close else (f"Moment: {shot.get('action', '')}" if shot.get("action") else ""),
+        "" if close else (f"Moment: {moment}" if moment else ""),
+        expression_text(shot, bible),
+        "No written words, captions, subtitles or speech bubbles anywhere in the picture" if shot.get("dialogue") else "",
         # An insert drops the shot's extra notes and the look: their wardrobe, cast and "kid performances"
         # wording makes Z-Image draw the whole child again (measured on Hirad S02_SH01). The grade stays.
         "" if parts_only else shot.get("image_prompt_extra", ""),
@@ -393,6 +530,8 @@ def image_prompt(shot: dict, bible: dict, composition: bool = False,
                                else blocking.still_style(style.get("look", ""), 240)),
         blocking.still_style(_place_only(style.get("grade", ""), _names(bible)) if empty else style.get("grade", ""), 130),
         crop,               # repeated last: the shot's extra notes (wardrobe, cast) pull the whole figure back in
+        # Repeated last as well: a room "within speaking distance" of the kitchen still put someone at the island.
+        only_cast_rule(shot) if chars and not parts_only else "",
         EMPTY_SHOT_RULE if empty and not parts_only else "",
     ]
     prompt = ". ".join(l.strip().rstrip(".") for l in lines if l and l.strip()) + "."
@@ -400,20 +539,102 @@ def image_prompt(shot: dict, bible: dict, composition: bool = False,
     return prompt
 
 
-def motion_prompt(shot: dict, bible: dict, engine: str = "ltx") -> str:
-    """Video prompt. LTX gets dialogue and sound; Wan gets a short silent action prompt."""
+# ── Facial expressions ──────────────────────────────────────────────────
+
+def expression_text(shot: dict, bible: dict) -> str:
+    """Concrete facial description for every cast member with a chosen expression (see expressions.py)."""
+    out = []
+    for c, ch in characters_in(shot, bible):
+        key, strength = expressions.for_cast(ch)
+        if key:
+            out.append(expressions.describe(c.get("name") or c["id"], key, strength))
+    return ". ".join(out)
+
+
+def expression_negative(shot: dict) -> str:
+    """Cues of the opposite expressions, for the negative prompt of shots with a forced expression."""
+    return ", ".join(dict.fromkeys(x.strip() for _, key, _ in expressions.forced(shot)
+                                   for x in expressions.avoid(key).split(",") if x.strip()))
+
+
+# ── Camera vs action ────────────────────────────────────────────────────
+# Planners (and pasted shot lists) often leave camera "static" and write the move into the action ("He walks alone.
+# Slow dramatic tracking."). The video model then gets "camera: static" AND "tracking" and does neither well.
+
+TIMECODE = re.compile(r"^\s*\d{1,2}:\d{2}(?:[.,]\d+)?\s*[\u2013\u2014-]\s*\d{1,2}:\d{2}(?:[.,]\d+)?\s*[.:]?\s*")
+CAMERA_MOVE = re.compile(
+    r"\b(?:tracking|track(?:s|ing)? (?:with|alongside|behind)|push(?:es)?[- ]in|pull(?:s)?[- ](?:back|out)|dolly|dollies|"
+    r"pans?\b|panning|tilts? (?:up|down)|crane|handheld|orbit(?:s|ing)?|zoom(?:s|ing)? (?:in|out)|follow(?:s|ing)? (?:shot|camera)|"
+    r"camera (?:follows|tracks|moves|glides|circles|drifts|rises|pushes|pulls))", re.I)
+STATIC_CAMERA = {"", "static", "static camera", "locked", "locked-off", "locked off", "fixed", "still", "tripod"}
+STATIC_WORDS = re.compile(r"^\s*(?:static|locked(?:[- ]off)?|fixed|still|tripod)(?: camera| shot)?\b", re.I)
+
+
+def _sentences(text: str) -> list[str]:
+    return [x.strip() for x in re.split(r"(?<=[.!?])\s+", text.strip()) if x.strip()]
+
+
+def staged(shot: dict) -> dict:
+    """The shot with its camera move in `camera` and not contradicted: a camera move written into the action is moved
+    to the camera when the camera says static (or nothing); timecodes ("00:00-00:16.") are dropped from both."""
+    camera = TIMECODE.sub("", shot.get("camera") or "").strip()
+    action = TIMECODE.sub("", shot.get("action") or "").strip()
+    static = STATIC_WORDS.match(camera) or camera.lower().strip(" .") in STATIC_CAMERA
+    if static and not CAMERA_MOVE.search(camera):
+        moves = [x for x in _sentences(action) if CAMERA_MOVE.search(x) and len(x.split()) <= 12]
+        if moves:
+            rest = STATIC_WORDS.sub("", camera).strip(" ,.;")      # "static, eye level" keeps "eye level"
+            camera = ", ".join(x for x in (rest, " ".join(m.rstrip(".") for m in moves)) if x)
+            action = " ".join(x for x in _sentences(action) if x not in moves)
+    if camera == (shot.get("camera") or "") and action == (shot.get("action") or ""):
+        return shot
+    return {**shot, "camera": camera, "action": action}
+
+
+def segment_action(action: str, index: int, count: int) -> str:
+    """The part of a long action one chained segment plays. Every segment used to get the whole choreography, so each
+    one started it over from its first beat; now the beats are spread over the segments in order, and later segments
+    are told the movement is already under way."""
+    if count <= 1:
+        return action
+    parts = _sentences(action)
+    if len(parts) >= count:
+        lo, hi = round(index * len(parts) / count), round((index + 1) * len(parts) / count)
+        action = " ".join(parts[lo:hi])
+    if index:
+        action = "The movement is already under way and continues smoothly with the same rhythm and direction. " + action
+    return action
+
+
+def motion_prompt(shot: dict, bible: dict, engine: str = "ltx", segment: tuple[int, int] | None = None) -> str:
+    """Video prompt. LTX gets dialogue and sound; Wan gets a short silent action prompt. `segment` = (index, count)
+    for one piece of a chained Wan take."""
     if shot.get("motion_prompt_override"):
         return _resolve_source_tokens(shot["motion_prompt_override"], shot, bible)
+    shot = staged(shot)
+    if segment:
+        shot = {**shot, "action": segment_action(shot.get("action") or "", *segment)}
     style = bible["style"]
     loc = bible["locations"].get(shot.get("location_id") or "")
     chars = [_char_text(c, ch.get("outfit"), False) for c, ch in characters_in(shot, bible)]
     if engine == "wan":
         # a character's video LoRA (applied to Wan renders) answers to its trigger word, e.g. "s4m"
-        chars = [f"{_video_trigger(c)}, {t}" if _video_trigger(c) else t
-                 for (c, _), t in zip(characters_in(shot, bible), chars)]
-        lines = [style.get("look", ""), "; ".join(chars), shot.get("action", ""),
-                 f"Camera: {shot.get('camera', '')}" if shot.get("camera") else "",
-                 shot.get("motion_prompt_extra", "")]
+        # Image-to-video: the first frame already shows faces and clothes. Repeating the bible's appearance/outfit
+        # text made Wan (once its motion pass runs at a real CFG) repaint the wardrobe from the text mid-shot, so
+        # each person is only named, placed and given their LoRA trigger.
+        chars = []
+        for c, ch in characters_in(shot, bible):
+            where = POSITION_WORDS.get((ch.get("position") or "").lower(), "")
+            text = " ".join(x for x in (c.get("name") or c["id"], where) if x)
+            chars.append(f"{_video_trigger(c)}, {text}" if _video_trigger(c) else text)
+        camera = (shot.get("camera") or "").strip()
+        # Long dance takes drifted wider and wider; unless the shot asks for a move, hold the distance.
+        hold = "" if CAMERA_MOVE.search(camera) else "The camera keeps the same distance and framing; the people stay the same size in frame"
+        face = expression_text(shot, bible)
+        lines = [style.get("look", ""), "; ".join(chars), face, shot.get("action", ""),
+                 f"Camera: {camera}" if camera else "", hold,
+                 shot.get("motion_prompt_extra", ""),
+                 f"The expression holds through the whole shot: {face}" if face else ""]
         return _resolve_source_tokens(". ".join(l.strip().rstrip(".") for l in lines if l and l.strip()) + ".", shot, bible)
 
     camera = (shot.get("camera") or "").strip() or "static camera"
@@ -435,7 +656,9 @@ def motion_prompt(shot: dict, bible: dict, engine: str = "ltx") -> str:
         ("The same person stays on screen the whole shot; age, face, hair and clothing do not change"
          if chars else ""),
         f"Action: {shot.get('action', '')}" if shot.get("action") else "",
+        expression_text(shot, bible),
         f"Light: {setting}" if from_frame and setting else (f"Setting: {setting}" if setting else ""),
+        f"Light: {shot_light(shot)}" if shot_light(shot) else "",
         style.get("look", ""),
     ]
     for d in shot.get("dialogue", []) or []:
@@ -640,6 +863,7 @@ def location_plate_prompt(loc: dict, variant: str, bible: dict) -> str:
 
 def infinitetalk_sing_prompt(shot: dict, bible: dict) -> str:
     """InfiniteTalk driven by the song's isolated vocals: the face sings along with its window of the song."""
+    shot = staged(shot)
     return (f"{shot.get('framing', '')} shot, camera: {shot.get('camera') or 'static'}. {shot.get('action', '')} "
             "The person facing the camera sings along with the song, lips following the sung words, and keeps "
             "the lips closed in the pauses. Same place, same light, same face and clothes as the first frame. "
@@ -648,12 +872,13 @@ def infinitetalk_sing_prompt(shot: dict, bible: dict) -> str:
 
 def infinitetalk_prompt(shot: dict, bible: dict) -> str:
     """What the shot shows; the mouth comes from the audio, so no dialogue words (quoted words get painted as text)."""
+    shot = staged(shot)
     cast = characters_in(shot, bible)
     turns = []
     for character, _ in cast:
         name = character.get("name") or character["id"]
         if any(d.get("speaker") == character["id"] and (d.get("line") or "").strip()
-               for d in shot.get("dialogue") or []):
+               and not (d.get("voiceover") or shot.get("voiceover")) for d in shot.get("dialogue") or []):
             turns.append(name)
     if turns:
         mouth_direction = (f"The audible dialogue contains turns from {', '.join(turns)}. Each character speaks only "
@@ -663,9 +888,11 @@ def infinitetalk_prompt(shot: dict, bible: dict) -> str:
         mouth_direction = "No character speaks; everyone keeps their lips closed. "
     else:
         mouth_direction = "No visible character speaks. "
+    face = expression_text(shot, bible)
     prompt = (f"{shot.get('framing', '')} shot, camera: {shot.get('camera') or 'static'}. {shot.get('action', '')} "
-              + mouth_direction + "Same place, same light, same faces and clothes as the first frame. Restrained, natural acting, natural "
-              "blinking. Photorealistic, cinematic.")
+              + (face + ". " if face else "") + mouth_direction + "Same place, same light, same faces and clothes as the first frame. "
+              + ("Clear, committed facial acting that holds this expression, natural " if face else "Restrained, natural acting, natural ")
+              + "blinking. Photorealistic, cinematic.")
     return _resolve_source_tokens(prompt, shot, bible)
 
 

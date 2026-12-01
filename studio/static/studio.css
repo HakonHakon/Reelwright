@@ -1391,6 +1391,11 @@ body.movie-director-mode .dir-compose textarea { max-height: 220px; }
 .dir-progress-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 20px; font-size: 12.5px; }
 .dir-progress-top b { min-width: 0; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dir-progress-top span { flex: none; color: var(--ink-2); font-size: 11.5px; }
+.dir-progress-controls { display: flex; align-items: center; gap: 9px; margin-top: 6px; }
+.dir-progress-controls > span { min-width: 0; color: var(--ink-2); font-size: 11px; line-height: 1.35; }
+.dir-autopilot { flex: none; padding: 4px 9px; border: 1px solid var(--rule); border-radius: 999px; background: var(--paper); color: var(--ink-2); font-size: 11px; font-weight: 650; cursor: pointer; }
+.dir-autopilot.on { border-color: color-mix(in srgb, var(--good, #23804a) 42%, var(--rule)); background: color-mix(in srgb, var(--good, #23804a) 11%, var(--paper)); color: var(--good, #23804a); }
+.dir-autopilot:disabled { opacity: .55; cursor: wait; }
 .dir-progress-track { height: 4px; margin-top: 7px; overflow: hidden; border-radius: 999px; background: var(--rule); }
 .dir-progress-track i { display: block; height: 100%; border-radius: inherit; background: var(--accent); transition: width .35s ease; }
 .dir-progress-track i.indeterminate { width: 28%; animation: dir-progress-slide 1.4s ease-in-out infinite alternate; }

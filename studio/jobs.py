@@ -1769,28 +1769,52 @@ def job_frames(job, sid, eid, shot_ids=None, force=False, source_override="", ch
             seed = _seed()
             w, h = s["image"]["width"], s["image"]["height"]
             t0 = time.time()
+            ref_paths = [rel for _, rel in found]
             if found:
                 prompt = qwen2511_prompt(sh, b, found)
                 names = [c.upload(store.abs_media(rel), f"studio_2511_{uuid.uuid4().hex[:8]}{os.path.splitext(rel)[1]}")
                          for _, rel in found]
                 job.say(f"{sh['id']}: {candidate_count} candidates via Qwen 2511 from {len(found)} photo(s) "
                         f"({', '.join(ch['name'] for ch, _ in found)})...")
-                wf = workflows.qwen2511_image(s, prompt, seed, w, h, candidate_count, names, f"studio/{eid}/{sh['id']}")
+            else:
+                # Qwen 2511 is an image-edit model. For a shot with no visible cast photo, give it
+                # the best existing frame as a layout reference instead of silently returning Z-Image.
+                existing = [item for item in (sh.get("frame") or {}).get("candidates") or []
+                            if item.get("file") and os.path.isfile(store.abs_media(item["file"]))]
+                if existing:
+                    selected = (sh.get("frame") or {}).get("selected")
+                    base = next((item for index, item in enumerate((sh.get("frame") or {}).get("candidates") or [])
+                                 if index == selected and item in existing), None)
+                    base = base or max(existing, key=lambda item: (item.get("check") or {}).get("score") or 0)
+                    composition = store.abs_media(base["file"])
+                else:
+                    composition_prompt = prompts.image_prompt(sh, b)
+                    job.say(f"{sh['id']}: preparing a layout image for Qwen 2511...")
+                    initial = _render_images(job, s, c, "zimage", composition_prompt, seed, 1, [],
+                                             f"studio/{eid}/{sh['id']}/composition", label="Qwen layout reference")
+                    composition = _save_outputs(c, initial, out_dir, "layout_")[0]
+                ref_paths = [store.rel(composition)]
+                names = [c.upload(composition, f"studio_2511_layout_{uuid.uuid4().hex[:8]}.png")]
+                prompt = ("Use Image 1 only as a visual layout and composition reference. Recreate its camera angle, "
+                          "framing, major object positions and overall scene structure as one coherent cinematic "
+                          "film still. Do not add characters or objects that are absent from the shot description. "
+                          "Follow this shot description exactly: " + prompts.image_prompt(sh, b))
+                c.free()
+                job.say(f"{sh['id']}: {candidate_count} candidates via Qwen Image Edit 2511, guided by the layout image...")
+            wf = workflows.qwen2511_image(s, prompt, seed, w, h, candidate_count, names, f"studio/{eid}/{sh['id']}")
+            if found:
                 sent = [{**workflows.describe(wf, "Qwen Image Edit 2511 from reference photos"), "engine": "qwen_2511",
                          "ref_labels": [f"image{i + 1}: {ch['name']} ({rel})" for i, (ch, rel) in enumerate(found)]}]
-                items = c.run(wf, cancel=lambda: job.cancel_flag)["images"]
-                c.free()                        # the next shot may need Z-Image; Qwen 2511 fills the 3090
-            else:                               # nobody's face is in the shot (insert, back of head): text is enough
-                prompt = prompts.image_prompt(sh, b)
-                job.say(f"{sh['id']}: no visible face with a photo - {candidate_count} candidates via Z-Image (text)...")
-                sent = []
-                items = _render_images(job, s, c, "zimage", prompt, seed, candidate_count, [], f"studio/{eid}/{sh['id']}",
-                                       sent=sent, label="Z-Image (text only)")
+            else:
+                sent = [{**workflows.describe(wf, "Qwen Image Edit 2511 from a layout reference"), "engine": "qwen_2511",
+                         "ref_labels": [f"image1: layout reference ({ref_paths[0]})"]}]
+            items = c.run(wf, cancel=lambda: job.cancel_flag)["images"]
+            c.free()                            # the next shot may need Z-Image; Qwen 2511 fills the 3090
             paths = _save_outputs(c, items, out_dir, "c")
             job.say(f"  {len(paths)} images in {time.time() - t0:.0f}s")
-            cands = [{"file": store.rel(p), "source": "qwen_2511" if found else "zimage", "seed": seed,
+            cands = [{"file": store.rel(p), "source": "qwen_2511", "seed": seed,
                       "batch_index": k, "sig": sig, "prompt": prompt, "loras": [], "plate": None,
-                      "refs": [rel for _, rel in found], "sent": _sent(sent),
+                      "refs": ref_paths, "sent": _sent(sent),
                       "check": _identity_check(p, sh, b) if found else None}
                      for k, p in enumerate(paths)]
             for cand in cands:

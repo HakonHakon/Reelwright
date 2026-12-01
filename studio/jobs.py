@@ -264,6 +264,11 @@ def _sent(stages: list) -> dict:
     return {"stages": copy.deepcopy(stages), "recorded": store.now()}
 
 
+def _runs(c) -> list:
+    """ComfyUI prompt ids this client has finished so far; a take keeps the ones that made it (for the export)."""
+    return list(getattr(c, "run_log", None) or [])
+
+
 def _seed() -> int:
     return random.randint(1, 2**48)
 
@@ -2659,6 +2664,7 @@ def job_takes(job, sid, eid, shot_ids=None, takes=None, force=False, engine_over
             job.check()
             seed = _seed()
             prefix = f"studio/{eid}/{sh['id']}"
+            runs_mark = len(_runs(c))
             if engine == "minimax":
                 model = model_override or sh.get("video_model") or s["minimax"]["model"]
                 path, elapsed, model = providers.minimax_generate(
@@ -2801,7 +2807,8 @@ def job_takes(job, sid, eid, shot_ids=None, takes=None, force=False, engine_over
             item = {"file": store.rel(path), "engine": engine, "model": {"minimax_local": "MiniMax-H3", "ltx_lipsync": "LTX-2.3 lip-sync"}.get(engine, engine), "seed": seed, "frames": frames,
                     "seconds": round(info["duration"], 2), "render_s": round(res["seconds"]),
                     "flags": flags, "first_frame": store.rel(first),
-                    "sig": store.bible_signature(b, sh), "created": store.now()}
+                    "sig": store.bible_signature(b, sh), "created": store.now(),
+                    "comfy_runs": _runs(c)[runs_mark:]}
             if raw_take:
                 item["raw"] = store.rel(raw_take); item["model"] += " + LatentSync"
             if engine in LIKENESS_ENGINES:
@@ -2980,6 +2987,7 @@ def job_song_takes(job, sid, eid, shot_ids=None):
                 voice = slice_song(s, vocals, start, seconds, os.path.join(out_dir, f"{shot_id}_song_vocals16k.wav"))
                 frames = math.ceil(seconds * it_fps)
                 seed = _seed()
+                runs_mark = len(_runs(c))
                 wf = workflows.infinitetalk(s, c.upload(first, f"studio_{eid}_{shot_id}_first.png"),
                                             c.upload(voice, f"studio_{eid}_{shot_id}_song16k.wav"),
                                             prompts.infinitetalk_sing_prompt(sh, b), frames, seed, f"studio/{eid}/{shot_id}")
@@ -2993,7 +3001,8 @@ def job_song_takes(job, sid, eid, shot_ids=None):
                         "seed": seed, "frames": frames, "seconds": round(info["duration"], 2),
                         "render_s": round(res["seconds"]), "flags": media.qc_video(path, seconds, info["duration"]),
                         "first_frame": store.rel(first), "sig": store.bible_signature(b, sh), "created": store.now(),
-                        "song_window": [round(start, 3), round(start + seconds, 3)]}
+                        "song_window": [round(start, 3), round(start + seconds, 3)],
+                        "comfy_runs": _runs(c)[runs_mark:]}
 
                 def add(ep, item=item, shot_id=shot_id):
                     t = store.find_shot(ep, shot_id)["takes"]

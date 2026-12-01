@@ -1439,3 +1439,55 @@ input:focus, select:focus, textarea:focus { border-color: var(--ink-2); }
 .assistant-watch-frames img { height: 72px; border-radius: 4px; display: block; }
 .assistant-watch-frames figcaption { font-size: 10px; color: var(--faint); }
 .assistant-watch-text { white-space: pre-wrap; max-height: 240px; overflow: auto; font-size: 11px; margin: 4px 0 0; }
+
+/* Takes tab: a grouped toolbar and one card per shot (glanceable header, takes first, settings folded away). */
+.take-toolbar { display: flex; flex-direction: column; gap: 12px; }
+.take-toolbar .tt-fields { display: flex; gap: 10px 16px; flex-wrap: wrap; align-items: flex-end; }
+.take-toolbar .tt-field { display: flex; flex-direction: column; gap: 4px; margin: 0; font-size: 12px; color: var(--ink-2); }
+.take-toolbar .tt-field input { width: 84px; }
+.take-toolbar .tt-model { flex: 1 1 260px; max-width: 520px; min-width: 0; }
+.take-toolbar .tt-model select { width: 100%; min-width: 0; }
+.take-toolbar .tt-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.take-toolbar .tt-note { margin: 0; }
+.take-toolbar .tt-delete > summary { cursor: pointer; padding: 6px 14px; color: var(--ink); }
+.take-toolbar .more-pop button.danger { color: var(--bad, #c0392b); }
+#take-library .take-card { margin: 0 0 12px; padding: 12px 14px; background: var(--paper); border: 1px solid var(--rule); border-radius: 8px; }
+#take-library .take-card.locked { border-color: color-mix(in srgb, var(--ok) 45%, var(--rule)); }
+#take-library .take-card.folded { padding-bottom: 12px; }
+#take-library .shot-head { margin: 0; flex-wrap: nowrap; gap: 10px; }
+#take-library .take-thumb { flex: none; width: 72px; height: 40px; object-fit: cover; border-radius: 4px; cursor: zoom-in; background: var(--film); }
+#take-library .take-thumb.portrait { width: 34px; height: 56px; }
+#take-library .take-thumb.empty { display: inline-grid; place-items: center; font-size: 10px; color: var(--ink-3, var(--ink-2)); cursor: default; border: 1px dashed var(--rule-2, var(--rule)); background: none; }
+#take-library .take-title { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+#take-library .take-title .id { align-self: flex-start; cursor: pointer; }
+#take-library .take-sub { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; font-size: 12px; }
+#take-library .take-head-acts { display: flex; gap: 6px; align-items: center; flex: none; }
+#take-library .take-head-acts button.on { background: color-mix(in srgb, var(--ok) 14%, var(--paper)); border-color: color-mix(in srgb, var(--ok) 45%, var(--rule)); }
+#take-library .take-body { margin-top: 12px; display: flex; flex-direction: column; gap: 10px; }
+#take-library .take-cands { margin: 0; border-radius: 6px; }
+#take-library .take-cands .cand video { aspect-ratio: var(--ar, 16 / 9); }
+#take-library .take-cands.portrait .cand { flex-basis: 180px; }
+#take-library .take-settings { border-top: 1px solid var(--rule); padding-top: 6px; }
+#take-library .take-empty { padding: 18px 20px; margin: 0; }
+#take-library .take-trim { display: flex; gap: 8px 14px; flex-wrap: wrap; align-items: center; }
+#take-library .take-trim label { display: inline-flex; gap: 6px; align-items: center; margin: 0; }
+#take-library .take-trim input { width: 76px; }
+#take-library .take-settings > summary { cursor: pointer; font-weight: 600; font-size: 13px; padding: 4px 0; }
+#take-library .take-settings[open] > summary { margin-bottom: 8px; }
+#take-library .take-settings .motion-ref { margin: 8px 0; gap: 8px; flex-wrap: wrap; }
+@media (max-width: 700px) {
+  .take-toolbar .tt-model { flex-basis: 100%; max-width: none; }
+  .take-toolbar .tt-actions { display: grid; grid-template-columns: 1fr 1fr; }
+  .take-toolbar .tt-actions > .grow { display: none; }
+  .take-toolbar .tt-actions > button.primary, .take-toolbar .tt-actions > [data-gate] { grid-column: 1 / -1; }
+  .take-toolbar .tt-actions > .more-menu > summary { width: 100%; justify-content: center; }
+  .take-toolbar .tt-delete .more-pop { left: 0; right: auto; }
+  #take-library .take-card { padding: 10px; }
+  #take-library .shot-head { flex-wrap: wrap; }
+  #take-library .shot-head .grow { display: none; }
+  #take-library .take-title { flex: 1 1 0; }
+  #take-library .take-head-acts { flex: 1 1 100%; }
+  #take-library .take-head-acts > button { flex: 1 1 0; }
+  #take-library .take-cands.portrait .cand { flex-basis: min(240px, 70vw); max-width: min(240px, 70vw); }
+  #take-library .take-cands .cand-pop { left: auto; right: 0; }
+}

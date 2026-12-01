@@ -1421,7 +1421,7 @@ def director_chat(sid: str, eid: str, request: Request, body: dict = Body(...)):
             except (ValueError, TypeError, director.Invalid) as exc:
                 raise HTTPException(409, str(exc)) from exc
             shot = ((question.get("payload") or {}).get("shot_id") or "")
-            selection = f"option {int(re.search(r'\\d+', message).group())}" if candidate_index is not None else "the selected frame"
+            selection = f"option {option.group(1)}" if candidate_index is not None else "the selected frame"
             return {"in_scope": True, "content": f"I’ve locked {selection} for {shot} and continued production.",
                     "actions": [], "choices": []}
     s = _s()

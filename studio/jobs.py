@@ -67,6 +67,7 @@ class Job:
                 "progress": self.progress, "error": self.error, "log": self.log[-60:],
                 "phase": self.phase, "phase_progress": self.phase_progress,
                 "created": self.created, "started": self.started, "finished": self.finished,
+                "director_eid": getattr(self, "director_eid", None),
                 "params": {k: v for k, v in self.params.items() if isinstance(v, (str, int, float, bool, list))}}
 
 

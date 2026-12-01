@@ -75,3 +75,11 @@ def test_state_change_is_drawn_at_its_start():
     sh = _shot(framing="medium", characters=[{"id": "man", "position": "left"}],
                action="@man jolts from sleep on the sofa, pushes himself upright and turns toward the kitchen.")
     assert "very start of the moment" in prompts.still_performance_instruction(sh)
+
+
+def test_state_change_still_keeps_only_the_opening_pose():
+    sh = _shot(framing="medium", characters=[{"id": "man", "position": "left"}],
+               action="At @penthouse, @man jolts from sleep, pushes himself upright and turns toward the kitchen. "
+                      "Performance and eyelines: Man: Reclined on the sofa, eyes closed.")
+    text = prompts.still_action(sh, _bible())
+    assert "kitchen" not in text and "Reclined on the sofa, eyes closed" in text and text.startswith("At @penthouse")

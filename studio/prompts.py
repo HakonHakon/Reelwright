@@ -249,6 +249,13 @@ def still_action(shot: dict, bible: dict) -> str:
     the shot's cast ("looks at the Man's eyes offscreen right" drew the man beside her). The quote goes; an absent
     person becomes a direction, "a point just off frame right", which names nobody."""
     action = str(shot.get("action") or "")
+    lead, sep, performance = action.partition("Performance and eyelines:")
+    if sep and _SEQUENCE.search(lead):
+        # "jolts from sleep, pushes himself upright and turns toward the kitchen" drew him twice, asleep on the sofa and
+        # standing at the island, in every candidate (S02_SH01). The planner's pose is the first instant; a still that
+        # changes state keeps only the place from the action and draws that pose.
+        place = re.match(r"\s*((?:At|In|On|Inside|Outside|Before)\b[^,]{0,80}),", lead)
+        action = (place.group(1) + ". " if place else "") + "Opening instant: " + performance.strip()
     action = _QUOTED.sub(lambda m: "." if re.search(r"[.!?\u2026]\W*$", m.group(0)) else "", action)
     cast = {str(ch.get("id") or "") for ch in shot.get("characters") or []}
     present = set()

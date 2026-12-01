@@ -4,7 +4,7 @@ from __future__ import annotations
 import time
 import uuid
 
-from . import jobs, store
+from . import elements, jobs, store
 
 VERSION = 1
 MAX_MESSAGES = 40
@@ -155,7 +155,21 @@ def dismiss_pending(ep: dict) -> None:
 
 def job_finished(job) -> None:
     """Wake the movie workflow after any of its planning or rendering jobs finish."""
-    sid, eid = job.params.get("sid"), job.params.get("eid")
+    sid, eid = job.params.get("sid"), job.params.get("eid") or getattr(job, "director_eid", None)
+    if sid and not eid and job.kind in {"sheet", "plates"}:
+        # Older asset submissions did not carry an episode id. Resolve them from their target element.
+        candidates = []
+        for row in store.list_episodes(sid):
+            episode = store.get_episode(sid, row.get("id")) or {}
+            if (store.get_series(sid) or {}).get("production_type") != "movie":
+                continue
+            chars, locations = elements.usage(episode)
+            target = job.params.get("cid") if job.kind == "sheet" else job.params.get("lid")
+            if target in (chars if job.kind == "sheet" else locations):
+                candidates.append(episode)
+        active = next((episode for episode in candidates
+                       if ((episode.get("movie_director") or {}).get("active_job") or {}).get("id") == job.id), None)
+        eid = (active or (candidates[0] if len(candidates) == 1 else {})).get("id")
     if not sid or not eid or not is_movie(sid):
         return
     try:

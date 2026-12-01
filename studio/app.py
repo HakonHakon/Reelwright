@@ -893,18 +893,22 @@ def _consume_asset_image_quote(sid: str, body: dict, lines: list[dict], count: i
 
 
 def _submit(kind, title, fn, **params):
+    director_eid = params.pop("_track_eid", None)
     job = jobs.QUEUE.submit(kind, title, fn, **params)
+    if director_eid:
+        job.director_eid = director_eid
     frame_job_kinds = {"frames", "refine", "frame_correction", "frame_expression"}
     tracked_kind = ("frames" if kind in frame_job_kinds else "takes" if kind == "takes"
                     else "review" if kind == "vision" else "assembly" if kind == "timeline"
                     else "assets" if kind in {"sheet", "plates"}
                     else "planning" if kind in {"plan", "replan"} else "")
-    if tracked_kind and params.get("sid") and params.get("eid"):
+    episode_id = params.get("eid") or director_eid
+    if tracked_kind and params.get("sid") and episode_id:
         shot_ids = params.get("shot_ids") or []
         shot_id = (shot_ids[0] if isinstance(shot_ids, list) and len(shot_ids) == 1 else params.get("shot_id"))
         if tracked_kind == "assets":
             shot_id = params.get("cid") or params.get("lid") or shot_id
-        movie_director.track_job(params["sid"], params["eid"], job, tracked_kind, shot_id)
+        movie_director.track_job(params["sid"], episode_id, job, tracked_kind, shot_id)
     return job.public()
 
 
@@ -1697,7 +1701,8 @@ def _movie_prepare_assets(sid: str, eid: str, episode: dict) -> dict | None:
             return movie_director.refresh(sid, eid)
         if not character.get("sheet"):
             job = _submit("sheet", f"Director character sheet: {character.get('name') or cid}",
-                          jobs.job_character_sheet, sid=sid, cid=cid, source="qwen_refs", add_angles=True)
+                          jobs.job_character_sheet, sid=sid, cid=cid, source="qwen_refs", add_angles=True,
+                          _track_eid=eid)
             if job:
                 return movie_director.refresh(sid, eid)
         character = store.get_character(sid, cid) or character
@@ -1756,7 +1761,8 @@ def _movie_prepare_assets(sid: str, eid: str, episode: dict) -> dict | None:
             unchecked_or_new = any(not item.get("director_check") for item in candidates)
             if not candidates or unchecked_or_new:
                 job = _submit("plates", f"Director location plate: {location.get('name') or lid} / {variant}",
-                              jobs.job_location_plate, sid=sid, lid=lid, variant=variant, source="zimage", count=4)
+                              jobs.job_location_plate, sid=sid, lid=lid, variant=variant, source="zimage", count=4,
+                              _track_eid=eid)
                 if job:
                     return movie_director.refresh(sid, eid)
             best = max(candidates, key=lambda item: int((item.get("director_check") or {}).get("score") or 0)) if candidates else None
@@ -1795,7 +1801,11 @@ def _advance_movie_workflow(sid: str, eid: str) -> dict | None:
     live_job = next((item for item in jobs.QUEUE.list()
                      if item.get("status") in {"queued", "running"}
                      and (item.get("params") or {}).get("sid") == sid
-                     and (item.get("params") or {}).get("eid") == eid), None)
+                     and ((item.get("params") or {}).get("eid") == eid or item.get("director_eid") == eid
+                          or (item.get("kind") == "sheet" and
+                              (item.get("params") or {}).get("cid") in elements.usage(episode)[0])
+                          or (item.get("kind") == "plates" and
+                              (item.get("params") or {}).get("lid") in elements.usage(episode)[1]))), None)
     if live_job and (((state or {}).get("active_job") or {}).get("id") != live_job.get("id")):
         kind = live_job.get("kind")
         tracked_kind = ("frames" if kind in {"frames", "refine", "frame_correction", "frame_expression"}
@@ -2054,7 +2064,7 @@ def _answer_movie_director_locked(sid: str, eid: str, body: dict) -> dict:
         cid = str(payload.get("character_id") or "")
         if choice == "retry_character_sheet":
             _submit("sheet", f"Director character sheet retry: {cid}", jobs.job_character_sheet,
-                    sid=sid, cid=cid, source="qwen_refs", add_angles=True)
+                    sid=sid, cid=cid, source="qwen_refs", add_angles=True, _track_eid=eid)
         elif choice == "continue_photo_only":
             progress = state.setdefault("production_assets", {"sheets": [], "plates": []})
             if cid not in progress.setdefault("sheets", []):
@@ -2078,7 +2088,7 @@ def _answer_movie_director_locked(sid: str, eid: str, body: dict) -> dict:
             loc_approve(sid, lid, {"variant": variant, "file": payload["best_file"]})
         elif choice == "retry_location_plate":
             _submit("plates", f"Director location plate retry: {lid} / {variant}", jobs.job_location_plate,
-                    sid=sid, lid=lid, variant=variant, source="zimage", count=4)
+                    sid=sid, lid=lid, variant=variant, source="zimage", count=4, _track_eid=eid)
         else:
             raise ValueError("Choose a current location-plate option.")
     elif kind == "take_review":

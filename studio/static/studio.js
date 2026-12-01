@@ -504,6 +504,8 @@ async function route() {
   App.route = parts;
   setMenu(false);
   document.body.classList.remove("has-stepper", "director-open");
+  const directorToggle = $("#director-toggle");
+  if (directorToggle) directorToggle.hidden = true;     // the episode page shows it again
   const view = $("#view");
   if (first) { view.innerHTML = SKELETON; view.style.animation = "none"; void view.offsetHeight; view.style.animation = ""; }
   renderNav();

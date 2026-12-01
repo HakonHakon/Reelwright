@@ -24,7 +24,14 @@ async function api(method, url, body, isForm) {
     if (isForm) opt.body = body;
     else { opt.body = JSON.stringify(body); opt.headers["Content-Type"] = "application/json"; }
   }
-  const r = await fetch(url, opt);
+  let r;
+  try { r = await fetch(url, opt); }
+  catch (error) {
+    const message = error instanceof TypeError
+      ? `Connection to Reelwright at ${location.host} failed. Check the device’s Wi-Fi connection and reload before retrying.`
+      : String(error?.message || error || "Network request failed.");
+    throw new Error(message);
+  }
   const text = await r.text();
   let data; try { data = text ? JSON.parse(text) : null; } catch { data = text; }
   if (!r.ok) { const msg = (data && data.detail) || text || r.statusText; toast(typeof msg === "string" ? msg : JSON.stringify(msg), true); throw new Error(msg); }

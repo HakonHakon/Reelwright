@@ -38,7 +38,11 @@ def _takes_editor_open(monkeypatch):
     original = playwright.Browser.new_context
     def new_context(self, *args, **kwargs):
         context = original(self, *args, **kwargs)
-        context.add_init_script("localStorage.setItem('reelwright.takesEditorOpen', '1')")
+        # Before Takes is approved the panel ignores the remembered choice, so also open it whenever it is drawn.
+        context.add_init_script("""localStorage.setItem('reelwright.takesEditorOpen', '1');
+          new MutationObserver(() => document.querySelectorAll('details.take-editor-panel:not([open]):not([data-test-opened])')
+            .forEach((d) => { d.dataset.testOpened = '1'; d.open = true; }))
+            .observe(document, {childList: true, subtree: true});""")
         return context
     monkeypatch.setattr(playwright.Browser, 'new_context', new_context)
 
@@ -936,7 +940,9 @@ def test_overlay_lane_add_select_drag_inspector_preview_delete_and_persistence(e
         # "Add as overlay" on a take card puts a clip on a new OVERLAY lane at the playhead, selected.
         page.locator('[data-edit-scrub]').fill('6')
         page.locator('.take-library-panel [data-fold-all]').click()  # the library is open; unfold its shot cards
-        page.locator('[data-timeline-overlay]').last.click()
+        overlay = page.locator('[data-timeline-overlay]').last
+        overlay.locator('xpath=ancestor::details[1]/summary').click()  # it sits in the take's "More" menu
+        overlay.click()
         page.locator('.edit-overlay-clip').first.wait_for()
         assert overlays() == [{'s': 6, 'n': 30, 'x': .75, 'y': .25, 'scale': .4, 'opacity': 1, 'muted': True, 'fi': 0, 'fo': 0}]
         assert page.locator('.lbl-overlay').count() == 1
@@ -1335,12 +1341,17 @@ def test_delete_checked_and_delete_all_takes_confirm_skip_locked_and_update_in_p
         page.evaluate('() => { window.__routes = 0; const o = window.route; window.route = (...x) => { window.__routes++; return o(...x); }; }')
         takes = lambda: [len(s['takes']['items']) for s in store.get_episode(sid, eid)['shots']]
         clips_before = ed('edit.clips.length')
-        delete_checked, delete_all = page.locator('#delete-checked'), page.locator('#delete-all')
+        menu = page.locator('.tt-delete')
+        class InMenu:  # the delete buttons live in the toolbar's "Delete…" menu, which closes after each use
+            def __init__(self, sel): self.loc = page.locator(sel)
+            def click(self): page.evaluate("document.querySelector('.tt-delete').open = true"); self.loc.click()
+            def __getattr__(self, name): return getattr(self.loc, name)
+        delete_checked, delete_all = InMenu('#delete-checked'), InMenu('#delete-all')
         assert delete_checked.is_disabled() and takes() == [1, 1]
 
         # ticked shots only, after a confirmation that says what happens; cancelling changes nothing
         page.locator(f'input[data-chk="{a}"]').check()
-        assert delete_checked.is_enabled() and delete_checked.inner_text() == 'Delete checked (1)'
+        assert delete_checked.is_enabled() and delete_checked.text_content() == 'Delete checked (1)'
         delete_checked.click()
         text = page.locator('#modal-body').inner_text()
         assert 'Delete 1 take from 1 shot' in text and 'files stay on disk' in text and 'cleared' in text

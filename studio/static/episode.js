@@ -1512,20 +1512,25 @@ async function tabTakes(el, ctx) {
     <div id="claude-overall">${claudeOverall(ctx.e)}</div>
     <details class="take-editor-panel" ${ctx.e.gates?.takes && editorOpen ? "open" : ""}><summary>Takes editor</summary><div id="take-timeline"></div></details>
     <details class="take-library-panel" open><summary>Take library &amp; batch generation</summary>
-    <div class="card row">
-      <label class="row" style="margin:0">takes per shot <input id="ntakes" type="number" min="1" max="8" value="${ctx.e._settings.takes_per_shot}" style="width:60px"></label>
-      <label>Video model <select id="take-model"><option value="">Per-shot / project default</option>${models.map(m => `<option value="${esc(m.id)}" data-engine="${m.engine}" ${m.available === false ? `disabled title="${esc(m.note)}"` : ""}>${esc(m.name)}${m.available === false ? " (unavailable)" : ""}</option>`).join("")}</select></label>
+    <div class="card take-toolbar">
+      <div class="tt-fields">
+        <label class="tt-field">Takes per shot <input id="ntakes" type="number" min="1" max="8" value="${ctx.e._settings.takes_per_shot}"></label>
+        <label class="tt-field tt-model">Video model <select id="take-model"><option value="">Per-shot / project default</option>${models.map(m => `<option value="${esc(m.id)}" data-engine="${m.engine}" ${m.available === false ? `disabled title="${esc(m.note)}"` : ""}>${esc(m.name)}${m.available === false ? " (unavailable)" : ""}</option>`).join("")}</select></label>
+      </div>
       <div class="take-cost-estimate" id="take-cost-estimate" hidden aria-live="polite"></div>
-      <button class="primary" id="render-missing">Render shots without takes</button>
-      <label class="row small check-all" style="margin:0"><input type="checkbox" id="chk-all" data-chk-all aria-label="Select all shots for batch render"> All shots</label>
-      <button id="render-checked" title="Render only the shots ticked on their cards">Render checked shots</button>
-      ${songFile(ctx.e) ? `<button id="sing-song" title="Music video: InfiniteTalk takes whose mouths follow the singer's isolated vocals from each shot's window in the song">Lip-sync to the song</button>` : ""}
-      ${songFile(ctx.e) ? `<button id="fix-song-lipsync" title="Keep each shot's selected take (e.g. a Higgsfield clip) but correct only its mouth to the song's vocals, with a local LatentSync pass">Fix lip-sync on selected takes</button>` : ""}
-      <span class="grow"></span>
-      <button class="danger" id="delete-checked" disabled title="Remove the takes of the ticked shots from their cards. The video files stay on disk.">Delete checked</button>
-      <button class="danger" id="delete-all" title="Remove every take from every shot. The video files stay on disk.">Delete all takes</button>
-      ${gateBtn(ctx, "takes", "takes")}
-      <p class="muted small" style="flex-basis:100%;margin:2px 0 0">Measured speed: ${Object.entries(spf).map(([k, v]) => `${k} ${v} s/frame`).join(", ") || "not measured yet"} · est. ${fmtSec(ctx.e._estimate_s)} for all</p>
+      <div class="tt-actions">
+        <button class="primary" id="render-missing">Render shots without takes</button>
+        <button id="render-checked" title="Render only the shots ticked on their cards">Render checked shots</button>
+        <label class="row small check-all" style="margin:0"><input type="checkbox" id="chk-all" data-chk-all aria-label="Select all shots for batch render"> Select all</label>
+        ${songFile(ctx.e) ? `<button id="sing-song" title="Music video: InfiniteTalk takes whose mouths follow the singer's isolated vocals from each shot's window in the song">Lip-sync to the song</button>` : ""}
+        ${songFile(ctx.e) ? `<button id="fix-song-lipsync" title="Keep each shot's selected take (e.g. a Higgsfield clip) but correct only its mouth to the song's vocals, with a local LatentSync pass">Fix lip-sync on selected takes</button>` : ""}
+        <span class="grow"></span>
+        <details class="more-menu tt-delete"><summary class="btn" title="Remove takes from shots. The video files stay on disk.">Delete…</summary><div class="more-pop">
+          <button class="danger" id="delete-checked" disabled title="Remove the takes of the ticked shots from their cards. The video files stay on disk.">Delete checked</button>
+          <button class="danger" id="delete-all" title="Remove every take from every shot. The video files stay on disk.">Delete all takes</button></div></details>
+        ${gateBtn(ctx, "takes", "takes")}
+      </div>
+      <p class="muted small tt-note">${(() => { const done = shots.filter((s) => (s.takes.items || []).length).length; return `${done} of ${pl(shots.length, "shot")} have takes`; })()} · measured speed: ${Object.entries(spf).map(([k, v]) => `${k} ${v} s/frame`).join(", ") || "not measured yet"} · est. ${fmtSec(ctx.e._estimate_s)} for all</p>
     </div>
     <h2>Take library</h2><p class="muted small">Generate candidates here, then add them to the timeline or replace its selected clip. Library picks and source files stay available.</p>
     <div class="list-bar"><button data-fold-all="1">${foldAllLabel("takes")}</button></div>
@@ -1540,6 +1545,8 @@ async function tabTakes(el, ctx) {
     $("#render-checked", el).textContent = count ? `Render checked shots (${count})` : "Render checked shots";
     const del = $("#delete-checked", el); del.disabled = !count; del.textContent = count ? `Delete checked (${count})` : "Delete checked";
   };
+  const delMenu = $(".tt-delete", el);
+  if (delMenu) delMenu.addEventListener("click", (ev) => { if (ev.target.closest("button")) delMenu.open = false; });
   $("#chk-all", el).onchange = (ev) => { boxes().forEach((b) => { b.checked = ev.target.checked; }); refreshChecks(); };
   el.addEventListener("change", async (ev) => {
     if (ev.target.matches("input[data-chk]")) { refreshChecks(); estimateTakeCosts(); }
@@ -1696,7 +1703,7 @@ async function tabTakes(el, ctx) {
   };
   el.onclick = async (ev) => {
     if (foldClick(ev, el, ctx, "takes", $("#take-library", el), takeCard)) return;
-    const t = ev.target, ds = t.dataset;
+    const t = ev.target.closest("button") || ev.target, ds = t.dataset;
     if (ds.timelineAdd != null || ds.timelineReplace != null || ds.timelineOverlay != null) openEditor();
     if (ds.timelineAdd != null && ds.shot) return editor.addTake(ds.shot, +ds.timelineAdd);
     if (ds.timelineReplace != null && ds.shot) return editor.addTake(ds.shot, +ds.timelineReplace, true);
@@ -1779,20 +1786,48 @@ function takeCard(ctx, sh) {
   const items = sh.takes.items || [];
   const pending = sh.takes.remote_pending || [];
   const folded = !openCards.takes.has(sh.id);
-  return `<div class="shot-card ${sh.takes.locked ? "locked" : ""} ${folded ? "folded" : ""}" data-card="${esc(sh.id)}">
-    <div class="shot-head">${foldBtn("takes", sh.id)}<input type="checkbox" data-chk="${sh.id}" aria-label="Select ${esc(sh.id)} for batch render" title="Select for batch render"><span class="id" data-card-fold="${esc(sh.id)}">${esc(sh.id)}</span>${folded && items.length ? `<span class="muted small">${pl(items.length, "take")}</span>` : ""}${pending.length ? `<span class="chip accent" title="Queued for Higgsfield via Claude chat">${pending.length} via Claude</span>` : ""}
-      <span class="chip accent">${esc(sh._engine)}</span><span class="muted">${fmtDur(sh.duration_s)} · ${esc(sh.start_mode)}</span>
-      ${f ? `<img src="${media(f.file)}" style="height:40px;border-radius:4px" data-zoom="${media(f.file)}">` : sh.start_mode === "chain" ? `<span class="chip">frame from previous take</span>` : `<span class="chip bad">no frame</span>`}
-      ${sh.end_frame ? `<span class="chip">end frame</span>` : ""}<span class="grow"></span>
-      <button data-more="1" data-shot="${sh.id}">Render more takes</button>
-      <button data-lock="${sh.takes.locked ? 0 : 1}" data-shot="${sh.id}">${sh.takes.locked ? "Unlock" : "Lock"}</button>
+  const picked = items.length ? (sh.takes.selected ?? 0) : -1;
+  const vw = ctx.e._settings?.video?.width || 16, vh = ctx.e._settings?.video?.height || 9;
+  const portrait = vh > vw;
+  const flagged = items.reduce((n, t) => n + ((t.flags || []).length ? 1 : 0), 0);
+  // At a glance: what the shot has (picked take, flags, queue), then its two common actions; the rest is in "…".
+  const status = items.length
+    ? `<span class="chip good" title="The take the cut uses">T${picked + 1} of ${items.length} picked</span>${flagged ? `<span class="chip warn">${pl(flagged, "flagged take")}</span>` : ""}`
+    : pending.length ? "" : `<span class="chip">no takes yet</span>`;
+  return `<div class="shot-card take-card ${sh.takes.locked ? "locked" : ""} ${folded ? "folded" : ""}" data-card="${esc(sh.id)}">
+    <div class="shot-head">${foldBtn("takes", sh.id)}<input type="checkbox" data-chk="${sh.id}" aria-label="Select ${esc(sh.id)} for batch render" title="Select for batch render">
+      ${f ? `<img class="take-thumb ${portrait ? "portrait" : ""}" src="${media(f.file)}" data-zoom="${media(f.file)}" alt="">` : `<span class="take-thumb ${portrait ? "portrait" : ""} empty" title="${sh.start_mode === "chain" ? "Starts from the previous take's last frame" : "No first frame"}">${sh.start_mode === "chain" ? "chain" : "no frame"}</span>`}
+      <div class="take-title"><span class="id" data-card-fold="${esc(sh.id)}">${esc(sh.id)}</span>
+        <span class="take-sub"><span class="chip accent">${esc(sh._engine)}</span><span class="muted">${fmtDur(sh.duration_s)} · ${esc(sh.start_mode)}</span>${sh.end_frame ? `<span class="chip">end frame</span>` : ""}${pending.length ? `<span class="chip accent" title="Queued for Higgsfield via Claude chat">${pending.length} via Claude</span>` : ""}${status}</span></div>
+      <span class="grow"></span>
+      <div class="take-head-acts">
+      <button data-more="1" data-shot="${sh.id}" title="Render ${items.length ? "more takes" : "takes"} of this shot">${items.length ? "More takes" : "Render"}</button>
+      <button data-lock="${sh.takes.locked ? 0 : 1}" data-shot="${sh.id}" class="${sh.takes.locked ? "on" : ""}" title="${sh.takes.locked ? "Locked: batch renders skip this shot. Click to unlock." : "Lock the picked take so batch renders skip this shot"}">${sh.takes.locked ? "Unlock" : "Lock"}</button>
       <details class="more-menu"><summary class="icon-btn" aria-label="More actions for ${esc(sh.id)}" title="More actions">${ic("dots")}</summary><div class="more-pop">
         <label for="face-${sh.id}" style="margin:6px 8px 2px">Face correction model</label>
         <select id="face-${sh.id}" style="margin:0 8px 6px;width:calc(100% - 16px)" aria-label="Face correction model"><option value="qwen_identity" ${ctx.e._settings.face_model === "qwen_identity" ? "selected" : ""}>Qwen Image Edit · every frame</option><option value="minimax_identity" ${ctx.e._settings.face_model === "minimax_identity" ? "selected" : ""}>Match character references · MiniMax H3</option><option value="keep" ${ctx.e._settings.face_model === "keep" ? "selected" : ""}>KEEP (main face, temporal)</option><option value="codeformer" ${ctx.e._settings.face_model === "codeformer" ? "selected" : ""}>CodeFormer (all faces)</option></select>
-        <button data-next="1" data-shot="${sh.id}" title="Extract the last frame of the selected take as the next shot's first frame">Last frame → next shot's first frame</button></div></details></div>
+        <button data-next="1" data-shot="${sh.id}" title="Extract the last frame of the selected take as the next shot's first frame">Last frame → next shot's first frame</button></div></details></div></div>
+    <div class="take-body">
+    <div class="cands take-cands ${portrait ? "portrait" : ""}" style="--ar:${vw} / ${vh}"><div class="cands-in">${items.map((t, k) => `<div class="cand ${picked === k ? "sel" : ""}">
+      <div class="frame"><video playsinline preload="none" controls ${t.first_frame || f?.file ? `poster="${media(t.first_frame || f.file)}"` : ''} src="${media(t.file)}"></video></div>
+      <div class="meta"><span class="code">${esc(sh.id)}/T${k + 1}</span>${picked === k ? `<span class="pick">picked</span>` : ""}<span>${esc(t.model || t.engine)}${t.face_correction ? " · " + esc(t.face_correction) + " corrected" : ""}, ${t.seconds}s, ${t.render_s}s render</span> ${(t.flags || []).map((x) => `<span class="chip warn">${esc(x)}</span>`).join(" ")}</div>
+      <div class="acts">${picked === k ? "" : `<button data-pick="${k}" data-shot="${sh.id}">Pick this</button>`}
+        <button data-timeline-add="${k}" data-shot="${sh.id}">Add to timeline</button>
+        <details class="cand-more"><summary aria-label="More actions for ${esc(sh.id)}/T${k + 1}">More</summary><div class="cand-pop">
+          <button data-timeline-replace="${k}" data-shot="${sh.id}">Replace selected clip</button>
+          <button data-timeline-overlay="${k}" data-shot="${sh.id}" title="Picture-in-picture / B-roll on top of the main track">Add as overlay</button>
+          <button data-face="${k}" data-shot="${sh.id}">Correct faces</button>
+          <button data-motion-save="${k}" data-shot="${sh.id}" title="Keep this take's movement as a reusable motion reference">Save to motion library</button></div></details>
+        <button class="danger" data-rm="${k}" data-shot="${sh.id}" aria-label="Delete take T${k + 1}" title="Delete this take">✕</button></div></div>`).join("") || (pending.length ? "" : `<p class="muted take-empty">No takes yet. Use <b>Render</b> above, or tick shots and render them together.</p>`)}</div></div>
+    ${pending.length ? `<div class="claude-queue">${pending.map(claudeQueueRow).join("")}
+      <p class="muted small">Queued takes render when you ask Claude chat to "render pending RealWright takes".</p></div>` : ""}
+    ${items.length ? `<div class="take-trim small"><span>Trim T${picked + 1}</span>
+      <label>in <input id="ti-${sh.id}" type="number" step="0.05" min="0" value="${sh.takes.trim_in || 0}" aria-label="Seconds cut from the start"> s</label>
+      <label>end <input id="to-${sh.id}" type="number" step="0.05" min="0" value="${sh.takes.trim_out || 0}" aria-label="Seconds cut from the end"> s</label>
+      <button data-trim="1" data-shot="${sh.id}">Save trim</button></div>` : ""}
+    <details class="take-settings" ${items.length ? "" : "open"}><summary>Shot settings <span class="muted small">face, motion, prompt</span></summary>
     ${expressionRow(ctx, sh, false)}
-    <details><summary>motion prompt</summary><pre class="prompt">${esc(sh._motion_prompt)}</pre></details>
-    <div class="row small motion-ref" style="margin:4px 0">Motion <span class="muted">(Wan Animate copies it)</span>:
+    <div class="row small motion-ref">Motion <span class="muted">(Wan Animate copies it)</span>:
       <select data-motion-preset="${esc(sh.id)}" aria-label="Motion library move for ${esc(sh.id)}" ${sh.motion_ref ? "disabled title=\"An uploaded video is used\"" : ""}>
         <option value="">${(sh.reference && sh.reference.start_s != null) ? "source video's window" : "none (plain Wan)"}</option>
         ${(ctx.motionLib || []).map((m) => `<option value="${esc(m.id)}" ${sh.motion_preset === m.id ? "selected" : ""}>${esc(m.name)} · ${m.people > 1 ? m.people + " people" : "1 person"}, ${esc(m.framing.replace("_", " "))}</option>`).join("")}
@@ -1803,21 +1838,8 @@ function takeCard(ctx, sh) {
         <button class="link" data-motion-clear="${esc(sh.id)}">remove upload</button>` : ""}
       <label class="btn file-pick" style="margin:0">Upload video<input type="file" accept="video/*,.mp4,.mov,.webm,.m4v" data-upmotion="${esc(sh.id)}" aria-label="Upload a motion reference video for ${esc(sh.id)}"></label>
       ${(ctx.motionLib || []).length ? "" : `<button class="link" data-motion-starter="1">Build the starter library</button>`}</div>
-    <div class="cands"><div class="cands-in">${items.map((t, k) => `<div class="cand ${sh.takes.selected === k || (sh.takes.selected == null && k === 0) ? "sel" : ""}">
-      <div class="frame"><video playsinline preload="none" controls ${t.first_frame || f?.file ? `poster="${media(t.first_frame || f.file)}"` : ''} src="${media(t.file)}"></video></div>
-      <div class="meta"><span class="code">${esc(sh.id)}/T${k + 1}</span>${sh.takes.selected === k || (sh.takes.selected == null && k === 0) ? `<span class="pick">picked</span>` : ""}<span>${esc(t.model || t.engine)}${t.face_correction ? " · " + esc(t.face_correction) + " corrected" : ""}, ${t.seconds}s, ${t.render_s}s render</span> ${(t.flags || []).map((x) => `<span class="chip warn">${esc(x)}</span>`).join(" ")}</div>
-      <div class="acts">${sh.takes.selected === k ? "" : `<button data-pick="${k}" data-shot="${sh.id}">Pick this</button>`}
-        <button data-timeline-add="${k}" data-shot="${sh.id}">Add to timeline</button>
-        <button data-timeline-replace="${k}" data-shot="${sh.id}">Replace selected clip</button>
-        <button data-timeline-overlay="${k}" data-shot="${sh.id}" title="Picture-in-picture / B-roll on top of the main track">Add as overlay</button>
-        <button data-face="${k}" data-shot="${sh.id}">Correct faces</button>
-        <button data-motion-save="${k}" data-shot="${sh.id}" title="Keep this take's movement as a reusable motion reference">Save to motion library</button>
-        <button class="danger" data-rm="${k}" data-shot="${sh.id}">✕</button></div></div>`).join("") || (pending.length ? "" : `<p class="muted" style="padding:20px">No takes yet.</p>`)}</div></div>
-    ${pending.length ? `<div class="claude-queue">${pending.map(claudeQueueRow).join("")}
-      <p class="muted small">Queued takes render when you ask Claude chat to "render pending RealWright takes".</p></div>` : ""}
-    ${items.length ? `<div class="row small" style="margin-top:8px">Trim selected take: in <input id="ti-${sh.id}" type="number" step="0.05" min="0" value="${sh.takes.trim_in || 0}" style="width:70px">s
-      out <input id="to-${sh.id}" type="number" step="0.05" min="0" value="${sh.takes.trim_out || 0}" style="width:70px">s (cut from end)
-      <button data-trim="1" data-shot="${sh.id}">Save trim</button></div>` : ""}</div>`;
+    <details><summary>motion prompt</summary><pre class="prompt">${esc(sh._motion_prompt)}</pre></details>
+    </details></div></div>`;
 }
 
 // ── 6. Cut ──────────────────────────────────────────────────────────────

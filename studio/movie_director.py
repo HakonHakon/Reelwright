@@ -1,9 +1,13 @@
 """Durable feature-film directing progress, derived from Reelwright's saved reviews and jobs."""
 from __future__ import annotations
 
+import time
+import uuid
+
 from . import jobs, store
 
 VERSION = 1
+MAX_MESSAGES = 40
 
 
 def is_movie(sid: str) -> bool:
@@ -16,6 +20,9 @@ def _initial(episode: dict) -> dict:
         "status": "planning",
         "stage": "planning",
         "paused": False,
+        "mode": "manual",
+        "pending_question": None,
+        "event_ids": [],
         "plan_revision": 1,
         "active_job": None,
         "last_job": None,
@@ -31,10 +38,138 @@ def invalidate_plan(episode: dict, shot_ids: list[str]) -> None:
     state = episode.get("movie_director")
     if not isinstance(state, dict):
         state = _initial(episode)
+    affected = set(shot_ids)
+    for shot in episode.get("shots") or []:
+        if shot.get("id") in affected:
+            (shot.get("frame") or {})["locked"] = False
+            (shot.get("takes") or {})["locked"] = False
+    episode.setdefault("gates", {}).update({"shots": False, "frames": False, "animatic": False, "takes": False})
+    episode["outputs"] = {}
     state = {**state, "version": VERSION, "plan_revision": int(state.get("plan_revision") or 1) + 1,
              "invalidated_shots": sorted(set(shot_ids)), "stage": "plan_review", "status": "awaiting_review",
+             "pending_question": None, "recovery": None, "assembly_decision": None,
              "updated_at": store.now()}
+    for key in list((state.get("auto_retries") or {})):
+        if any(key.endswith(f":{shot_id}") for shot_id in affected):
+            state["auto_retries"].pop(key, None)
+    for shot_id in affected:
+        (state.get("auto_retry_pending") or {}).pop(shot_id, None)
     episode["movie_director"] = state
+
+
+def start(sid: str, eid: str) -> dict:
+    """Enable the chat-led run mode for a newly created movie."""
+    episode = store.get_episode(sid, eid) or {}
+    state = {**_initial(episode), **(episode.get("movie_director") or {})}
+    state.update({"mode": "run", "paused": False, "pending_question": None, "updated_at": store.now()})
+    store.update_episode(sid, eid, lambda ep: ep.__setitem__("movie_director", state))
+    return state
+
+
+def chat_event(sid: str, eid: str, content: str, *, artifacts: list[dict] | None = None,
+               choices: list[dict] | None = None, event_id: str | None = None) -> dict:
+    """Append a Director status/result/question message without replacing user chat history."""
+    result = {}
+    def apply(ep):
+        state = ep.setdefault("movie_director", _initial(ep))
+        if event_id and event_id in state.get("event_ids", []):
+            result["duplicate"] = True
+            return
+        message = {"role": "assistant", "content": str(content)[:2000], "actions": [],
+                   "choices": choices or [], "artifacts": artifacts or [], "movie_event": True, "at": time.time()}
+        messages = ep.setdefault("director", {"messages": []}).setdefault("messages", [])
+        messages.append(message)
+        del messages[:-MAX_MESSAGES]
+        if event_id:
+            ids = state.setdefault("event_ids", [])
+            ids.append(event_id)
+            del ids[:-100]
+        result["message"] = message
+    store.update_episode(sid, eid, apply)
+    return result
+
+
+def ask(sid: str, eid: str, question: str, choices: list[dict], *, kind: str, payload: dict | None = None,
+        artifacts: list[dict] | None = None) -> dict:
+    """Persist a typed decision and render it as clickable choices in Director chat."""
+    episode = store.get_episode(sid, eid) or {}
+    state = {**_initial(episode), **(episode.get("movie_director") or {})}
+    if state.get("pending_question"):
+        return state["pending_question"]
+    qid = uuid.uuid4().hex[:12]
+    options = [{"id": str(item["id"]), "label": str(item["label"])[:80],
+                "description": str(item.get("description") or "")[:180]} for item in choices]
+    pending = {"id": qid, "kind": kind, "payload": payload or {}, "choices": options, "created_at": store.now()}
+    state.update({"pending_question": pending, "status": "awaiting_input", "stage": "user_input", "updated_at": store.now()})
+    store.update_episode(sid, eid, lambda ep: ep.__setitem__("movie_director", state))
+    chat_event(sid, eid, question, artifacts=artifacts,
+               choices=[{"label": item["label"], "description": item["description"],
+                         "value": item["id"], "question_id": qid} for item in options],
+               event_id=None)
+    def tag_question(ep):
+        messages = (ep.get("director") or {}).get("messages") or []
+        for message in reversed(messages):
+            if any(item.get("question_id") == qid for item in message.get("choices") or []):
+                message["question_id"] = qid
+                break
+    store.update_episode(sid, eid, tag_question)
+    return pending
+
+
+def answer(sid: str, eid: str, question_id: str, choice_id: str) -> tuple[dict, dict]:
+    """Consume a current workflow choice once; callers perform its validated operation."""
+    state = refresh(sid, eid)
+    question = (state or {}).get("pending_question") or {}
+    if not question or question.get("id") != question_id:
+        raise ValueError("That Director question is no longer current. The conversation has been updated.")
+    choice = next((item for item in question.get("choices") or [] if item.get("id") == choice_id), None)
+    if not choice:
+        raise ValueError("Choose one of the current Director options.")
+    state["pending_question"] = None
+    state["updated_at"] = store.now()
+    store.update_episode(sid, eid, lambda ep: ep.__setitem__("movie_director", state))
+    def save_answer(ep):
+        messages = ep.setdefault("director", {"messages": []}).setdefault("messages", [])
+        for message in reversed(messages):
+            if message.get("question_id") == question_id:
+                message["answered"] = True
+                break
+        messages.append({"role": "user", "content": choice["label"], "at": time.time()})
+        del messages[:-MAX_MESSAGES]
+    store.update_episode(sid, eid, save_answer)
+    return state, question
+
+
+def dismiss_pending(ep: dict) -> None:
+    state = ep.get("movie_director") or {}
+    pending = state.get("pending_question") or {}
+    qid = pending.get("id")
+    if qid:
+        for message in reversed((ep.get("director") or {}).get("messages") or []):
+            if message.get("question_id") == qid:
+                message["answered"] = True
+                break
+    state["pending_question"] = None
+    ep["movie_director"] = state
+
+
+def job_finished(job) -> None:
+    """Wake the movie workflow after any of its planning or rendering jobs finish."""
+    sid, eid = job.params.get("sid"), job.params.get("eid")
+    if not sid or not eid or not is_movie(sid):
+        return
+    try:
+        from . import app
+        app.advance_movie_workflow(sid, eid)
+    except Exception as exc:
+        try:
+            def mark(ep):
+                state = ep.setdefault("movie_director", _initial(ep))
+                state["recovery"] = {"kind": job.kind, "status": "director_error", "message": str(exc)[:500]}
+                state["status"], state["stage"], state["updated_at"] = "needs_attention", "recovery", store.now()
+            store.update_episode(sid, eid, mark)
+        except Exception:
+            pass
 
 
 def _job_status(job_id: str | None) -> dict | None:
@@ -56,13 +191,19 @@ def refresh(sid: str, eid: str) -> dict | None:
     bible = store.bible(sid)
     shot_states = {}
     ordered = sorted(episode.get("shots") or [], key=lambda shot: shot.get("order", 0))
+    by_id = {shot.get("id"): shot for shot in ordered}
     for shot in ordered:
         frame = shot.get("frame") or {}
         takes = shot.get("takes") or {}
         selected = frame.get("selected")
         candidates = frame.get("candidates") or []
         fresh = frame.get("bible_sig") in ("", store.bible_signature(bible, shot))
-        frame_approved = (shot.get("start_mode") == "chain" or
+        linked = by_id.get(shot.get("frame_from")) if shot.get("frame_from") else None
+        linked_frame = (linked or {}).get("frame") or {}
+        linked_fresh = linked_frame.get("bible_sig") in ("", store.bible_signature(bible, linked)) if linked else False
+        linked_approved = bool(linked and ((linked.get("start_mode") == "chain") or
+                                           (linked_frame.get("locked") and linked_fresh)))
+        frame_approved = (shot.get("start_mode") == "chain" or linked_approved or
                           (selected is not None and bool(frame.get("locked")) and fresh))
         take_selected = takes.get("selected")
         take_items = takes.get("items") or []
@@ -120,12 +261,15 @@ def refresh(sid: str, eid: str) -> dict | None:
                                   "shot_id": active.get("shot_id"), "kind": active.get("kind")}
 
     gates = episode.get("gates") or {}
-    if state.get("recovery"):
+    if state.get("mode") == "complete":
+        state["stage"], state["status"] = "complete", "complete"
+    elif state.get("recovery"):
         state["stage"] = "recovery"
         state["status"] = "needs_attention"
     elif state.get("active_job"):
         kind = state["active_job"].get("kind")
-        state["stage"] = "frame_generation" if kind == "frames" else "take_generation" if kind == "takes" else "planning"
+        state["stage"] = ("frame_generation" if kind == "frames" else "take_generation" if kind == "takes"
+                          else "review" if kind == "review" else "assembly" if kind == "assembly" else "planning")
         state["status"] = "running"
     elif (episode.get("assistant") or {}).get("status") not in ("planned", "complete"):
         state["stage"], state["status"] = "planning", "running"

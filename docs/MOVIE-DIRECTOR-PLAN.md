@@ -2,9 +2,9 @@
 
 ## Goal
 
-Extend the episode Director into a guided, resumable workflow for making a complete movie. The user starts with a text prompt, an image, or both. The Director develops an editable movie plan, then generates and reviews each shot image and video in sequence. It asks the user for input when a creative decision or approval is needed, incorporates feedback, and continues from the last saved checkpoint.
+Make the Director chat the primary interface for producing a movie, following OpenArt Director's conversation-led approach. The user submits a brief and optional image/video/audio references once. The Director develops the story, characters, look, scenes, and shots; runs image and video generation; checks results; fixes local problems; and keeps production moving. It asks only when a meaningful creative decision, ambiguous feedback, or paid generation approval needs the user's choice. Questions appear as clickable options with an optional free-text response. The user can still give ordinary notes such as “change the ending” or “make this shot warmer,” and the Director applies only the relevant revision.
 
-The Director coordinates the existing production tools. It does not replace the First frames workspace, Takes editor, or final timeline workflow.
+The user should not have to move between Assistant, Frames, Takes, and Cut to direct production. Those existing workspaces remain available as advanced/manual tools. The conversation shows progress, storyboard/media results, pending questions, and the final cut handoff.
 
 ## Existing Reelwright foundation
 
@@ -17,62 +17,32 @@ The Director coordinates the existing production tools. It does not replace the 
 
 ## Product decisions
 
-1. **A movie is a production format, not a second media pipeline.** The first release represents a movie as one Reelwright project with one feature-length episode. Scenes and shots continue to use the existing episode model. This avoids migrating existing series and episode data.
-2. **The Director owns orchestration and decisions; existing tools own generation.** It calls the same validated generation and quote paths as the current UI and reuses their job records, outputs, and review tools.
-3. **The plan is approved before generation.** No image or video generation is started merely because the user submitted a brief or reference image.
-4. **Review gates are durable.** The workflow advances one shot asset at a time by default. It does not generate the next shot's image until the current image is approved, nor move past a shot until its video is approved.
-5. **Human approval remains authoritative.** Automated vision checks can flag mismatches and recommend a correction, but cannot silently approve a generated image or video in the initial release.
-6. **The user controls cost-bearing work.** Before a paid generation, show the selected engine, quote, and scope. Starting a workflow never implies consent to a paid render; the user confirms the relevant quote. Local renders disclose their resource use and can be cancelled where supported.
+1. **Chat owns the workflow.** The Director conversation is where the user starts, answers questions, gives notes, sees outputs, and resumes work. Background jobs and deterministic services do the actual rendering and persistence.
+2. **The Director proceeds by default.** It uses safe project defaults for reversible choices. It asks with 2–4 clickable options only when an unresolved choice materially changes the result. Offer “use your best judgment” where appropriate.
+3. **Automated review drives iteration.** Check each generated frame/take against its shot brief and continuity constraints. If it clearly passes, keep moving. If it clearly fails and a targeted correction is available, revise and retry within a bounded policy. Ask the user when checks are inconclusive, repeated retries fail, or the issue is subjective. Never present a model check as certainty.
+4. **Only paid work interrupts for approval.** A cloud quote is shown in chat with model, scope, and credits; a clickable approval starts that exact work. Local jobs follow the selected resource settings. Never silently switch providers or run unbounded paid retries.
+5. **A movie is one feature-length episode.** Keep scenes/shots and existing project storage. Preserve series and current manual workspaces.
+6. **The workflow is resumable and typed.** Model output may propose a question or a validated operation; only server-side typed transitions may queue jobs, accept outputs, alter the plan, or spend credits.
 
 ## User journey
 
-### A. Start and brief
+### A. Start in Director chat
 
-Add a **Make a movie** action from the project/series entry point. Accept:
+The movie entry point opens a conversation composer that accepts a natural-language brief plus multiple image/video/audio references. Ask for a one-line reference note only when an image's role cannot be inferred. Offer a short **Ask me first / Use your best judgment** choice for creative questions. Remember uploads as references; never silently assign or overwrite a reference as a finished frame.
 
-- A text brief or screenplay.
-- One or more uploaded reference images, with an optional note describing what each image should guide (overall look, a character, a location, or a particular shot).
-- Optional target runtime, aspect ratio, language, and preferred generation engines, using existing project settings where available.
+### B. Develop the film conversationally
 
-The Director summarizes what it understood. It asks only for missing information that would materially change the plan; otherwise it states its assumptions and lets the user correct them.
+The Director responds with its understanding, asks only material questions using clickable choices, and then drafts the characters, locations, visual treatment, story, and storyboard. Show the draft inline in chat with **Looks good**, **Change something**, and optional **Use best judgment** actions. Natural-language notes target only the affected story/scene/shot. The Director explains assumptions briefly and continues once the draft is coherent; do not make the user visit a separate shot-list page to approve routine details.
 
-### B. Develop and approve the movie plan
+### C. Produce frames and video in the background
 
-Create a draft containing:
+The Director selects configured providers, generates one shot asset at a time, runs existing checks, and posts progress/output cards in the same chat. Clearly passing outputs are accepted automatically in run mode and production advances. When a targeted retry can plausibly fix a failed check, it revises only that shot and retries within a bounded policy. If a check is inconclusive, a retry does not fix it, or the decision is subjective, pause at that shot and ask with options such as **Use this**, **Try a targeted fix**, **Tell me what to change**, or **Skip this shot**. Preserve all prior attempts and notes.
 
-- Logline, synopsis, genre/tone, runtime target, and visual treatment.
-- Character and location bible entries, with links to user-supplied references.
-- Ordered scenes and shots, with cast, action, dialogue, duration, framing, image prompt, and video/motion intent.
-- Estimated shot count, duration, generation scope, and any unresolved questions.
+In ask-first mode, ask before key creative phases and show paid quotes before submission. In run mode, use defaults and keep local work moving, but still ask before paid work unless the user has set a spend limit and enabled automatic spending. Clicking a choice resumes the exact saved workflow step.
 
-Present a structured plan editor, not just a chat transcript. The user can ask for changes in chat or edit the plan directly. On approval, persist a plan revision and freeze the approved baseline for generation. Plan changes after production starts must identify affected shots and invalidate only dependent, unapproved work; approved outputs remain available.
+### D. Finish in the conversation
 
-### C. Generate, review, and correct first frames
-
-For each shot in story order:
-
-1. Resolve the final image prompt, character references, location plate, style, and image model using existing prompt/provider logic.
-2. Show the prompt, references, model, and quote/resource estimate before starting the render.
-3. Generate one candidate (or one bounded candidate batch only when explicitly requested).
-4. Run the existing vision/identity checks and show their findings next to the image.
-5. Ask the user to **Approve**, **Request a change**, or **Regenerate**. Feedback should be translated into a targeted prompt or plan revision and shown for review before rerendering.
-6. Save the accepted image as the shot's selected/approved frame and continue to the next shot.
-
-An uploaded image can be assigned directly as a shot frame or retained as a reference. Do not reinterpret and replace the user's image without an explicit choice.
-
-### D. Generate, review, and correct video takes
-
-After all required frames are approved (or the user elects to start a clearly scoped subset), process shots in order:
-
-1. Confirm the approved first frame, video prompt, engine/mode, duration, and quote/resource estimate.
-2. Queue through the existing take-generation path; keep the UI responsive and show job progress, cancellation, and recoverable errors.
-3. Run existing take checks (including identity/drift flags where supported) and present the full take for user review.
-4. Let the user approve, give directed notes, or request a regeneration. Preserve rejected takes and the approved frame; revise only the relevant shot inputs.
-5. Continue only after approval. Allow a user to skip a shot or pause the movie, recording that decision explicitly.
-
-### E. Assemble and finish
-
-When all shots are approved, offer to populate the existing Takes timeline in shot order. Show missing/short shots, duration difference from target, and continuity warnings. The user makes final editorial changes, adds music/voices as desired, and renders using the current timeline render/export path.
+Once the scenes are complete, the Director assembles approved takes in order and posts a preview/final-cut card with runtime, missing/skipped shots, and check summary. Offer chat-based edit notes for targeted changes. Keep the existing Cut timeline as an optional advanced handoff, not a required step.
 
 ## Workflow and persistence model
 
@@ -157,22 +127,22 @@ Populate the existing Takes timeline from approved takes and provide a movie-lev
 ## Out of scope for the first release
 
 - Replacing the current series/episode storage hierarchy with a new movie/act/sequence schema.
-- Fully automatic acceptance of generated media without user review.
+- Unbounded generation retries or paid retries without a fresh user approval.
 - New image/video models, model installation, billing systems, or video editor features.
 - Automatically rewriting the approved movie plan in response to one bad generated output without presenting the change to the user.
 
 ## Implementation progress
 
-The initial feature-film slice is underway in the port-8020 Studio:
+The earlier feature-film slice supplies the generation, review, storage, and manual editing services. The chat-led Director follow-up connects those services to the movie conversation:
 
 - Assistant project creation now distinguishes a feature film from a series episode, labels feature-film projects in the library, and represents the movie as one feature-length episode.
 - Movie setup does not queue first frames or character sheets. Style/location reference images are analyzed locally when the configured vision engine is Ollama, and their notes inform visual planning.
 - Feature-film first-frame generation requires shot-list approval and is restricted server-side to the next unapproved shot. Locking a selected frame approves it; the browser then offers the next frame automatically, with the existing paid-generation quote confirmation where applicable.
 - Feature-film take generation requires frame-stage approval and runs one take for one shot at a time. Locking the selected take approves it and advances to the next shot. Existing frame/take locks and selected outputs provide durable progress across reloads.
 - The existing Director receives movie type and approval progress in its context, and the First frames/Takes pages show the next movie shot. Editing a shot reopens its approvals.
-- Movie progress is now stored separately from chat: plan revision, per-shot frame/take status, next shot, active/last job, recovery information, and pause state. On project reopen it reconciles against Reelwright's live queue and persisted job history, including interrupted jobs. Pause stops automatic advancement after the active render; resume restores it.
+- Movie progress is now stored separately from chat: plan revision, per-shot frame/take status, next shot, active/last job, recovery information, and pause state. The chat-led follow-up starts after planning, tracks each queued job, advances one shot at a time, and resumes or asks for a retry after a failed job.
 - Once all movie takes are approved, the Takes page shows an assembly summary and can seed the existing timeline with the selected takes in story order. Replacing an existing timeline requires an explicit confirmation; the cut remains editable in the existing Cut workspace.
-- Movie Director context now includes the current frame's saved vision findings, the selected take's QC/identity flags, and any recovery state. It is instructed to ask a concise question when an unresolved creative choice would materially change the result, and to propose only targeted shot revisions from user feedback.
+- Movie Director context now includes the current frame's saved vision findings, the selected take's QC/identity flags, and any recovery state. In movie chat, validated shot changes apply directly and invalidate only affected outputs. The workflow automatically accepts frames/takes that pass existing checks, tries one targeted local retry for a failed check, and asks with clickable options when a result remains uncertain or a paid render needs approval.
 - Each movie frame and take card now has a **Tell Director** action that opens the conversation with that shot and review type prefilled, so notes stay attached to the right creative decision.
 
-Next work: make Director plan revisions more directly reviewable and connect approved image/video review actions more tightly to its conversation. Existing generation/review UIs remain the execution surface for this first slice.
+The Director chat is the movie production surface. The First frames, Takes, and Cut workspaces remain available as manual tools and for final edit adjustments. A new cut is assembled and exported through the existing timeline renderer; if a cut already exists, the Director asks whether to rebuild it from approved takes or keep the current cut.

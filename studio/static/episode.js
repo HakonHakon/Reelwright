@@ -59,7 +59,7 @@ async function paintElements(host, ctx) {
 
 // The Director: chat about this episode; it proposes changes, you apply them one by one (studio/director.py).
 // It opens as a side panel (a full-screen sheet on phones) that stays open while you move between stages.
-const Director = { open: false, busy: false, draft: "" };
+const Director = { open: false, busy: false, draft: "", moviePoll: null, movieStateAt: "" };
 const DIRECTOR_FIELDS = { action: "What happens", camera: "Camera", framing: "Framing", duration_s: "Length", engine: "Video engine",
   video_model: "Video model", video_mode: "Video mode", location_id: "Location", time_of_day: "Time of day", light: "Light", characters: "Cast",
   image_prompt_extra: "Frame notes", motion_prompt_extra: "Motion notes", sound: "Sound", notes: "Notes", start_mode: "Starts from",
@@ -120,7 +120,11 @@ async function paintDirector(host, ctx) {
       if (!groups.has(t.key)) groups.set(t.key, { t, items: [] });
       groups.get(t.key).items.push(a);
     }
-    return `<div class="dir-msg bot"><p>${esc(m.content).replace(/\n/g, "<br>")}</p>${[...groups.values()].map(({ t, items }) => {
+    const choices = (m.choices || []).map((choice) => `<button type="button" class="dir-choice" data-director-choice="${esc(choice.value)}" ${choice.question_id ? `data-question-id="${esc(choice.question_id)}"` : ""} ${m.answered ? "disabled" : ""}><span>${esc(choice.label)}</span>${choice.description ? `<small>${esc(choice.description)}</small>` : ""}</button>`).join("");
+    const artifacts = (m.artifacts || []).map((item) => item.type === "video"
+      ? `<figure class="dir-artifact"><video controls playsinline preload="metadata" src="${media(item.file)}"></video><figcaption>${esc(item.label || "Director review")}</figcaption></figure>`
+      : `<figure class="dir-artifact"><img loading="lazy" src="${media(item.file)}" alt="${esc(item.label || "Director review")}"><figcaption>${esc(item.label || "Director review")}</figcaption></figure>`).join("");
+    return `<div class="dir-msg bot"><p>${esc(m.content).replace(/\n/g, "<br>")}</p>${artifacts ? `<div class="dir-artifacts">${artifacts}</div>` : ""}${choices ? `<div class="dir-choices" aria-label="Director choices">${choices}</div>` : ""}${[...groups.values()].map(({ t, items }) => {
       const open = items.filter((a) => a.status === "proposed");
       return `<section class="dir-group"><header><div><b>${esc(t.label)}</b>${t.sub ? `<span>${esc(t.sub)}</span>` : ""}</div>
         ${open.length > 1 ? `<button type="button" class="dir-apply" data-apply-group="${esc(open.map((a) => a.id).join(","))}">Apply ${open.length}</button>` : ""}</header>
@@ -129,15 +133,15 @@ async function paintDirector(host, ctx) {
   };
   const thread = messages.map((m) => m.role === "user" ? `<div class="dir-msg user"><p>${esc(m.content).replace(/\n/g, "<br>")}</p></div>` : reply(m)).join("");
   host.innerHTML = `<aside class="director-sheet" role="dialog" aria-label="Director" aria-modal="false">
-    <header class="dir-head"><div><h2>Director</h2><p>${ctx.d.series.production_type === "movie" ? "Directs the feature film in reviewable steps and asks when a creative choice needs your input. Proposed changes wait for your approval." : "Proposes changes to this episode. Nothing changes until you apply it, and it never spends credits."}</p></div>
+    <header class="dir-head"><div><h2>Director</h2><p>${ctx.d.series.production_type === "movie" ? "Directs the whole film from this chat: plans, generates, checks each shot, and asks you only when a decision or paid approval is needed." : "Proposes changes to this episode. Nothing changes until you apply it, and it never spends credits."}</p></div>
       ${messages.length ? `<button type="button" class="link" id="dir-clear">Clear</button>` : ""}
-      <button type="button" class="icon-btn" id="dir-close" aria-label="Close the Director">${ic("x")}</button></header>
+      ${document.body.classList.contains("movie-director-mode") ? `<a class="btn" href="#/s/${ctx.sid}/e/${ctx.eid}/frames">Production tools</a>` : `<button type="button" class="icon-btn" id="dir-close" aria-label="Close the Director">${ic("x")}</button>`}</header>
     <div class="dir-thread" id="dir-thread">${thread || `<div class="dir-empty"><b>${ctx.d.series.production_type === "movie" ? "Direct the whole feature film, one review at a time" : "Ask for a change in your own words"}</b>
         <div class="dir-examples">${examples.map((x) => `<button type="button" class="dir-example">${esc(x)}</button>`).join("")}</div></div>`}
       ${Director.busy ? `<div class="dir-msg bot dir-thinking"><p>Thinking about it…</p></div>` : ""}</div>
     ${pending.length > 1 ? `<div class="dir-applybar"><span>${pending.length} changes waiting</span><button type="button" class="primary" id="dir-apply-all">Apply all ${pending.length}</button></div>` : ""}
     <form class="dir-compose" id="dir-form"><label class="sr-only" for="dir-input">Message the Director</label>
-      <textarea id="dir-input" rows="1" maxlength="8000" placeholder="Tell the Director what to change…" ${Director.busy ? "disabled" : ""}>${esc(Director.draft)}</textarea>
+      <textarea id="dir-input" rows="1" maxlength="8000" placeholder="${ctx.d.series.production_type === "movie" ? "Give the Director a note or answer in your own words…" : "Tell the Director what to change…"}" ${Director.busy ? "disabled" : ""}>${esc(Director.draft)}</textarea>
       <button type="submit" class="primary" id="dir-send" ${Director.busy ? "disabled" : ""}>${Director.busy ? "Thinking…" : "Send"}</button></form></aside>`;
   const threadEl = $("#dir-thread", host); threadEl.scrollTop = threadEl.scrollHeight;
   const input = $("#dir-input", host);
@@ -160,8 +164,12 @@ async function paintDirector(host, ctx) {
   host.querySelectorAll(".dir-example").forEach((b) => b.onclick = () => { input.value = Director.draft = b.textContent; fit(); input.focus(); });
   const clear = $("#dir-clear", host);
   if (clear) clear.onclick = async () => { if (await ask("Clear this conversation? Changes you already applied stay.", "Clear")) { await POST(`${ctx.base}/director/clear`, {}); paintDirector(host, ctx); } };
-  const close = () => { Director.open = false; paintDirector(host, ctx); const t = $("#director-toggle"); if (t) { t.classList.remove("on"); t.setAttribute("aria-expanded", "false"); t.focus(); } };
-  $("#dir-close", host).onclick = close;
+  const close = () => {
+    if (document.body.classList.contains("movie-director-mode")) { location.hash = `#/s/${ctx.sid}/e/${ctx.eid}/story`; return; }
+    Director.open = false; paintDirector(host, ctx); const t = $("#director-toggle"); if (t) { t.classList.remove("on"); t.setAttribute("aria-expanded", "false"); t.focus(); }
+  };
+  const closeButton = $("#dir-close", host);
+  if (closeButton) closeButton.onclick = close;
   host.querySelector(".director-sheet").onkeydown = (e) => { if (e.key === "Escape") { e.stopPropagation(); close(); } };
   const send = async (e) => {
     e?.preventDefault();
@@ -172,6 +180,19 @@ async function paintDirector(host, ctx) {
     catch (error) { Director.draft = text; toast(String(error.message || error), true); }
     Director.busy = false; paintDirector(host, ctx);
   };
+  host.querySelectorAll("[data-director-choice]").forEach((button) => button.onclick = async () => {
+    if (Director.busy) return;
+    if (button.dataset.questionId) {
+      button.disabled = true;
+      try { await POST(`${ctx.base}/movie-director/respond`, { question_id: button.dataset.questionId, choice_id: button.dataset.directorChoice }); }
+      catch (error) { toast(String(error.message || error), true); button.disabled = false; return; }
+      Director.movieStateAt = "";
+      await paintDirector(host, ctx);
+      return;
+    }
+    input.value = button.dataset.directorChoice || "";
+    send();
+  });
   $("#dir-form", host).onsubmit = send;
   input.onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing && !matchMedia("(pointer: coarse)").matches) send(e); };
   if (!messages.length && !Director.busy) input.focus({ preventScroll: true });
@@ -192,6 +213,10 @@ async function openMovieDirectorForShot(ctx, shotId, asset) {
 async function viewEpisode(view, sid, eid, tab) {
   const [d, e] = await Promise.all([getSeries(sid), GET(`/api/s/${sid}/e/${eid}`)]);
   const ctx = { sid, eid, d, e, base: `/api/s/${sid}/e/${eid}`, chars: d.bible.characters, locs: d.bible.locations };
+  const movieDirectorPage = d.series.production_type === "movie" && tab === "director";
+  document.body.classList.toggle("movie-director-mode", movieDirectorPage);
+  Director.open = movieDirectorPage;
+  Director.movieStateAt = e.movie_director?.updated_at || "";
   crumbs([[d.series.name, `#/s/${sid}`], [e.title, null]]);
   view.innerHTML = `<div id="ep-head"></div><div id="director-panel"></div><div id="tab"></div>`;
   const paintHead = () => {
@@ -220,10 +245,23 @@ async function viewEpisode(view, sid, eid, tab) {
   };
   paintHead();
   paintDirector($("#director-panel"), ctx);
-  document.body.classList.add("has-stepper");  // phones: the stage stepper takes the bottom bar
+  if (!movieDirectorPage) document.body.classList.add("has-stepper");  // phones: the stage stepper takes the bottom bar
   const el = $("#tab");
   const fn = { story: tabStory, shots: tabShots, frames: tabFrames, animatic: tabAnimatic, takes: tabTakes, cut: tabCut }[tab] || tabStory;
-  await fn(el, ctx);
+  if (!movieDirectorPage) await fn(el, ctx);
+  else {
+    Director.moviePoll = setInterval(async () => {
+      if (!location.hash.includes(`/e/${encodeURIComponent(eid)}/director`)) { clearInterval(Director.moviePoll); Director.moviePoll = null; return; }
+      try {
+        const state = await POST(`${ctx.base}/movie-director/pulse`, {});
+        if (state.updated_at !== Director.movieStateAt && document.activeElement?.id !== "dir-input") {
+          Director.movieStateAt = state.updated_at;
+          ctx.e.movie_director = state;
+          await paintDirector($("#director-panel"), ctx);
+        }
+      } catch { /* The durable workflow will reconcile when the Director returns. */ }
+    }, 1800);
+  }
   const bulkRoot = () => (tab === "takes" ? $("#take-library", el) : el);
   const setupBulk = () => {
     if (tab !== "frames" && tab !== "takes") return;

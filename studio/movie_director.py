@@ -278,7 +278,9 @@ def refresh(sid: str, eid: str) -> dict | None:
                                   "shot_id": active.get("shot_id"), "kind": active.get("kind")}
 
     gates = episode.get("gates") or {}
-    if state.get("mode") == "complete":
+    if state.get("mode") == "complete" and (state.get("active_job") or {}).get("kind") == "audio":
+        state["stage"], state["status"] = "audio_repair", "running"
+    elif state.get("mode") == "complete":
         state["stage"], state["status"] = "complete", "complete"
     elif state.get("recovery"):
         state["stage"] = "recovery"
@@ -286,7 +288,8 @@ def refresh(sid: str, eid: str) -> dict | None:
     elif state.get("active_job"):
         kind = state["active_job"].get("kind")
         state["stage"] = ("frame_generation" if kind == "frames" else "take_generation" if kind == "takes"
-                          else "review" if kind == "review" else "asset_generation" if kind == "assets"
+                          else "review" if kind == "review" else "audio_repair" if kind == "audio"
+                          else "asset_generation" if kind == "assets"
                           else "assembly" if kind == "assembly" else "planning")
         state["status"] = "running"
     elif (episode.get("assistant") or {}).get("status") not in ("planned", "complete"):
@@ -313,14 +316,17 @@ def refresh(sid: str, eid: str) -> dict | None:
         if latest.get("active_job") == (current or {}).get("active_job"):
             for key in ("active_job", "last_job", "recovery"):
                 latest[key] = state.get(key)
-        if latest.get("mode") == "complete":
+        if latest.get("mode") == "complete" and (latest.get("active_job") or {}).get("kind") == "audio":
+            latest["stage"], latest["status"] = "audio_repair", "running"
+        elif latest.get("mode") == "complete":
             latest["stage"], latest["status"] = "complete", "complete"
         elif latest.get("recovery"):
             latest["stage"], latest["status"] = "recovery", "needs_attention"
         elif latest.get("active_job"):
             kind = latest["active_job"].get("kind")
             latest["stage"] = ("frame_generation" if kind == "frames" else "take_generation" if kind == "takes"
-                               else "review" if kind == "review" else "asset_generation" if kind == "assets"
+                                else "review" if kind == "review" else "audio_repair" if kind == "audio"
+                                else "asset_generation" if kind == "assets"
                                else "assembly" if kind == "assembly" else "planning")
             latest["status"] = "running"
         elif latest.get("pending_question"):

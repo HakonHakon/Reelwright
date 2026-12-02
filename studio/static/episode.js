@@ -120,7 +120,7 @@ function directorProgress(state, ctx) {
   else if (state?.recovery) activity = "Needs attention";
   else if (job) {
     const labels = { planning: "Planning the film", assets: "Preparing cast and locations", frames: "Generating a frame",
-      takes: "Generating a video take", review: "Checking the latest result", assembly: "Assembling the film" };
+      takes: "Generating a video take", review: "Checking the latest result", audio: "Repairing dialogue audio", assembly: "Assembling the film" };
     activity = labels[job.kind] || "Working on the film";
     if (job.shot_id) activity += ` · ${job.shot_id}`;
     if (job.phase) activity += ` · ${job.phase}`;
@@ -130,7 +130,7 @@ function directorProgress(state, ctx) {
     const stages = { planning: "Planning the film", plan_review: "Reviewing the plan", asset_generation: "Preparing cast and locations",
       frame_generation: "Generating movie frames", frame_review: "Reviewing the next frame", frame_stage_review: "Frames ready for approval",
       take_generation: "Generating movie takes", take_review: "Reviewing the next take", take_stage_review: "Takes ready for approval",
-      assembly: "Preparing the final cut", complete: "Movie complete", recovery: "Needs attention", user_input: "Waiting for your choice" };
+      audio_repair: "Repairing dialogue audio", assembly: "Preparing the final cut", complete: "Movie complete", recovery: "Needs attention", user_input: "Waiting for your choice" };
     activity = stages[state?.stage] || "Preparing the film";
     if (state?.next_frame_shot && ["frame_review", "frame_generation"].includes(state?.stage)) activity += ` · ${state.next_frame_shot}`;
     else if (state?.next_take_shot && ["take_review", "take_generation"].includes(state?.stage)) activity += ` · ${state.next_take_shot}`;

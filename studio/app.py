@@ -2454,8 +2454,13 @@ def ep_movie_director_respond(sid: str, eid: str, body: dict = Body(...)):
 def ep_movie_director_control(sid: str, eid: str, body: dict = Body(...)):
     _ep(sid, eid)
     try:
-        state = movie_director.control(sid, eid, str(body.get("action") or ""))
-        return advance_movie_workflow(sid, eid) if not state.get("paused") or state.get("autopilot_enabled") else state
+        # Serialize pause/resume with the polling and job-completion advances. Without this,
+        # a concurrent pulse can save an older workflow snapshot after the user's pause.
+        with _movie_lock(sid, eid):
+            state = movie_director.control(sid, eid, str(body.get("action") or ""))
+            if state.get("paused"):
+                return state
+            return advance_movie_workflow(sid, eid)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
 

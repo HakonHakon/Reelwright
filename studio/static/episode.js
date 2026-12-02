@@ -16,7 +16,12 @@ const FF_ENUMS = {
 function planNotices(e) {
   const check = e.plan_check, warnings = (e.assistant || {}).warnings || [];
   const items = [];
-  if (check && !check.ok) items.push(esc(check.message) + " Re-plan, or delete or merge shots in the Shot list.");
+  if (check && !check.ok) {
+    const advice = e.gates?.takes
+      ? "Approved takes are unchanged. To meet the brief, revise the plan and regenerate affected takes."
+      : "Re-plan, or merge shots in the Shot list, before generating takes.";
+    items.push(esc(check.message) + " " + advice);
+  }
   for (const w of warnings) items.push(esc(w));
   return items.length ? `<div class="notice" role="status">${items.map(x => `<div>⚠ ${x}</div>`).join("")}</div>` : "";
 }
@@ -1376,12 +1381,22 @@ async function tabFrames(el, ctx) {
     if (foldClick(ev, el, ctx, "frames", $("#frames-list", el), frameCard)) return;
     const t = ev.target.closest("[data-pick], [data-zoom], [data-gate], [data-lock], [data-clearend], [data-render], [data-qwenface], [data-refine], [data-asend], [data-sentprompt], [data-movie-director]") || ev.target, ds = t.dataset;
     if (ds.movieDirector) {
-      const state = await POST(`${ctx.base}/movie-director/control`, { action: ds.movieDirector });
+      t.disabled = true;
+      let state;
+      try { state = await POST(`${ctx.base}/movie-director/control`, { action: ds.movieDirector }); }
+      catch (error) { t.disabled = false; toast(String(error.message || error), true); return; }
+      ctx.e.movie_director = state;
+      el.querySelectorAll("[data-movie-director]").forEach((button) => {
+        button.dataset.movieDirector = state.paused ? "resume" : "pause";
+        button.textContent = state.paused ? "Resume directing" : "Pause directing";
+        button.disabled = false;
+      });
       if (ds.movieDirector === "resume" && !state.active_job && !state.recovery && movieFrameCurrent
         && !(movieFrameCurrent.frame?.candidates || []).length) {
         await submitFrames({ shot_ids: [movieFrameCurrent.id], force: true, source: "", check_model: checker() });
       }
-      reload(); return;
+      if (ds.movieDirector === "resume") reload();
+      return;
     }
     if (ds.directReview && ds.shot) { await openMovieDirectorForShot(ctx, ds.shot, ds.directReview === "frame" ? "first-frame image" : "video take"); return; }
     if (ds.sentprompt != null && ds.shot) { const s = shots.find((x) => x.id === ds.shot); if (s) showSentPrompt(s, +ds.sentprompt); return; }
@@ -1892,12 +1907,22 @@ async function tabTakes(el, ctx) {
     if (foldClick(ev, el, ctx, "takes", $("#take-library", el), takeCard)) return;
     const t = ev.target.closest("button") || ev.target, ds = t.dataset;
     if (ds.movieDirector) {
-      const state = await POST(`${ctx.base}/movie-director/control`, { action: ds.movieDirector });
+      t.disabled = true;
+      let state;
+      try { state = await POST(`${ctx.base}/movie-director/control`, { action: ds.movieDirector }); }
+      catch (error) { t.disabled = false; toast(String(error.message || error), true); return; }
+      ctx.e.movie_director = state;
+      el.querySelectorAll("[data-movie-director]").forEach((button) => {
+        button.dataset.movieDirector = state.paused ? "resume" : "pause";
+        button.textContent = state.paused ? "Resume directing" : "Pause directing";
+        button.disabled = false;
+      });
       if (ds.movieDirector === "resume" && ctx.e.gates.frames && !state.active_job && !state.recovery && movieTakeCurrent
         && !(movieTakeCurrent.takes?.items || []).length && !(movieTakeCurrent.takes?.remote_pending || []).length) {
         await submitTakeBatch({ shot_ids: [movieTakeCurrent.id], takes: 1, force: true, ...modelChoice() });
       }
-      reload(); return;
+      if (ds.movieDirector === "resume") reload();
+      return;
     }
     if (ds.directReview && ds.shot) { await openMovieDirectorForShot(ctx, ds.shot, "video take"); return; }
     if (t.id === "movie-assemble") {

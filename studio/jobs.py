@@ -3532,6 +3532,28 @@ def job_dialogue_elevenlabs(job, sid, eid, shot_ids=None, model_id="eleven_v4"):
             "Export Cut to mix these voices into the movie.")
 
 
+def job_movie_elevenlabs_revoice_and_export(job, sid, eid, model_id="eleven_v4"):
+    """Revoice every line with assigned ElevenLabs voices, then export Cut without changing video takes."""
+    from . import movie_director, timeline
+    job_dialogue_elevenlabs(job, sid, eid, model_id=model_id)
+    job.check()
+    episode = store.get_episode(sid, eid) or {}
+    edit = episode.get("timeline")
+    if not edit or not edit.get("clips"):
+        raise ValueError("Dialogue was generated, but this film has no existing Cut timeline to export.")
+    s, _ = _ctx()
+    cfg = settings_mod.for_episode(s, episode)
+    edit = timeline.validate(episode, edit, cfg)
+    # Director voice replacement preserves the approved picture. Keep any user's saved lip-sync flags
+    # in Cut, but do not launch a new video lip-sync pass while exporting changed dialogue audio.
+    export_edit = {**edit, "clips": [{**clip, "lipsync": False} for clip in edit["clips"]]}
+    job.say("Exporting the updated Cut with its existing video clips and timing; no new video or lip-sync passes.")
+    timeline.render(job, sid, eid, export_edit, dict(cfg["video"]))
+    movie_director.chat_event(sid, eid,
+        "ElevenLabs dialogue has been added to Cut and the final movie exported. The approved video clips and their timing were preserved; no frames, takes, or lip-sync video passes were regenerated.",
+        event_id=f"elevenlabs-revoice-export-{job.id}")
+
+
 def job_coverage_cut(job, sid, eid):
     """Cut a coverage episode: picture alternates between the singles, inserts and master of each scene while the
     dialogue runs continuously underneath (J/L cuts, punch-ins on long lines)."""

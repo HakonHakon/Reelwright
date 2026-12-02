@@ -1395,6 +1395,22 @@ def _movie_audio_repair_intent(message: str) -> bool:
     return bool(concerns_speech and requests_repair)
 
 
+def _movie_elevenlabs_intent(message: str) -> bool:
+    """Only use billed ElevenLabs speech when the user explicitly names the provider."""
+    return bool(re.search(r"\beleven\s*labs\b", (message or "").casefold()))
+
+
+def _movie_elevenlabs_model(message: str) -> str:
+    text = (message or "").casefold()
+    if re.search(r"\b(?:flash\s*v?2\.?5|v?2\.?5\s*flash)\b", text):
+        return "eleven_flash_v2_5"
+    if re.search(r"\b(?:multilingual\s*v?2|v?2\s*multilingual)\b", text):
+        return "eleven_multilingual_v2"
+    if re.search(r"\bv?3\b", text):
+        return "eleven_v3"
+    return "eleven_v4"
+
+
 def _movie_voice_repair_descriptions(sid: str, eid: str, message: str) -> dict[str, str]:
     """Refresh only named or clearly problematic speaker voices, keeping their established gender/tone cues."""
     episode, bible = store.get_episode(sid, eid) or {}, store.bible(sid)
@@ -1541,12 +1557,50 @@ def director_chat(sid: str, eid: str, request: Request, body: dict = Body(...)):
         if movie_director.is_movie(sid):
             try:
                 if _movie_audio_repair_intent(message):
-                    descriptions = _movie_voice_repair_descriptions(sid, eid, message)
-                    turn["content"] = (
-                        "I’m repairing the dialogue with local voices and placing it on the existing Cut timeline. "
-                        "I’ll preserve the approved video clips and shot timing; no frames or takes will be regenerated. "
-                        "Export Cut afterward to include the new audio in the final movie."
-                    )
+                    episode = store.get_episode(sid, eid) or {}
+                    use_elevenlabs = _movie_elevenlabs_intent(message)
+                    voice_descriptions = {}
+                    model_id = _movie_elevenlabs_model(message)
+                    if use_elevenlabs:
+                        bible = store.bible(sid)
+                        required = {}
+                        unresolved = set()
+                        for shot in episode.get("shots") or []:
+                            for line in shot.get("dialogue") or []:
+                                if not (line.get("line") or "").strip():
+                                    continue
+                                cid = store.resolve_character_id(bible["characters"], line.get("speaker"))
+                                character = bible["characters"].get(cid) if cid else None
+                                if character:
+                                    required[cid] = character
+                                else:
+                                    unresolved.add(str(line.get("speaker") or "Unknown speaker"))
+                        missing = [character.get("name") or cid for cid, character in required.items()
+                                   if not (character.get("voice") or {}).get("elevenlabs_voice_id")] + sorted(unresolved)
+                        has_dialogue = bool(required or unresolved)
+                        problem = ("There are no dialogue lines in this film to revoice."
+                                   if not has_dialogue else "Connect ElevenLabs on AI models before I can generate these voices."
+                                   if not elevenlabs.status()["ready"] else
+                                   "Assign an ElevenLabs voice to " + ", ".join(missing) + "." if missing else
+                                   "Build the Cut timeline before I can replace its dialogue tracks and export.")
+                        if (has_dialogue and elevenlabs.status()["ready"] and not missing
+                                and (episode.get("timeline") or {}).get("clips")):
+                            problem = ""
+                        if problem:
+                            turn["content"] = problem + " I have not changed the audio or video."
+                        else:
+                            names = ", ".join(character.get("name") or cid for cid, character in required.items())
+                            turn["content"] = (
+                                f"I’m replacing the dialogue with the assigned ElevenLabs voices for {names} and exporting Cut. "
+                                "I’ll keep the existing video clips and timing unchanged; no frames, takes, or lip-sync video passes will run."
+                            )
+                    else:
+                        voice_descriptions = _movie_voice_repair_descriptions(sid, eid, message)
+                        turn["content"] = (
+                            "I’m repairing dialogue with local VoiceStudio voices on the existing Cut timeline. "
+                            "Approved video clips and shot timing will stay unchanged; no frames or takes will be regenerated. "
+                            "I’ll export Cut after the replacement voices are ready."
+                        )
                     turn["actions"], turn["choices"] = [], []
                     turn_at = turn.get("at")
                     def prepare_audio_repair(ep):
@@ -1556,15 +1610,23 @@ def director_chat(sid: str, eid: str, request: Request, body: dict = Body(...)):
                                 break
                         workflow = ep.setdefault("movie_director", movie_director._initial(ep))
                         movie_director.dismiss_pending(ep)
-                        if workflow.get("mode") == "run":
-                            # Prevent the completion callback from starting another frame/take after audio work.
-                            workflow["paused"] = True
+                        # Voice repair/export must never let Autopilot restart picture work afterward.
+                        workflow["paused"] = True
                         workflow["updated_at"] = store.now()
                     store.update_episode(sid, eid, prepare_audio_repair)
-                    job = _submit("dialogue", f"Director voice repair {eid}", dialogue.job_movie_audio_repair,
-                                  sid=sid, eid=eid, voice_descriptions=descriptions)
-                    movie_director.chat_event(sid, eid,
-                        "I’m repairing dialogue locally on the existing Cut timeline. Approved picture clips and timing are preserved.",
+                    workflow = store.get_episode(sid, eid).get("movie_director") or {}
+                    active = workflow.get("active_job") or {}
+                    if active.get("kind") in {"frames", "takes"} and active.get("id"):
+                        jobs.QUEUE.cancel(active["id"])
+                    if use_elevenlabs and problem:
+                        movie_director.chat_event(sid, eid, turn["content"],
+                            event_id=f"movie-audio-repair-needs-setup-{turn_at}")
+                        return turn
+                    repair_fn = jobs.job_movie_elevenlabs_revoice_and_export if use_elevenlabs else dialogue.job_movie_audio_repair
+                    params = ({"model_id": model_id} if use_elevenlabs else {"voice_descriptions": voice_descriptions})
+                    job = _submit("dialogue", f"Director voice repair {eid}", repair_fn,
+                                  sid=sid, eid=eid, **params)
+                    movie_director.chat_event(sid, eid, turn["content"],
                         event_id=f"movie-audio-repair-start-{job['id']}")
                     return turn
                 proposed_actions = turn.get("actions") or []

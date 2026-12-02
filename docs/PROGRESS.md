@@ -99,6 +99,24 @@ origin/main before (304547a, PR #7)
   24 items: 19 exact, 4 best_effort (pre-logging InfiniteTalk takes whose voice16k upload name is reused), 1 chain frame.
 - Run logging and the menu go live only after `systemctl --user restart reelwright` (not done: needs Hakon's OK).
 
+### claude/project-thread-k9exff: Director on phones (2026-12-02)
+Audited the Director at 390px and 1440px (movie Director page and the series side panel) and fixed what made it
+hard to use on a phone. Frontend only (`studio/static/episode.js`, `studio.css`; cache keys bumped in
+`index.html` and `sw.js`).
+- The header and progress strip took about 280px of an 844px screen on the movie page, leaving 416px for the chat.
+  On phones the header is now one row (title, Clear, Production tools) and its description hides once there are
+  messages; the progress strip stacks activity and counts beside the Autopilot toggle, and the autopilot note (which
+  the header repeated) shows only on wider screens. The chat now gets about 580px.
+- The movie page's 10vw side gutters also applied on phones (39px each side); phones now use 12px.
+- On wide screens the movie page's header, progress strip and composer line up with the 900px chat column.
+- A "Latest" button appears when you scroll up a long thread; the thread stays pinned to the newest message while
+  fonts and review media load.
+- The sheet lifts above the on-screen keyboard (visualViewport) so the composer is not covered on iOS or Android.
+- Touch targets: Clear, Production tools, Autopilot, More, the "Now" summary and Send are at least 40px on phones;
+  choice buttons are 48px; Send matches the 44px textarea on desktop.
+- The progress bar turns green at 100%.
+Not changed: the Director's behaviour, API calls and message rendering.
+
 ## Open issues
 - S02_SH03 (Five More Minutes) still draws a double figure. S02_SH01 (the wake-up shot) also drew a second man; re-plan S02
   with the Director.

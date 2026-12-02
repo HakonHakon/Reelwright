@@ -148,10 +148,10 @@ function paintDirectorProgress(host, ctx, state = ctx.e.movie_director) {
   if (!box || ctx.d.series.production_type !== "movie") return;
   const p = directorProgress(state, ctx);
   const autopilot = !!state?.autopilot_enabled;
-  box.innerHTML = `<div class="dir-progress-top"><b>${esc(p.activity)}</b><span>${esc(p.progress)}</span></div>
-    <div class="dir-progress-controls"><button type="button" class="dir-autopilot ${autopilot ? "on" : ""}" id="dir-autopilot-toggle" aria-pressed="${autopilot}" title="When enabled, the Director uses local models only and never spends generation credits.">${autopilot ? "Autopilot on · local only" : "Autopilot off"}</button>
-      <span>When on, the Director decides and continues automatically using local models only. It never spends generation credits.</span></div>
-    <div class="dir-progress-track" role="progressbar" aria-label="Feature film production" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${p.pct}"><i style="width:${p.pct}%"></i></div>`;
+  box.innerHTML = `<div class="dir-progress-row"><div class="dir-progress-top"><b>${esc(p.activity)}</b><span>${esc(p.progress)}</span></div>
+      <button type="button" class="dir-autopilot ${autopilot ? "on" : ""}" id="dir-autopilot-toggle" aria-pressed="${autopilot}" aria-describedby="dir-autopilot-note" title="When enabled, the Director uses local models only and never spends generation credits.">${autopilot ? "Autopilot on · local only" : "Autopilot off"}</button></div>
+    <p class="dir-progress-note" id="dir-autopilot-note">Autopilot decides and continues on its own with local models only. It never spends generation credits.</p>
+    <div class="dir-progress-track ${p.pct >= 100 ? "done" : ""}" role="progressbar" aria-label="Feature film production" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${p.pct}"><i style="width:${p.pct}%"></i></div>`;
   box.classList.toggle("attention", !!state?.pending_question || !!state?.recovery);
   const toggle = $("#dir-autopilot-toggle", box);
   if (toggle) toggle.onclick = async () => {
@@ -163,6 +163,19 @@ function paintDirectorProgress(host, ctx, state = ctx.e.movie_director) {
       await paintDirector(host, ctx, ctx.e.movie_director);
     } catch (error) { toast(String(error.message || error), true); }
   };
+}
+// Phones: keep the composer above the on-screen keyboard. Fixed sheets stay pinned to the layout viewport,
+// which the keyboard covers on iOS Safari and Android Chrome, so lift the sheet by the hidden part.
+function directorKeyboardFit() {
+  const vv = window.visualViewport;
+  if (!vv || directorKeyboardFit.bound) return;
+  directorKeyboardFit.bound = true;
+  const sync = () => {
+    const hidden = Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop));
+    document.documentElement.style.setProperty("--dir-kb", `${hidden > 60 ? hidden : 0}px`);
+    document.body.classList.toggle("dir-kb-open", hidden > 60);
+  };
+  vv.addEventListener("resize", sync); vv.addEventListener("scroll", sync); sync();
 }
 async function paintDirector(host, ctx, workflow = ctx.e.movie_director, suppliedMessages = null) {
   if (!host) return;
@@ -200,20 +213,33 @@ async function paintDirector(host, ctx, workflow = ctx.e.movie_director, supplie
     }).join("")}</div>`;
   };
   const thread = messages.map((m) => m.role === "user" ? `<div class="dir-msg user"><p>${esc(m.content).replace(/\n/g, "<br>")}</p></div>` : reply(m)).join("");
-  host.innerHTML = `<aside class="director-sheet" role="dialog" aria-label="Director" aria-modal="false">
-    <header class="dir-head"><div><h2>Director</h2><p>${ctx.d.series.production_type === "movie" ? "Directs the whole film from this chat: plans, generates, and checks each shot. Autopilot can make decisions and continue with local models only, without spending generation credits." : "Proposes changes to this episode. Nothing changes until you apply it, and it never spends credits."}</p></div>
+  host.innerHTML = `<aside class="director-sheet ${messages.length ? "has-messages" : ""}" role="dialog" aria-label="Director" aria-modal="false">
+    <header class="dir-head"><div><h2>Director</h2><p>${ctx.d.series.production_type === "movie" ? "Directs the whole film from this chat: plans, generates, and checks each shot, and asks you when a decision needs you." : "Proposes changes to this episode. Nothing changes until you apply it, and it never spends credits."}</p></div>
       ${messages.length ? `<button type="button" class="link" id="dir-clear">Clear</button>` : ""}
-      ${document.body.classList.contains("movie-director-mode") ? `<a class="btn" href="#/s/${ctx.sid}/e/${ctx.eid}/frames">Production tools</a>` : `<button type="button" class="icon-btn" id="dir-close" aria-label="Close the Director">${ic("x")}</button>`}</header>
+      ${document.body.classList.contains("movie-director-mode") ? `<a class="btn dir-tools" href="#/s/${ctx.sid}/e/${ctx.eid}/frames" title="Frames, takes and cut for this film">${ic("image")}<span>Production tools</span></a>` : `<button type="button" class="icon-btn" id="dir-close" aria-label="Close the Director">${ic("x")}</button>`}</header>
     ${ctx.d.series.production_type === "movie" ? `<section class="dir-progress" id="dir-progress" aria-live="polite"></section>` : ""}
     <div class="dir-thread" id="dir-thread">${thread || `<div class="dir-empty"><b>${ctx.d.series.production_type === "movie" ? "Direct the whole feature film, one review at a time" : "Ask for a change in your own words"}</b>
         <div class="dir-examples">${examples.map((x) => `<button type="button" class="dir-example">${esc(x)}</button>`).join("")}</div></div>`}
-      ${Director.busy ? `<div class="dir-msg bot dir-thinking"><p>Thinking about it…</p></div>` : ""}</div>
+      ${Director.busy ? `<div class="dir-msg bot dir-thinking"><p>Thinking about it…</p></div>` : ""}
+      <button type="button" class="dir-jump" id="dir-jump" hidden aria-label="Jump to the latest message">${ic("chev")}<span>Latest</span></button></div>
     ${pending.length > 1 ? `<div class="dir-applybar"><span>${pending.length} changes waiting</span><button type="button" class="primary" id="dir-apply-all">Apply all ${pending.length}</button></div>` : ""}
     <form class="dir-compose" id="dir-form"><label class="sr-only" for="dir-input">Message the Director</label>
       <textarea id="dir-input" rows="1" maxlength="8000" placeholder="${ctx.d.series.production_type === "movie" ? "Give the Director a note or answer in your own words…" : "Tell the Director what to change…"}" ${Director.busy ? "disabled" : ""}>${esc(Director.draft)}</textarea>
       <button type="submit" class="primary" id="dir-send" ${Director.busy ? "disabled" : ""}>${Director.busy ? "Thinking…" : "Send"}</button></form></aside>`;
   const threadEl = $("#dir-thread", host);
   threadEl.scrollTop = followBottom ? threadEl.scrollHeight : oldScroll;
+  if (followBottom) {
+    // Fonts and review media settle after the first layout; stay pinned to the newest message while they do.
+    const pin = () => { if (threadEl.scrollHeight - threadEl.clientHeight - threadEl.scrollTop < 400) threadEl.scrollTop = threadEl.scrollHeight; };
+    requestAnimationFrame(pin); document.fonts?.ready.then(pin);
+    threadEl.querySelectorAll("img, video").forEach((m) => m.addEventListener(m.tagName === "IMG" ? "load" : "loadedmetadata", pin, { once: true }));
+  }
+  // Long threads on a phone: offer a one-tap way back to the newest message once you scroll up.
+  const jump = $("#dir-jump", host);
+  const syncJump = () => { jump.hidden = threadEl.scrollHeight - threadEl.clientHeight - threadEl.scrollTop < 240; };
+  threadEl.onscroll = syncJump; syncJump();
+  jump.onclick = () => threadEl.scrollTo({ top: threadEl.scrollHeight, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+  directorKeyboardFit();
   paintDirectorProgress(host, ctx, workflow);
   const input = $("#dir-input", host);
   const fit = () => { input.style.height = "auto"; input.style.height = `${Math.min(input.scrollHeight, 160)}px`; };

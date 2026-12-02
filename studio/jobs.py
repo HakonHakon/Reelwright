@@ -1952,13 +1952,19 @@ def job_vision(job, sid, eid, shot_ids, comfy=None, model="", force=False):
     (comfy or c).free()
     b = store.bible(sid)
     e = store.get_episode(sid, eid)
+    movie_project = (store.get_series(sid) or {}).get("production_type") == "movie"
     job.say("Vision check of new candidates...")
     for sh in e["shots"]:
         if sh["id"] not in shot_ids:
             continue
         for k, cand in enumerate(sh["frame"]["candidates"]):
             job.check()
-            if (cand.get("check") is not None and not force) or cand.get("source") in ("upload", "reuse", "chain"):
+            source = cand.get("source")
+            # Movie Autopilot must be able to review user uploads and intentionally reused
+            # frames. Skipping them leaves check=None, so the movie workflow queues this same
+            # vision job forever. Preserve the old no-check behavior for series episodes.
+            skip_source_check = source == "chain" or (source in {"upload", "reuse"} and not movie_project)
+            if (cand.get("check") is not None and not force) or skip_source_check:
                 continue
             res = _vision_check(s, store.abs_media(cand["file"]), sh, b, cand.get("source") or "")
 

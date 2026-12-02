@@ -99,18 +99,6 @@ origin/main before (304547a, PR #7)
   24 items: 19 exact, 4 best_effort (pre-logging InfiniteTalk takes whose voice16k upload name is reused), 1 chain frame.
 - Run logging and the menu go live only after `systemctl --user restart reelwright` (not done: needs Hakon's OK).
 
-## Open issues
-- S02_SH03 (Five More Minutes) still draws a double figure. S02_SH01 (the wake-up shot) also drew a second man; re-plan S02
-  with the Director.
-- The walk-away clip was removed from the motion library and has no replacement yet.
-- The OpenArt path does not send the character's voice or negative prompts yet. The Prompt viewer shows
-  "(OpenArt takes no negative prompt)".
-- The WebKit browser tests (timeline/mobile) are not passing or have not been run. Check before merging.
-- The Claude Code CLI login on this PC had expired (2026-12-01). The `claude_code` AI connection fails until
-  `claude auth login` is run again.
-- Video-to-plan: characters drafted from a video are new characters. Attach photos in the chat to tie them to saved
-  likenesses such as Hakon or Maryam.
-
 ### claude/project-thread-k9exff: Director on phones (2026-12-02)
 Audited the Director at 390px and 1440px (movie Director page and the series side panel) and fixed what made it
 hard to use on a phone. Frontend only (`studio/static/episode.js`, `studio.css`; cache keys bumped in
@@ -128,3 +116,15 @@ hard to use on a phone. Frontend only (`studio/static/episode.js`, `studio.css`;
   choice buttons are 48px; Send matches the 44px textarea on desktop.
 - The progress bar turns green at 100%.
 Not changed: the Director's behaviour, API calls and message rendering.
+
+## Open issues
+- S02_SH03 (Five More Minutes) still draws a double figure. S02_SH01 (the wake-up shot) also drew a second man; re-plan S02
+  with the Director.
+- The walk-away clip was removed from the motion library and has no replacement yet.
+- The OpenArt path does not send the character's voice or negative prompts yet. The Prompt viewer shows
+  "(OpenArt takes no negative prompt)".
+- The WebKit browser tests (timeline/mobile) are not passing or have not been run. Check before merging.
+- The Claude Code CLI login on this PC had expired (2026-12-01). The `claude_code` AI connection fails until
+  `claude auth login` is run again.
+- Video-to-plan: characters drafted from a video are new characters. Attach photos in the chat to tie them to saved
+  likenesses such as Hakon or Maryam.

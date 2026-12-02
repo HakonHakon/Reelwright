@@ -1321,6 +1321,10 @@ def _movie_action_shots(sid: str, eid: str, action: dict) -> list[str]:
     shots = episode.get("shots") or []
     kind, target = action.get("type"), str(action.get("target") or "").strip()
     if kind in {"edit_shot", "delete_shot"}:
+        # Sound notes feed ambience/SFX and do not change the existing frame or take pixels.
+        # Reopening all 32 video approvals for an audio-only note previously restarted the film.
+        if kind == "edit_shot" and action.get("field") == "sound":
+            return []
         wanted = {shot["id"] for shot in shots} if target.lower() == "all" else {value.strip() for value in target.split(",")}
         return [shot["id"] for shot in shots if shot["id"] in wanted]
     if kind == "replan_scene":

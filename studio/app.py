@@ -21,7 +21,7 @@ from PIL import Image
 
 from . import comfy as comfy_mod
 from . import movie_director
-from . import assistant, beats, director, elements, blocking, expressions, motion_library, chatgpt_plan, claude_bridge, cloud, dialogue, higgsfield, jobs, llm, media, planner, prompts, store, providers, timeline, voices, openart, openart_mcp, openart_images
+from . import assistant, beats, director, elements, blocking, expressions, motion_library, chatgpt_plan, claude_bridge, cloud, dialogue, elevenlabs, higgsfield, jobs, llm, media, planner, prompts, store, providers, timeline, voices, openart, openart_mcp, openart_images
 from . import settings as settings_mod
 from . import shotparser_import
 from . import video_brief
@@ -360,7 +360,7 @@ def ai_put(body: dict = Body(...)):
     settings_mod.save(user)
     known = {c["id"] for c in cloud.connections(_s())}
     for cid in list(cloud._read_secrets()):
-        if cid not in known:
+        if cid not in known and cid != "elevenlabs":
             cloud.set_key(cid, None)          # a deleted connection takes its key with it
     return _ai_view()
 
@@ -379,6 +379,55 @@ def ai_key(conn_id: str, body: dict = Body(...)):
         raise HTTPException(400, "That does not look like an API key")
     cloud.set_key(conn_id, key or None)
     return _ai_view()
+
+
+@app.get("/api/elevenlabs/status")
+def elevenlabs_status():
+    return elevenlabs.status()
+
+
+@app.put("/api/elevenlabs/key")
+def elevenlabs_key(body: dict = Body(...)):
+    """Store or remove the dedicated ElevenLabs speech key; the key is never returned."""
+    key = str(body.get("key") or "").strip()
+    if len(key) > 4096 or any(ch.isspace() for ch in key):
+        raise HTTPException(400, "That does not look like an API key")
+    cloud.set_key("elevenlabs", key or None)
+    return elevenlabs.status()
+
+
+@app.get("/api/elevenlabs/voices")
+def elevenlabs_voices(search: str = ""):
+    try:
+        return {"voices": elevenlabs.voices(search=search)}
+    except elevenlabs.ElevenLabsError as exc:
+        raise HTTPException(400, str(exc)) from None
+
+
+@app.put("/api/s/{sid}/characters/{cid}/elevenlabs-voice")
+def character_elevenlabs_voice(sid: str, cid: str, body: dict = Body(...)):
+    character = store.get_character(sid, cid) or _404("character")
+    voice_id = str(body.get("voice_id") or "").strip()
+    if not voice_id or len(voice_id) > 128:
+        raise HTTPException(400, "Choose an ElevenLabs voice first.")
+    try:
+        match = next((v for v in elevenlabs.voices(voice_ids=[voice_id]) if v["voice_id"] == voice_id), None)
+    except elevenlabs.ElevenLabsError as exc:
+        raise HTTPException(400, str(exc)) from None
+    if not match:
+        raise HTTPException(404, "That voice is not available in the connected ElevenLabs account.")
+    character.setdefault("voice", {}).update(elevenlabs_voice_id=voice_id,
+                                               elevenlabs_voice_name=match.get("name") or voice_id)
+    return store.save_character(sid, character, bump=False)
+
+
+@app.delete("/api/s/{sid}/characters/{cid}/elevenlabs-voice")
+def character_elevenlabs_voice_delete(sid: str, cid: str):
+    character = store.get_character(sid, cid) or _404("character")
+    voice = character.setdefault("voice", {})
+    voice.pop("elevenlabs_voice_id", None)
+    voice.pop("elevenlabs_voice_name", None)
+    return store.save_character(sid, character, bump=False)
 
 
 @app.get("/api/chatgpt/status")
@@ -2552,10 +2601,27 @@ def ep_dialogue(sid: str, eid: str, body: dict = Body(default={})):
 
 @app.post("/api/s/{sid}/e/{eid}/dialogue_elevenlabs")
 def ep_dialogue_elevenlabs(sid: str, eid: str, body: dict = Body(default={})):
-    """Voice every line with ElevenLabs (each character's designed voice), the line's emotion as stage direction."""
+    """Voice dialogue with assigned ElevenLabs character voices and place lip-sync audio on Cut."""
     _ep(sid, eid)
+    model_id = str(body.get("model_id") or "eleven_v4").strip()
+    if model_id not in {"eleven_v4", "eleven_v3", "eleven_multilingual_v2", "eleven_flash_v2_5"}:
+        raise HTTPException(400, "Choose a supported ElevenLabs speech model.")
+    if not elevenlabs.status()["ready"]:
+        raise HTTPException(400, "Connect ElevenLabs on the AI models page first.")
+    episode, bible = store.get_episode(sid, eid) or {}, store.bible(sid)
+    missing = set()
+    for shot in episode.get("shots") or []:
+        if body.get("shot_ids") and shot.get("id") not in body["shot_ids"]:
+            continue
+        for line in shot.get("dialogue") or []:
+            cid = store.resolve_character_id(bible["characters"], line.get("speaker"))
+            character = bible["characters"].get(cid) if cid else None
+            if (line.get("line") or "").strip() and not (character or {}).get("voice", {}).get("elevenlabs_voice_id"):
+                missing.add(str(line.get("speaker") or "Unknown speaker"))
+    if missing:
+        raise HTTPException(400, "Assign an ElevenLabs voice to: " + ", ".join(sorted(missing)) + ".")
     return _submit("dialogue", f"ElevenLabs dialogue {eid}", jobs.job_dialogue_elevenlabs, sid=sid, eid=eid,
-                   shot_ids=body.get("shot_ids") or None)
+                   shot_ids=body.get("shot_ids") or None, model_id=model_id)
 
 
 @app.post("/api/s/{sid}/e/{eid}/sfx")

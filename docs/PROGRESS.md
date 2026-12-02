@@ -110,3 +110,21 @@ origin/main before (304547a, PR #7)
   `claude auth login` is run again.
 - Video-to-plan: characters drafted from a video are new characters. Attach photos in the chat to tie them to saved
   likenesses such as Hakon or Maryam.
+
+### claude/project-thread-k9exff: Director on phones (2026-12-02)
+Audited the Director at 390px and 1440px (movie Director page and the series side panel) and fixed what made it
+hard to use on a phone. Frontend only (`studio/static/episode.js`, `studio.css`; cache keys bumped in
+`index.html` and `sw.js`).
+- The header and progress strip took about 280px of an 844px screen on the movie page, leaving 416px for the chat.
+  On phones the header is now one row (title, Clear, Production tools) and its description hides once there are
+  messages; the progress strip stacks activity and counts beside the Autopilot toggle, and the autopilot note (which
+  the header repeated) shows only on wider screens. The chat now gets about 580px.
+- The movie page's 10vw side gutters also applied on phones (39px each side); phones now use 12px.
+- On wide screens the movie page's header, progress strip and composer line up with the 900px chat column.
+- A "Latest" button appears when you scroll up a long thread; the thread stays pinned to the newest message while
+  fonts and review media load.
+- The sheet lifts above the on-screen keyboard (visualViewport) so the composer is not covered on iOS or Android.
+- Touch targets: Clear, Production tools, Autopilot, More, the "Now" summary and Send are at least 40px on phones;
+  choice buttons are 48px; Send matches the 44px textarea on desktop.
+- The progress bar turns green at 100%.
+Not changed: the Director's behaviour, API calls and message rendering.

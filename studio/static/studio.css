@@ -1375,9 +1375,11 @@ body.movie-director-mode main { padding-right: 24px; }
 body.movie-director-mode #ep-head .tabs, body.movie-director-mode #ep-head .progress, body.movie-director-mode #ep-elements,
 body.movie-director-mode #tab, body.movie-director-mode #director-toggle { display: none !important; }
 body.movie-director-mode .director-sheet { top: var(--top-h); left: 0; right: 0; width: auto; border: 0; box-shadow: none; }
+body.movie-director-mode .director-sheet { --dir-gutter: max(clamp(16px, 10vw, 144px), calc((100% - 900px) / 2)); }
 body.movie-director-mode .dir-thread { padding: 28px clamp(16px, 10vw, 144px); }
+body.movie-director-mode .dir-head, body.movie-director-mode .dir-progress, body.movie-director-mode .dir-applybar { padding-inline: var(--dir-gutter); }
 body.movie-director-mode .dir-msg { width: min(100%, 900px); align-self: center; }
-body.movie-director-mode .dir-compose { padding: 14px clamp(16px, 10vw, 144px); }
+body.movie-director-mode .dir-compose { padding: 14px var(--dir-gutter); }
 body.movie-director-mode .dir-compose textarea { max-height: 220px; }
 @media (min-width: 1280px) { body.director-open main { padding-right: calc(440px + 24px); } }
 .dir-head { display: flex; align-items: flex-start; gap: 8px; padding: 14px 12px 12px 18px; border-bottom: 1px solid var(--rule); }
@@ -1388,15 +1390,16 @@ body.movie-director-mode .dir-compose textarea { max-height: 220px; }
 .dir-head .link { margin-top: 4px; font-size: 13px; }
 .dir-progress { flex: none; padding: 10px 18px 11px; border-bottom: 1px solid var(--rule); background: var(--paper); }
 .dir-progress.attention { background: color-mix(in srgb, var(--accent) 7%, var(--paper)); }
-.dir-progress-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 20px; font-size: 12.5px; }
+.dir-progress-row { display: flex; align-items: center; gap: 12px; }
+.dir-progress-top { flex: 1; display: flex; align-items: center; justify-content: space-between; gap: 12px; min-width: 0; min-height: 20px; font-size: 12.5px; }
 .dir-progress-top b { min-width: 0; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dir-progress-top span { flex: none; color: var(--ink-2); font-size: 11.5px; }
-.dir-progress-controls { display: flex; align-items: center; gap: 9px; margin-top: 6px; }
-.dir-progress-controls > span { min-width: 0; color: var(--ink-2); font-size: 11px; line-height: 1.35; }
-.dir-autopilot { flex: none; padding: 4px 9px; border: 1px solid var(--rule); border-radius: 999px; background: var(--paper); color: var(--ink-2); font-size: 11px; font-weight: 650; cursor: pointer; }
+.dir-progress-note { margin: 5px 0 0; color: var(--ink-2); font-size: 11px; line-height: 1.35; }
+.dir-autopilot { flex: none; min-height: 30px; padding: 4px 11px; border: 1px solid var(--rule); border-radius: 999px; background: var(--paper); color: var(--ink-2); font-size: 11.5px; font-weight: 650; cursor: pointer; }
 .dir-autopilot.on { border-color: color-mix(in srgb, var(--good, #23804a) 42%, var(--rule)); background: color-mix(in srgb, var(--good, #23804a) 11%, var(--paper)); color: var(--good, #23804a); }
 .dir-autopilot:disabled { opacity: .55; cursor: wait; }
 .dir-progress-track { height: 4px; margin-top: 7px; overflow: hidden; border-radius: 999px; background: var(--rule); }
+.dir-progress-track.done i { background: var(--ok); }
 .dir-progress-track i { display: block; height: 100%; border-radius: inherit; background: var(--accent); transition: width .35s ease; }
 .dir-progress-track i.indeterminate { width: 28%; animation: dir-progress-slide 1.4s ease-in-out infinite alternate; }
 @keyframes dir-progress-slide { from { transform: translateX(0); } to { transform: translateX(260%); } }
@@ -1445,15 +1448,44 @@ body.movie-director-mode .dir-compose textarea { max-height: 220px; }
 .dir-applybar { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 18px; border-top: 1px solid var(--rule); background: var(--paper-2); font-size: 13px; color: var(--ink-2); }
 .dir-compose { display: flex; align-items: flex-end; gap: 8px; padding: 12px 12px 12px 18px; border-top: 1px solid var(--rule); }
 .dir-compose textarea { flex: 1; min-height: 44px; max-height: 160px; resize: none; line-height: 1.45; }
+.dir-compose .primary { min-height: 44px; padding-inline: 16px; }
+.dir-head .link, .dir-more { padding: 6px 4px; margin-left: -4px; }
+.dir-head .link { margin: -2px 0 0; }
+.dir-tools { display: inline-flex; align-items: center; gap: 6px; flex: none; }
+.dir-tools .i { width: 16px; height: 16px; }
+.dir-jump { position: sticky; bottom: 0; align-self: flex-end; flex: none; margin-top: -40px; z-index: 2; display: inline-flex; align-items: center; gap: 4px; min-height: 40px; padding: 6px 14px 6px 10px; border: 1px solid var(--rule); border-radius: 999px; background: var(--paper); box-shadow: var(--shadow); font-size: 13px; font-weight: 600; }
+.dir-jump[hidden] { display: none; }
+.dir-jump .i { width: 16px; height: 16px; transform: rotate(90deg); }
 @media (max-width: 700px) {
   .director-sheet { top: 0; width: 100vw; z-index: 70; border-left: 0; padding-top: env(safe-area-inset-top, 0px); }
+  .director-sheet, body.movie-director-mode .director-sheet { bottom: var(--dir-kb, 0px); }
   body.director-open { overflow: hidden; }
-  .dir-head { padding-left: 14px; }
-  .dir-thread { padding: 14px 12px; }
-  .dir-compose { padding: 10px max(12px, env(safe-area-inset-right, 0px)) calc(10px + env(safe-area-inset-bottom, 0px)) max(12px, env(safe-area-inset-left, 0px)); }
+  /* Phones: keep the header to one line so the conversation gets the screen. */
+  .dir-head { align-items: center; padding: 8px 8px 8px 14px; }
+  .dir-head h2 { font-size: 21px; }
+  .director-sheet.has-messages .dir-head p { display: none; }
+  .dir-head .link { min-height: 40px; padding-inline: 8px; }
+  .dir-tools { min-height: 40px; padding: 6px 10px; font-size: 13px; }
+  body.movie-director-mode .director-sheet { --dir-gutter: 12px; }
+  .dir-thread, body.movie-director-mode .dir-thread { padding: 14px 12px; }
+  .dir-progress, body.movie-director-mode .dir-progress { padding: 8px 12px 9px; }
+  .dir-progress-top { flex-direction: column; align-items: flex-start; gap: 1px; }
+  .dir-progress-top b { max-width: 100%; font-size: 13px; }
+  .dir-progress-note { display: none; }
+  .dir-autopilot { min-height: 40px; padding-inline: 12px; }
+  .dir-progress-track { margin-top: 8px; }
+  .dir-compose, body.movie-director-mode .dir-compose { padding: 8px max(12px, env(safe-area-inset-right, 0px)) calc(8px + env(safe-area-inset-bottom, 0px)) max(12px, env(safe-area-inset-left, 0px)); }
+  body.dir-kb-open .dir-compose { padding-bottom: 8px; }
+  .dir-compose textarea { max-height: 30vh; }
+  body.movie-director-mode .dir-compose textarea { max-height: 30vh; }
   .dir-applybar { padding-inline: 12px; }
   .dir-apply { min-height: 40px; }
-  .dir-progress { padding: 9px 14px; }
+  .dir-more { min-height: 36px; }
+  .dir-before summary { padding: 8px 0; }
+  .dir-choice { min-height: 48px; }
+  .dir-msg.user { max-width: 90%; }
+  .dir-group > header b { font-size: 16px; }
+  .dir-change-head { flex-wrap: wrap; }
 }
 
 /* Frames tab: the exact prompt behind a candidate */

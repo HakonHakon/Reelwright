@@ -210,3 +210,33 @@ def job_dialogue(job, sid, eid, shot_ids=None):
     speakers = len({c for _, c, _ in lines})
     job.say(f"Done: {len(clips)} lines on {speakers} dialogue lane(s) in Cut, each a lip-sync guide. "
             "Tick lip-sync on the shots where the speaker's face is clear, then export.")
+
+
+def job_movie_audio_repair(job, sid, eid, voice_descriptions=None):
+    """Repair a movie's dialogue tracks in place, retaining its existing video clips and timing."""
+    s = settings_mod.for_episode(_ctx(), store.get_episode(sid, eid))
+    voices.require(s)
+    e = store.get_episode(sid, eid) or {}
+    if not e.get("timeline") or not (e.get("timeline") or {}).get("clips"):
+        raise ValueError("There is no existing Cut timeline to repair. Build the movie cut first.")
+    descriptions = voice_descriptions if isinstance(voice_descriptions, dict) else {}
+    if descriptions:
+        _free_gpu(job, s)
+        for cid, description in descriptions.items():
+            character = store.get_character(sid, str(cid))
+            if not character:
+                job.say(f"Skipping voice refresh for missing character {cid}.")
+                continue
+            voice = character.setdefault("voice", {})
+            voice.update(description=str(description).strip())
+            for key in ("file", "ref_text", "profile"):
+                voice.pop(key, None)
+            store.save_character(sid, character, bump=False)
+            voice_reference(job, s, sid, str(cid), force=True)
+        job.say("Updated the requested voice references locally. Keeping the existing picture clips and cut timing.")
+    job_dialogue(job, sid, eid)
+    from . import movie_director
+    movie_director.chat_event(sid, eid,
+        "Voice repair is on the existing Cut timeline. The approved video clips and shot timings were preserved; "
+        "export Cut to mix these tracks into a new final file.",
+        event_id=f"movie-audio-repair-{job.id}")

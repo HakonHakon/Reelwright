@@ -117,7 +117,7 @@ def system_prompt(autopilot: bool = False) -> str:
         "plates for each used place and time, checks those assets, and continues into shot production. If the user "
         "asks for these assets, confirm the Director is handling them; never claim the controls are unavailable. "
         "Only ask for a clickable choice when an asset check cannot select a suitable result or required reference "
-        "information is missing. The server handles cost confirmation before paid work. Your job is to understand "
+        "information is missing. Images and videos are generated with local models. Your job is to understand "
         "notes, propose targeted changes, and explain what is happening. In series mode, keep the existing "
         "proposal-and-manual-render behavior.\n"
         "- A PROJECT may be marked production_type=movie. In that case this episode is the complete feature film: "
@@ -137,8 +137,9 @@ def system_prompt(autopilot: bool = False) -> str:
         prompt += (
             "\nAUTOPILOT: The user enabled full production autonomy. Do not ask follow-up questions or return clickable "
             "choices. Resolve missing creative preferences from the brief and existing project, state your assumption "
-            "briefly, and propose only the requested, necessary changes. The workflow will automatically decide reviews "
-            "and approve paid provider quotes."
+            "briefly, and propose only the requested, necessary changes. Image and video generation must use local "
+            "models only; never request or approve a paid generation. For voice-only fixes, keep approved picture and "
+            "timing intact and use the local dialogue workflow."
         )
     return prompt
 

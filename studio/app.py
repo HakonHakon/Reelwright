@@ -900,6 +900,7 @@ def _submit(kind, title, fn, **params):
     frame_job_kinds = {"frames", "refine", "frame_correction", "frame_expression"}
     tracked_kind = ("frames" if kind in frame_job_kinds else "takes" if kind == "takes"
                     else "review" if kind == "vision" else "assembly" if kind == "timeline"
+                    else "audio" if kind == "dialogue"
                     else "assets" if kind in {"sheet", "plates"}
                     else "planning" if kind in {"plan", "replan"} else "")
     episode_id = params.get("eid") or director_eid
@@ -1336,6 +1337,48 @@ def _movie_action_shots(sid: str, eid: str, action: dict) -> list[str]:
     return []
 
 
+def _movie_audio_repair_intent(message: str) -> bool:
+    text = (message or "").casefold()
+    concerns_speech = re.search(r"\b(?:voice|voices|dialogue|speech|spoken lines|narration)\b", text)
+    requests_repair = re.search(
+        r"\b(?:fix|repair|replace|revoice|generate|add|restore|missing|wrong|weird|wired|child|robotic|"
+        r"irrelevant|sync|change)\b", text)
+    return bool(concerns_speech and requests_repair)
+
+
+def _movie_voice_repair_descriptions(sid: str, eid: str, message: str) -> dict[str, str]:
+    """Refresh only named or clearly problematic speaker voices, keeping their established gender/tone cues."""
+    episode, bible = store.get_episode(sid, eid) or {}, store.bible(sid)
+    speakers = {store.resolve_character_id(bible["characters"], d.get("speaker"))
+                for shot in episode.get("shots") or [] for d in shot.get("dialogue") or []
+                if (d.get("line") or "").strip()}
+    speakers.discard(None)
+    text = (message or "").casefold()
+    named = {cid for cid in speakers
+             if re.search(rf"\b{re.escape(str((bible['characters'].get(cid) or {}).get('name') or cid).casefold())}\b", text)
+             or re.search(rf"\b{re.escape(str(cid).casefold())}\b", text)}
+    has_quality_issue = bool(re.search(r"\b(?:wrong|weird|wired|child|robotic|irrelevant|bad|inconsistent|"
+                                       r"doesn't sound|does not sound|not the right)\b", text))
+    if not has_quality_issue:
+        return {}
+    targets = named or speakers
+    result = {}
+    for cid in targets:
+        character = bible["characters"].get(cid) or {}
+        voice = character.get("voice") or {}
+        current = str(voice.get("description") or "").strip()
+        cues = " ".join((current, str(character.get("appearance") or ""),
+                         str(character.get("acting_notes") or ""))).casefold()
+        gender = "male" if re.search(r"\b(?:male|man|boy|he|him)\b", cues) else \
+                 "female" if re.search(r"\b(?:female|woman|girl|she|her)\b", cues) else ""
+        base = re.sub(r"\b(?:childlike|child|boyish|girlish|little boy|little girl)\b", "", current,
+                      flags=re.I).strip(" ,.;")
+        prefix = f"Natural, clearly adult {gender} voice" if gender else "Natural, clearly adult voice"
+        result[cid] = prefix + (f", preserving these qualities: {base}." if base else ".") + \
+                      " Human and conversational; avoid childlike, robotic, or exaggerated delivery."
+    return result
+
+
 def _movie_expand_dependencies(sid: str, eid: str, shot_ids: set[str]) -> set[str]:
     episode = store.get_episode(sid, eid) or {}
     affected = set(shot_ids)
@@ -1367,7 +1410,7 @@ def _apply_movie_actions(sid: str, eid: str, actions: list[dict]) -> list[str]:
             source_changed.update(action_shots)
         director.apply(sid, eid, str(item.get("id") or ""), submit_replan=replan)
         applied.append(str(item.get("id") or ""))
-    if applied:
+    if affected:
         affected = _movie_expand_dependencies(sid, eid, affected)
         def resume(ep):
             state = ep.setdefault("movie_director", movie_director._initial(ep))
@@ -1448,9 +1491,41 @@ def director_chat(sid: str, eid: str, request: Request, body: dict = Body(...)):
             turn = director.chat(s, sid, eid, message, model_ref, autopilot=autopilot)
         if movie_director.is_movie(sid):
             try:
-                applied = _apply_movie_actions(sid, eid, turn.get("actions") or [])
+                if _movie_audio_repair_intent(message):
+                    descriptions = _movie_voice_repair_descriptions(sid, eid, message)
+                    turn["content"] = (
+                        "I’m repairing the dialogue with local voices and placing it on the existing Cut timeline. "
+                        "I’ll preserve the approved video clips and shot timing; no frames or takes will be regenerated. "
+                        "Export Cut afterward to include the new audio in the final movie."
+                    )
+                    turn["actions"], turn["choices"] = [], []
+                    turn_at = turn.get("at")
+                    def prepare_audio_repair(ep):
+                        for saved in reversed((ep.get("director") or {}).get("messages") or []):
+                            if saved.get("role") == "assistant" and saved.get("at") == turn_at:
+                                saved.update(content=turn["content"], actions=[], choices=[])
+                                break
+                        workflow = ep.setdefault("movie_director", movie_director._initial(ep))
+                        movie_director.dismiss_pending(ep)
+                        if workflow.get("mode") == "run":
+                            # Prevent the completion callback from starting another frame/take after audio work.
+                            workflow["paused"] = True
+                        workflow["updated_at"] = store.now()
+                    store.update_episode(sid, eid, prepare_audio_repair)
+                    job = _submit("dialogue", f"Director voice repair {eid}", dialogue.job_movie_audio_repair,
+                                  sid=sid, eid=eid, voice_descriptions=descriptions)
+                    movie_director.chat_event(sid, eid,
+                        "I’m repairing dialogue locally on the existing Cut timeline. Approved picture clips and timing are preserved.",
+                        event_id=f"movie-audio-repair-start-{job['id']}")
+                    return turn
+                proposed_actions = turn.get("actions") or []
+                applied = _apply_movie_actions(sid, eid, proposed_actions)
                 if applied:
-                    turn["content"] = (turn.get("content") or "") + " I’ve applied those changes and will regenerate the affected shots."
+                    visual_changes = any(action.get("id") in applied and _movie_action_shots(sid, eid, action)
+                                         for action in proposed_actions)
+                    turn["content"] = (turn.get("content") or "") + (
+                        " I’ve applied those changes and will regenerate the affected shots." if visual_changes else
+                        " I’ve applied the audio note; approved frames and takes remain locked.")
                     turn["actions"] = [{**action, "status": "applied" if action.get("id") in applied else action.get("status")}
                                        for action in turn.get("actions") or []]
                 else:
@@ -1968,6 +2043,7 @@ def _advance_movie_workflow(sid: str, eid: str) -> dict | None:
         kind = live_job.get("kind")
         tracked_kind = ("frames" if kind in {"frames", "refine", "frame_correction", "frame_expression"}
                         else "takes" if kind == "takes" else "review" if kind == "vision"
+                        else "audio" if kind == "dialogue"
                         else "assets" if kind in {"sheet", "plates"} else "assembly" if kind == "timeline"
                         else "planning")
         def reconcile(ep):

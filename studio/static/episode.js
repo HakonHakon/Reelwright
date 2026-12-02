@@ -2143,7 +2143,11 @@ async function tabCut(el, ctx) {
     <h2>Dialogue &amp; sound</h2>
     <div class="card tool-card">
       <div class="tool-row"><button id="voice-dialogue">Voice all dialogue</button><span class="muted small">VoiceStudio voices every line with its acting direction, checks the words, and puts each line on the timeline as its own lip-sync guide. Unchanged lines are reused.</span></div>
-      <div class="tool-row"><button id="voice-eleven">Voice with ElevenLabs</button><span class="muted small">Alternative voices for the LTX-2.3 lip-sync engine.</span></div>
+      <div class="tool-row"><button id="voice-eleven">Voice with ElevenLabs</button>
+        <label for="eleven-model" class="small">Model</label><select id="eleven-model" aria-label="ElevenLabs speech model">
+          <option value="eleven_v4">Eleven v4 · expressive</option><option value="eleven_v3">Eleven v3 · expressive</option>
+          <option value="eleven_multilingual_v2">Multilingual v2 · steady</option><option value="eleven_flash_v2_5">Flash v2.5 · fast</option></select>
+        <span class="muted small">Uses each character's assigned voice and acting direction. Adds the lines to Cut; ElevenLabs charges your account.</span></div>
       <div class="tool-row"><button id="make-sfx">Generate sound effects</button><span class="muted small">From each shot's sound description.</span></div>
       <details><summary>Build a cut automatically</summary>
         <p class="muted small">Rebuilds the Takes timeline from scratch. Lip-sync cut: each shot speaks its own lines, timed by the pause before each line and the shot's action seconds. Coverage cut: cuts between singles, inserts and the master with the dialogue running underneath.</p>
@@ -2181,7 +2185,7 @@ async function tabCut(el, ctx) {
   });
   $("#cut").onclick = () => startJob(`${ctx.base}/cut`);
   if ($("#voice-dialogue")) $("#voice-dialogue").onclick = () => startJob(`${ctx.base}/dialogue`, {});
-  if ($("#voice-eleven")) $("#voice-eleven").onclick = () => startJob(`${ctx.base}/dialogue_elevenlabs`, {});
+  if ($("#voice-eleven")) $("#voice-eleven").onclick = () => startJob(`${ctx.base}/dialogue_elevenlabs`, { model_id: $("#eleven-model").value });
   if ($("#make-sfx")) $("#make-sfx").onclick = () => startJob(`${ctx.base}/sfx`, {});
   if ($("#lipsync-cut")) $("#lipsync-cut").onclick = () => startJob(`${ctx.base}/lipsync_cut`, {});
   if ($("#coverage-cut")) $("#coverage-cut").onclick = () => startJob(`${ctx.base}/coverage_cut`, {});

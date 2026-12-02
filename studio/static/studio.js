@@ -794,7 +794,7 @@ async function viewCharacter(view, sid, cid) {
       <div class="full"><label>Voice description (how the character sounds, e.g. "a cheerful four-year-old boy, high-pitched child voice"; also goes into the video prompt)</label><input id="f-voice" value="${esc(c.voice?.description)}"></div>
       <div class="full row save-bar"><button class="primary" id="save">Save character</button><span class="grow"></span><button class="danger" id="del">Delete character…</button></div>
     </div>
-    <h2>Voice <span class="muted small">(the reference every dialogue line is cloned from)</span></h2>
+    <h2>VoiceStudio reference <span class="muted small">(local voice used when generating dialogue with VoiceStudio)</span></h2>
     <div class="card row">${c.voice?.file ? `<audio controls src="${media(c.voice.file)}"></audio><span class="chip">${c.voice.profile ? `VoiceStudio: ${esc(c.voice.profile.name)}` : c.voice.designed ? "designed" : "recorded"}</span>` : `<span class="muted">none yet</span>`}
       <input type="file" id="voice-file" accept="audio/*"><button id="voice-up">Upload a recording (5-20 s)</button>
       <button id="voice-design" title="Uses the voice description above">Design voice from description</button></div>
@@ -802,6 +802,14 @@ async function viewCharacter(view, sid, cid) {
       <select id="voice-profile" aria-label="VoiceStudio voice"><option value="">Loading voices…</option></select>
       <button id="voice-profile-use">Use this voice</button>
       <span class="muted small">Clone or design voices in VoiceStudio; they appear here.</span></div>
+    <div class="card form-grid" style="margin-top:8px"><h3 class="form-sec full">ElevenLabs voice</h3>
+      <p class="muted small full" style="margin:0">Select a voice from your ElevenLabs account. Speech generation is billed by ElevenLabs.</p>
+      <div class="full row"><input id="elevenlabs-search" type="search" placeholder="Search your ElevenLabs voices" aria-label="Search ElevenLabs voices">
+        <button id="elevenlabs-search-go" type="button">Search</button><select id="elevenlabs-voice" class="grow" aria-label="ElevenLabs voice"><option value="">Loading ElevenLabs voices…</option></select>
+        <button id="elevenlabs-preview" type="button">Preview</button><button id="elevenlabs-assign" type="button">Assign voice</button>
+        ${c.voice?.elevenlabs_voice_id ? `<button id="elevenlabs-clear" type="button" class="link danger">Clear</button>` : ""}</div>
+      ${c.voice?.elevenlabs_voice_name ? `<span class="chip good full">Assigned: ${esc(c.voice.elevenlabs_voice_name)}</span>` : `<span class="muted small full">No ElevenLabs voice assigned.</span>`}
+      <audio id="elevenlabs-preview-audio" controls class="full hidden"></audio><span id="elevenlabs-voice-status" class="muted small full" role="status"></span></div>
     <h2>References <span class="muted small">(approved identity images)</span></h2>
     <p class="muted small" style="margin:.2em 0 .5em">Faces stay consistent when the models get this person from several angles: a front photo plus a three-quarter and a profile view. Upload real photos, or render the sheet below from your photo and use its best views. The angle tells shots which reference fits their framing.</p>
     <div class="cards">${(c.refs || []).map((r) => `<div class="card"><img class="thumb square" src="${media(r)}" data-zoom="${media(r)}">
@@ -868,6 +876,37 @@ async function viewCharacter(view, sid, cid) {
     sel.innerHTML = list.length ? list.map((p) => `<option value="${esc(p.id)}" ${c.voice?.profile?.id === p.id ? "selected" : ""}>${esc(p.name)}${p.own_voice ? " (own voice)" : ""}${p.kind === "design" ? " (designed)" : ""}${p.demo ? " (demo)" : ""}</option>`).join("")
       : `<option value="">No voices in VoiceStudio yet</option>`;
   }).catch(() => { const sel = $("#voice-profile"); if (sel) sel.innerHTML = `<option value="">VoiceStudio offline</option>`; });
+  let elevenVoices = [];
+  const loadElevenVoices = async (search = "") => {
+    const sel = $("#elevenlabs-voice"); if (sel) sel.innerHTML = `<option value="">Loading voices…</option>`;
+    try {
+    const data = await GET(`/api/elevenlabs/voices${search ? `?search=${encodeURIComponent(search)}` : ""}`);
+    elevenVoices = data.voices || [];
+    if (!sel) return;
+    sel.innerHTML = elevenVoices.length
+      ? `<option value="">Choose an ElevenLabs voice…</option>` + elevenVoices.map((v) =>
+        `<option value="${esc(v.voice_id)}" data-preview="${esc(v.preview_url || "")}" ${v.voice_id === c.voice?.elevenlabs_voice_id ? "selected" : ""}>${esc(v.name)}${v.category ? ` · ${esc(v.category)}` : ""}</option>`).join("")
+      : `<option value="">No voices returned by ElevenLabs</option>`;
+    } catch (error) { if (sel) sel.innerHTML = `<option value="">${esc(error.message || "Connect ElevenLabs on AI models")}</option>`; }
+  };
+  loadElevenVoices();
+  $("#elevenlabs-search-go").onclick = () => loadElevenVoices($("#elevenlabs-search").value.trim());
+  $("#elevenlabs-preview").onclick = () => {
+    const option = $("#elevenlabs-voice").selectedOptions[0], audio = $("#elevenlabs-preview-audio");
+    if (!option?.dataset.preview) return toast("Choose a voice with a preview first.", true);
+    audio.src = option.dataset.preview; audio.classList.remove("hidden"); audio.play().catch(() => {});
+  };
+  $("#elevenlabs-assign").onclick = async () => {
+    const voice_id = $("#elevenlabs-voice").value;
+    if (!voice_id) return toast("Choose an ElevenLabs voice first.", true);
+    const button = $("#elevenlabs-assign"), status = $("#elevenlabs-voice-status");
+    button.disabled = true; status.textContent = "Saving voice assignment…";
+    try { await PUT(`/api/s/${sid}/characters/${cid}/elevenlabs-voice`, { voice_id }); toast("ElevenLabs voice assigned."); route(); }
+    catch (error) { status.textContent = String(error.message || error); button.disabled = false; }
+  };
+  if ($("#elevenlabs-clear")) $("#elevenlabs-clear").onclick = async () => {
+    await api("DELETE", `/api/s/${sid}/characters/${cid}/elevenlabs-voice`); toast("ElevenLabs voice cleared."); route();
+  };
   $("#voice-profile-use").onclick = async () => {
     const profile_id = $("#voice-profile").value;
     if (!profile_id) return toast("Choose a VoiceStudio voice first.", true);
@@ -1089,8 +1128,10 @@ async function viewAI(view) {
   if (!ai) { view.innerHTML = `<p class="muted">Could not load the AI settings.</p>`; return; }
   let planStatus = ai.chatgpt_plan || {};
   try { planStatus = await GET("/api/chatgpt/status"); } catch { /* plan controls are host-local */ }
+  let elevenStatus = await GET("/api/elevenlabs/status").catch(() => ({ ready: false, source: "" }));
   let conns = ai.connections.map((c) => ({ ...c }));
   const keys = {};                 // typed, not yet saved keys (never echoed back by the server)
+  let elevenKey = "";
   const listed = {};               // model lists from "List models"
   const opt = (v, t, cur) => `<option value="${esc(v)}" ${v === cur ? "selected" : ""}>${esc(t)}</option>`;
   const textChoices = (role) => {
@@ -1159,6 +1200,15 @@ async function viewAI(view) {
         <div><label for="def-planner">Write the bible draft, scenes and shots with</label><select id="def-planner">${textChoices("planner")}</select></div>
         <div><label for="def-vision">Check rendered frames with</label><select id="def-vision">${textChoices("vision")}</select></div>
         <p class="muted small full" style="margin:0">Cloud image providers receive the selected prompts and reference photos and bill their own API account. The ChatGPT plan connection below is text-only and is available in the Assistant; it does not expose ChatGPT conversations.</p></div>
+      <h2>Speech</h2>
+      <div class="card form-grid"><h3 class="form-sec full">ElevenLabs</h3>
+        <p class="muted small full" style="margin:0">Connect your ElevenLabs account to browse and assign voices to characters, then generate their dialogue into Cut.</p>
+        <div class="full"><label for="elevenlabs-api-key">API key</label><div class="row"><input id="elevenlabs-api-key" class="grow" type="password" autocomplete="off" data-eleven-key
+          placeholder="${elevenStatus.source === "env" ? "Set by ELEVENLABS_API_KEY on this server" : elevenStatus.ready ? "Key saved. Paste a new key to replace it" : "Paste your ElevenLabs API key"}" value="">
+          ${elevenStatus.source === "saved" ? `<button type="button" class="danger" data-eleven-delete>Remove key</button>` : ""}</div>
+          <span class="chip ${elevenStatus.ready ? "good" : "warn"}">${elevenStatus.source === "env" ? "Connected · server environment" : elevenStatus.source === "saved" ? "Connected · key saved" : "Not connected"}</span>
+          <span class="muted small">Stored locally in studio_data/secrets.json. Voice generation uses your ElevenLabs account and may consume credits.</span></div>
+        <div class="full row"><button type="button" data-eleven-test ${elevenStatus.ready ? "" : "disabled"}>Test connection and list voices</button><span id="elevenlabs-test-result" class="muted small" role="status"></span></div></div>
       <h2>Connections</h2>
       ${conns.map(card).join("")}
       <div class="card row"><label for="preset" style="margin:0">Add a connection</label><select id="preset">${ai.presets.map((p, k) => `<option value="${k}">${esc(p.label)}</option>`).join("")}</select><button id="add">Add</button></div>
@@ -1177,11 +1227,24 @@ async function viewAI(view) {
     const body = { connections: conns.map(({ key, _new, ...c }) => c), defaults: { planner: $("#def-planner").value, vision: $("#def-vision").value } };
     let next = await PUT("/api/ai", body);
     for (const [i, k] of Object.entries(keys)) if (k && conns[i]) next = await PUT(`/api/ai/${encodeURIComponent(conns[i].id)}/key`, { key: k });
+    if (elevenKey) { elevenStatus = await PUT("/api/elevenlabs/key", { key: elevenKey }); elevenKey = ""; }
     for (const k of Object.keys(keys)) delete keys[k];
     App.ai = next; App.dirty = false; toast("AI models saved."); refreshStatus(); return viewAI(view);
   };
   function bind() {
     view.querySelectorAll("input,select").forEach((el) => el.addEventListener("input", () => { App.dirty = true; }));
+    view.querySelectorAll("[data-eleven-key]").forEach((el) => el.addEventListener("input", () => { elevenKey = el.value.trim(); App.dirty = true; }));
+    const testEleven = view.querySelector("[data-eleven-test]");
+    if (testEleven) testEleven.onclick = async () => {
+      const result = $("#elevenlabs-test-result"); testEleven.disabled = true; result.textContent = "Checking account and loading voices…";
+      try { const data = await GET("/api/elevenlabs/voices"); result.textContent = `Connected. ${data.voices.length} voices loaded.`; }
+      catch (error) { result.textContent = String(error.message || error); }
+      testEleven.disabled = false;
+    };
+    const deleteEleven = view.querySelector("[data-eleven-delete]");
+    if (deleteEleven) deleteEleven.onclick = async () => {
+      await PUT("/api/elevenlabs/key", { key: "" }); elevenStatus = await GET("/api/elevenlabs/status"); toast("ElevenLabs key removed."); viewAI(view);
+    };
     $("#add").onclick = () => {
       collect();
       const p = { ...ai.presets[+$("#preset").value] }, ids = new Set(conns.map((c) => c.id));

@@ -3441,63 +3441,95 @@ def job_sfx(job, sid, eid, shot_ids=None):
     job.say(f"Done: {len(shots)} sound-effect beds in sfx/. Build the cut to place them under the picture.")
 
 
-def job_dialogue_elevenlabs(job, sid, eid, shot_ids=None):
-    """Voice every line with ElevenLabs (the character's elevenlabs_voice_id). The line's emotion is an unspoken stage
-    direction; neighbouring lines are context; an optional "say" field is what is spoken (pronunciation)."""
+def job_dialogue_elevenlabs(job, sid, eid, shot_ids=None, model_id="eleven_v4"):
+    """Generate ElevenLabs lines, cache by voice/model, and add lip-sync clips to the existing Cut."""
     import hashlib
-    import requests
+    from . import dialogue, elevenlabs, timeline
     s, _ = _ctx()
-    key = cloud._read_secrets().get("elevenlabs") or os.environ.get("ELEVENLABS_API_KEY", "")
-    if not key:
-        raise ValueError("No ElevenLabs API key: save it as the 'elevenlabs' secret")
-    b = store.bible(sid)
-    e = store.get_episode(sid, eid)
-    lines = [(sh["id"], d) for sh in sorted(e["shots"], key=lambda x: x["order"]) for d in sh.get("dialogue") or []
-             if (d.get("line") or "").strip()]
-    todo = [(i, x) for i, x in enumerate(lines) if not shot_ids or x[0] in shot_ids]
-    out = _ep_path(sid, eid, "dialogue"); os.makedirs(out, exist_ok=True)
-    job.progress = [0, len(todo)]
-    new = {}
-    for n, (i, (shot_id, d)) in enumerate(todo, 1):
-        job.check()
-        ch = store.find_character(b["characters"], d.get("speaker"))
-        vid = ((ch or {}).get("voice") or {}).get("elevenlabs_voice_id")
-        if not vid:
-            raise ValueError(f"{shot_id}: {d.get('speaker')} has no ElevenLabs voice (design one on the Characters page)")
-        spoken = lambda x: (x.get("say") or x["line"]).strip()
-        text = spoken(d)
-        prev = " ".join(spoken(x[1]) for x in lines[max(0, i - 2):i])
-        pronoun = "they"
-        direction = (d.get("emotion") or "").strip()
-        body = {"text": text, "model_id": "eleven_multilingual_v2", "previous_text": prev or None,
-                "next_text": f" {pronoun} said, {direction}." if direction else None,
-                "voice_settings": {"stability": 0.55, "similarity_boost": 0.8, "style": 0.0, "use_speaker_boost": True}}
-        r = requests.post(f"https://api.elevenlabs.io/v1/text-to-speech/{vid}?output_format=mp3_44100_128",
-                          headers={"xi-api-key": key}, json=body, timeout=120)
-        if not r.ok:
-            raise RuntimeError(f"ElevenLabs HTTP {r.status_code}: {r.text[:300]}")
-        tag = hashlib.sha256((vid + text + direction + prev).encode()).hexdigest()[:16]
-        mp3 = os.path.join(out, f"el_{tag}.mp3"); wav = os.path.join(out, f"el_{tag}.wav")
-        with open(mp3, "wb") as f:
-            f.write(r.content)
-        media._run([s["ffmpeg"], "-y", "-v", "error", "-i", mp3, "-af",
-                    "silenceremove=start_periods=1:start_threshold=-45dB:stop_periods=-1:stop_threshold=-45dB:stop_duration=0.35,"
-                    "loudnorm=I=-16:TP=-1.5:LRA=7,aresample=48000", wav])
-        new[d["line"].strip()] = {"file": store.rel(wav), "duration": media.probe(s["ffprobe"], wav)["duration"]}
-        job.say(f'{shot_id} {(ch or {}).get("name", d.get("speaker"))}: "{text}"' + (f" [{direction}]" if direction else ""))
-        job.progress = [n, len(todo)]
+    s = settings_mod.for_episode(s, store.get_episode(sid, eid))
+    bible, episode = store.bible(sid), store.get_episode(sid, eid)
+    lines = []
+    for shot in sorted(episode.get("shots") or [], key=lambda x: x.get("order", 0)):
+        if shot_ids and shot["id"] not in shot_ids:
+            continue
+        for line in shot.get("dialogue") or []:
+            if not (line.get("line") or "").strip():
+                continue
+            cid = store.resolve_character_id(bible["characters"], line.get("speaker"))
+            character = bible["characters"].get(cid) if cid else None
+            if not (character or {}).get("voice", {}).get("elevenlabs_voice_id"):
+                raise ValueError(f"{shot['id']}: assign an ElevenLabs voice to {line.get('speaker')} on the Characters page first.")
+            lines.append((shot["id"], cid, character, line))
+    if not lines:
+        job.say("No dialogue to voice.")
+        return
 
-    def apply(ep):
-        dt = ep.setdefault("dialogue_takes", {}); assets = ep.setdefault("audio_assets", [])
-        for line, v in new.items():
-            hits = [k for k, x in dt.items() if (x.get("text") or "").strip() == line]
-            for k in hits or ["el_" + hashlib.sha256(line.encode()).hexdigest()[:13]]:
-                dt[k] = {**dt.get(k, {}), "text": line, "file": v["file"], "duration": v["duration"], "engine": "elevenlabs",
-                         "match": 1.0}
-            if v["file"] not in assets:
-                assets.append(v["file"])
-    store.update_episode(sid, eid, apply)
-    job.say(f"Done: {len(new)} lines voiced with ElevenLabs.")
+    cache = dict(episode.get("dialogue_takes") or {})
+    out = _ep_path(sid, eid, "dialogue")
+    os.makedirs(out, exist_ok=True)
+    job.progress = [0, len(lines)]
+    voiced = []
+    for n, (shot_id, cid, character, line) in enumerate(lines, 1):
+        job.check()
+        voice_id = character["voice"]["elevenlabs_voice_id"]
+        text = (line.get("say") or line["line"]).strip()
+        emotion = (line.get("emotion") or "").strip()
+        expressive = model_id in {"eleven_v3", "eleven_v4"}
+        request_text = f"[{emotion}] {text}" if expressive and emotion else text
+        tag = hashlib.sha256("\0".join(("elevenlabs", voice_id, model_id, request_text)).encode()).hexdigest()[:20]
+        cache_key = "elevenlabs_" + tag
+        take = cache.get(cache_key)
+        cached = bool(take and os.path.isfile(store.abs_media(take.get("file", ""))))
+        if not cached:
+            response = elevenlabs.speech(voice_id, {"text": request_text, "model_id": model_id,
+                "voice_settings": {"stability": 0.5, "similarity_boost": 0.8, "style": 0.0,
+                                   "use_speaker_boost": True}})
+            mp3 = os.path.join(out, f"{cache_key}.mp3")
+            wav = os.path.join(out, f"{cache_key}.wav")
+            with open(mp3, "wb") as f:
+                f.write(response.content)
+            media._run([s["ffmpeg"], "-y", "-v", "error", "-i", mp3, "-af",
+                "silenceremove=start_periods=1:start_threshold=-45dB:stop_periods=-1:stop_threshold=-45dB:stop_duration=0.35,"
+                "loudnorm=I=-16:TP=-1.5:LRA=7,aresample=48000", "-ac", "1", wav])
+            take = {"file": store.rel(wav), "text": line["line"].strip(), "emotion": emotion,
+                    "duration": round(media.probe(s["ffprobe"], wav)["duration"], 3), "engine": "elevenlabs",
+                    "voice_id": voice_id, "model_id": model_id, "match": 1.0}
+            cache[cache_key] = take
+            def save_partial(ep):
+                ep.setdefault("dialogue_takes", {})[cache_key] = take
+                assets = ep.setdefault("audio_assets", [])
+                if take["file"] not in assets:
+                    assets.append(take["file"])
+            store.update_episode(sid, eid, save_partial)
+        voiced.append((shot_id, cid, take))
+        job.say(f'{shot_id} {character.get("name", cid)}: "{text}"' + (f" [{emotion}]" if emotion else "")
+                + (" (cached)" if cached else ""))
+        job.progress = [n, len(lines)]
+
+    def save_cache(ep):
+        ep["dialogue_takes"] = cache
+        assets = ep.setdefault("audio_assets", [])
+        for _, _, take in voiced:
+            if take["file"] not in assets:
+                assets.append(take["file"])
+    store.update_episode(sid, eid, save_cache)
+    episode = store.get_episode(sid, eid)
+    edit = episode.get("timeline") or timeline.default_edit(episode, s)
+    clips, warnings = dialogue.plan_placement(edit, edit["fps"], voiced)
+    selected_ids = {shot_id for shot_id, _, _ in voiced}
+    keep = [track for track in edit.get("audio") or []
+            if not str(track.get("id", "")).startswith("dlg_") or
+            (shot_ids and not any(str(track.get("id", "")).endswith("_" + shot_id) for shot_id in selected_ids))]
+    lanes = [int(track.get("lane", 0)) for track in keep]
+    shift = max(lanes) + 1 if lanes else 0
+    for clip in clips:
+        clip["lane"] += shift
+    timeline.save(sid, eid, {**edit, "audio": keep + clips,
+                             "revision": (episode.get("timeline") or {}).get("revision", 0)}, s)
+    for warning in warnings:
+        job.say("⚠ " + warning)
+    job.say(f"Done: {len(clips)} ElevenLabs dialogue lines on {len({cid for _, cid, _ in voiced})} speaker lane(s) in Cut. "
+            "Export Cut to mix these voices into the movie.")
 
 
 def job_coverage_cut(job, sid, eid):

@@ -1428,11 +1428,14 @@ def director_chat(sid: str, eid: str, request: Request, body: dict = Body(...)):
                     "actions": [], "choices": []}
     s = _s()
     model_ref = str(body.get("model_ref") or "").strip()
+    autopilot = bool((movie_director.refresh(sid, eid) or {}).get("autopilot_enabled")) if movie_director.is_movie(sid) else False
+    if autopilot:
+        # Autopilot's planning/chat decisions must stay on the local Ollama model too.
+        model_ref = f"ollama:{s['planner_model']}"
     try:
         conn = cloud.resolve_text(s, model_ref)[0] if model_ref else llm.provider(s, "planner")
     except cloud.CloudError as exc:
         raise HTTPException(400, str(exc)) from exc
-    autopilot = bool((movie_director.refresh(sid, eid) or {}).get("autopilot_enabled")) if movie_director.is_movie(sid) else False
     plan_use = nullcontext()
     if conn == "chatgpt_plan":
         _require_loopback(request)
@@ -1885,9 +1888,6 @@ def _movie_autopilot_choice(question: dict) -> tuple[str, int | None] | None:
         "take_review": "use_take",
         "character_sheet_review": "continue_photo_only",
         "missing_character_reference": "continue_without_sheet",
-        "frame_quote": "approve_quote",
-        "take_quote": "approve_quote",
-        "provider_approval": "approve_provider",
         "recovery": "retry",
         "assembly_choice": "rebuild_cut",
     }.get(str(kind))
@@ -1902,12 +1902,57 @@ def _movie_autopilot_choice(question: dict) -> tuple[str, int | None] | None:
     return choice_id, index if isinstance(index, int) else None
 
 
+def _movie_local_frame_source(shot: dict, bible: dict) -> str:
+    """Select a local image source when Autopilot must avoid paid generation."""
+    if jobs._character_refs(shot, bible):
+        return "qwen_2511"
+    if prompts.image_loras(shot, bible, 1.0):
+        return "flux_lora"
+    return "zimage"
+
+
+def _movie_local_video_engine(shot: dict, lip_sync_to_song: bool = False) -> str:
+    """Route dialogue and singing to local InfiniteTalk; use local Wan for other shots."""
+    engine, _, _ = providers.choose_engine(shot, "wan", lip_sync_to_song=lip_sync_to_song)
+    return engine
+
+
+def _movie_autopilot_localize(sid: str, eid: str, episode: dict) -> dict:
+    """Persist local-only take routing before a quote or cloud request can be created."""
+    changes = []
+    paid = jobs.CLOUD_ENGINES | {"openart", "openart_mcp", "higgsfield", "higgsfield_claude"}
+    song_present = bool(jobs.song_file(episode))
+    default_engine = (store.bible(sid).get("style") or {}).get("default_engine") or ""
+    for shot in episode.get("shots") or []:
+        engine = str(shot.get("engine") or default_engine)
+        if engine in paid:
+            local_engine = _movie_local_video_engine(shot, lip_sync_to_song=song_present)
+            changes.append((shot.get("id"), engine, local_engine))
+    if changes:
+        def apply(ep):
+            for shot_id, _, local_engine in changes:
+                shot = store.find_shot(ep, shot_id)
+                if shot:
+                    shot["engine"] = local_engine
+                    shot.pop("video_model", None)
+                    shot.pop("video_mode", None)
+        store.update_episode(sid, eid, apply)
+        for shot_id, old, new in changes:
+            movie_director.chat_event(sid, eid,
+                f"Autopilot switched {shot_id} from paid {old} to local {new}; no generation credits will be used.",
+                event_id=f"autopilot-local-{shot_id}-{new}")
+        episode = store.get_episode(sid, eid) or episode
+    return episode
+
+
 def _advance_movie_workflow(sid: str, eid: str) -> dict | None:
     """Run one safe movie workflow step; auto-accept only outputs that pass existing checks."""
     if not movie_director.is_movie(sid):
         return None
     state = movie_director.refresh(sid, eid)
     episode = store.get_episode(sid, eid) or {}
+    if state and state.get("autopilot_enabled"):
+        episode = _movie_autopilot_localize(sid, eid, episode)
     # The durable pointer can be briefly stale while a worker and a chat/pulse request finish together.
     # Reconcile it against the queue before asking a new question or scheduling another production step.
     live_job = next((item for item in jobs.QUEUE.list()
@@ -1936,6 +1981,11 @@ def _advance_movie_workflow(sid: str, eid: str) -> dict | None:
             director_state["pending_question"] = None
             director_state["updated_at"] = store.now()
         store.update_episode(sid, eid, reconcile)
+        state = movie_director.refresh(sid, eid)
+    if state and state.get("autopilot_enabled") and (state.get("pending_question") or {}).get("kind") in {
+            "frame_quote", "take_quote", "provider_approval"}:
+        # Old paid-provider questions can survive enabling Autopilot. Dismiss them and let local routing continue.
+        store.update_episode(sid, eid, lambda ep: movie_director.dismiss_pending(ep))
         state = movie_director.refresh(sid, eid)
     if not state or state.get("mode") != "run" or state.get("paused") or state.get("active_job") or state.get("pending_question"):
         return state
@@ -1976,6 +2026,8 @@ def _advance_movie_workflow(sid: str, eid: str) -> dict | None:
         if frame:
             shot_id = frame["id"]
             source = jobs._resolve_source(frame, store.bible(sid))
+            if state.get("autopilot_enabled") and (openart_images.is_source(source) or cloud.is_image_source(source)):
+                source = _movie_local_frame_source(frame, store.bible(sid))
             candidates_all = (frame.get("frame") or {}).get("candidates") or []
             cursor = (state.get("frame_review_from") or {}).get(shot_id, 0)
             cursor = max(0, min(cursor if isinstance(cursor, int) else 0, len(candidates_all)))
@@ -2095,6 +2147,15 @@ def _advance_movie_workflow(sid: str, eid: str) -> dict | None:
 
             request_body = {"shot_ids": [shot_id], "takes": 1, "force": True}
             engine = take_shot.get("engine") or (store.bible(sid).get("style") or {}).get("default_engine") or "ltx"
+            if state.get("autopilot_enabled") and (engine in jobs.CLOUD_ENGINES or engine in {"openart", "openart_mcp", "higgsfield", "higgsfield_claude"}):
+                engine = _movie_local_video_engine(take_shot, lip_sync_to_song=bool(jobs.song_file(episode)))
+                def localize_one(ep):
+                    shot = store.find_shot(ep, shot_id)
+                    if shot:
+                        shot["engine"] = engine
+                        shot.pop("video_model", None)
+                        shot.pop("video_mode", None)
+                store.update_episode(sid, eid, localize_one)
             if engine in {"openart", "openart_mcp"}:
                 quote = ep_takes_quote(sid, eid, request_body)
                 _movie_ask_paid(sid, eid, "take_quote", request_body, quote)
@@ -2141,6 +2202,12 @@ def _answer_movie_director(sid: str, eid: str, body: dict) -> dict:
 
 def _answer_movie_director_locked(sid: str, eid: str, body: dict, *, continue_workflow: bool = True) -> dict:
     candidate_index = body.get("candidate_index")
+    current_state = movie_director.refresh(sid, eid) or {}
+    current_question = current_state.get("pending_question") or {}
+    if (current_state.get("autopilot_enabled")
+            and current_question.get("kind") in {"frame_quote", "take_quote", "provider_approval"}
+            and str(body.get("choice_id") or "") in {"approve_quote", "approve_provider"}):
+        raise ValueError("Autopilot is local-only and cannot approve paid generation. The paid request was not started.")
     if str(body.get("choice_id") or "") == "use_best_frame":
         current = movie_director.refresh(sid, eid) or {}
         pending = current.get("pending_question") or {}

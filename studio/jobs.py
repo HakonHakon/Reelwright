@@ -1947,12 +1947,16 @@ def _add_candidates(sid, eid, shot_id, cands):
 
 def job_vision(job, sid, eid, shot_ids, comfy=None, model="", force=False):
     s, c = _ctx()
+    movie_project = (store.get_series(sid) or {}).get("production_type") == "movie"
+    workflow = (store.get_episode(sid, eid) or {}).get("movie_director") or {}
+    if movie_project and workflow.get("autopilot_enabled"):
+        # Autopilot reviews stay on the local Ollama vision model, even if Studio defaults to a cloud connection.
+        model = f"ollama:{s['vision_model']}"
     s = llm.with_choice(s, "vision", model)
     job.say(f"Checking frames with {llm.describe(s, 'vision')}.")
     (comfy or c).free()
     b = store.bible(sid)
     e = store.get_episode(sid, eid)
-    movie_project = (store.get_series(sid) or {}).get("production_type") == "movie"
     job.say("Vision check of new candidates...")
     for sh in e["shots"]:
         if sh["id"] not in shot_ids:

@@ -1719,19 +1719,18 @@ async function tabTakes(el, ctx) {
     $("#render-checked", el).textContent = count ? `Render checked shots (${count})` : "Render checked shots";
     const del = $("#delete-checked", el); del.disabled = !count; del.textContent = count ? `Delete checked (${count})` : "Delete checked";
   };
-  $$("[data-comfy-export]", el).forEach((btn) => btn.onclick = async () => {
+  $$("[data-comfy-export]", el).forEach((btn) => btn.onclick = () => {
     btn.closest("details").open = false;
     const ticked = boxes().filter((b) => b.checked).map((b) => b.dataset.chk);
     const url = `${ctx.base}/comfy_export?all=${btn.dataset.comfyExport}${ticked.length ? `&shots=${encodeURIComponent(ticked.join(","))}` : ""}`;
-    toast("Building the ComfyUI export (about half a minute)...");
-    try {
-      const r = await fetch(url);
-      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || `export failed (${r.status})`);
-      const name = (r.headers.get("content-disposition") || "").match(/filename="?([^";]+)/)?.[1] || "comfyui_export.zip";
-      const link = Object.assign(document.createElement("a"), { href: URL.createObjectURL(await r.blob()), download: name });
-      document.body.append(link); link.click(); link.remove(); setTimeout(() => URL.revokeObjectURL(link.href), 60000);
-      toast("ComfyUI export downloaded. Its README says how to load it.");
-    } catch (err) { toast(String(err.message || err), true); }
+    // Fetch + blob buffers the full archive in JS memory, and blob downloads are unreliable on mobile.
+    // Let the browser download the FileResponse directly from the attachment URL instead.
+    const link = Object.assign(document.createElement("a"), { href: url, download: "comfyui_export.zip" });
+    link.hidden = true;
+    document.body.append(link);
+    toast("Building the ComfyUI export. Check your browser downloads when it is ready.");
+    link.click();
+    link.remove();
   });
   const delMenu = $(".tt-delete", el);
   if (delMenu) delMenu.addEventListener("click", (ev) => { if (ev.target.closest("button")) delMenu.open = false; });

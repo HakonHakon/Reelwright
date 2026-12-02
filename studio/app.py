@@ -609,7 +609,7 @@ async def assistant_create(
 
     s = _s()
     conn, _model = ("", "")
-    selected_ref = model_ref.strip() or llm.ref(s, "planner")
+    selected_ref = "codex" if production_type == "movie" else model_ref.strip() or llm.ref(s, "planner")
     if selected_ref:
         try:
             conn, _model = cloud.resolve_text(s, selected_ref)
@@ -726,7 +726,7 @@ async def assistant_create(
             ep["assistant"] = {"status": "queued", "reference_files": reference_rels,
                                "reference_roles": reference_role_rels, "other_files": other_files,
                                "production_type": production_type,
-                               "model_ref": model_ref.strip(), "video_engine": engine,
+                               "model_ref": selected_ref, "video_engine": engine,
                                "videos": watched, "video_plan": video_plan if watched else ""}
             if music_rel:
                 ep.setdefault("audio_assets", []).append(music_rel)
@@ -738,7 +738,7 @@ async def assistant_create(
             movie_director.start(sid, eid)
         job = jobs.QUEUE.submit("assistant", f"Create project: {title}", jobs.job_assistant_build,
                                 sid=sid, eid=eid,
-                                model_ref=model_ref.strip(), video_engine=engine,
+                                model_ref=selected_ref, video_engine=engine,
                                 video_model=video_model.strip(), loop_music=loop_music_value,
                                 generate_frames=(generate_frames_value and production_type != "movie"),
                                 generate_sheets=(production_type != "movie"))
@@ -1427,11 +1427,8 @@ def director_chat(sid: str, eid: str, request: Request, body: dict = Body(...)):
             return {"in_scope": True, "content": content,
                     "actions": [], "choices": []}
     s = _s()
-    model_ref = str(body.get("model_ref") or "").strip()
+    model_ref = "codex" if movie_director.is_movie(sid) else str(body.get("model_ref") or "").strip()
     autopilot = bool((movie_director.refresh(sid, eid) or {}).get("autopilot_enabled")) if movie_director.is_movie(sid) else False
-    if autopilot:
-        # Autopilot's planning/chat decisions must stay on the local Ollama model too.
-        model_ref = f"ollama:{s['planner_model']}"
     try:
         conn = cloud.resolve_text(s, model_ref)[0] if model_ref else llm.provider(s, "planner")
     except cloud.CloudError as exc:
@@ -2325,7 +2322,7 @@ def _answer_movie_director_locked(sid: str, eid: str, body: dict, *, continue_wo
         if assistant_state.get("status") != "planned" and recovery_kind != "assets":
             engine = assistant_state.get("video_engine") or "wan"
             _submit("assistant", f"Retry feature-film plan {eid}", jobs.job_assistant_build,
-                    sid=sid, eid=eid, model_ref=assistant_state.get("model_ref") or "",
+                    sid=sid, eid=eid, model_ref="codex",
                     video_engine=engine, generate_frames=False, generate_sheets=False)
     elif kind == "assembly_choice" and choice in {"rebuild_cut", "use_existing_cut"}:
         state["assembly_decision"] = "rebuild" if choice == "rebuild_cut" else "existing"

@@ -144,8 +144,8 @@ function paintDirectorProgress(host, ctx, state = ctx.e.movie_director) {
   const p = directorProgress(state, ctx);
   const autopilot = !!state?.autopilot_enabled;
   box.innerHTML = `<div class="dir-progress-top"><b>${esc(p.activity)}</b><span>${esc(p.progress)}</span></div>
-    <div class="dir-progress-controls"><button type="button" class="dir-autopilot ${autopilot ? "on" : ""}" id="dir-autopilot-toggle" aria-pressed="${autopilot}" title="When enabled, the Director makes production decisions, retries, and approves paid provider quotes automatically.">${autopilot ? "Autopilot on" : "Autopilot off"}</button>
-      <span>When on, the Director decides and continues automatically, including paid generations.</span></div>
+    <div class="dir-progress-controls"><button type="button" class="dir-autopilot ${autopilot ? "on" : ""}" id="dir-autopilot-toggle" aria-pressed="${autopilot}" title="When enabled, the Director uses local models only and never spends generation credits.">${autopilot ? "Autopilot on · local only" : "Autopilot off"}</button>
+      <span>When on, the Director decides and continues automatically using local models only. It never spends generation credits.</span></div>
     <div class="dir-progress-track" role="progressbar" aria-label="Feature film production" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${p.pct}"><i style="width:${p.pct}%"></i></div>`;
   box.classList.toggle("attention", !!state?.pending_question || !!state?.recovery);
   const toggle = $("#dir-autopilot-toggle", box);
@@ -196,7 +196,7 @@ async function paintDirector(host, ctx, workflow = ctx.e.movie_director, supplie
   };
   const thread = messages.map((m) => m.role === "user" ? `<div class="dir-msg user"><p>${esc(m.content).replace(/\n/g, "<br>")}</p></div>` : reply(m)).join("");
   host.innerHTML = `<aside class="director-sheet" role="dialog" aria-label="Director" aria-modal="false">
-    <header class="dir-head"><div><h2>Director</h2><p>${ctx.d.series.production_type === "movie" ? "Directs the whole film from this chat: plans, generates, and checks each shot. Turn on Autopilot to let it decide and continue, including paid generations." : "Proposes changes to this episode. Nothing changes until you apply it, and it never spends credits."}</p></div>
+    <header class="dir-head"><div><h2>Director</h2><p>${ctx.d.series.production_type === "movie" ? "Directs the whole film from this chat: plans, generates, and checks each shot. Autopilot can make decisions and continue with local models only, without spending generation credits." : "Proposes changes to this episode. Nothing changes until you apply it, and it never spends credits."}</p></div>
       ${messages.length ? `<button type="button" class="link" id="dir-clear">Clear</button>` : ""}
       ${document.body.classList.contains("movie-director-mode") ? `<a class="btn" href="#/s/${ctx.sid}/e/${ctx.eid}/frames">Production tools</a>` : `<button type="button" class="icon-btn" id="dir-close" aria-label="Close the Director">${ic("x")}</button>`}</header>
     ${ctx.d.series.production_type === "movie" ? `<section class="dir-progress" id="dir-progress" aria-live="polite"></section>` : ""}

@@ -19,7 +19,7 @@ from fastapi.responses import FileResponse, HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
 from PIL import Image
 
-from . import shot_craft
+from . import character_library, shot_craft
 from . import comfy as comfy_mod
 from . import movie_director
 from . import assistant, beats, director, elements, blocking, expressions, motion_library, chatgpt_plan, claude_bridge, cloud, dialogue, elevenlabs, higgsfield, jobs, llm, media, planner, prompts, store, providers, timeline, voices, openart, openart_mcp, openart_images
@@ -1033,9 +1033,109 @@ def char_create(sid: str, body: dict = Body(...)):
     return c
 
 
+TRAINED_EDITABLE = {"voice", "frame_source", "elevenlabs_voice", "never_change"}
+
+
+# ── character library ───────────────────────────────────────────────────
+
+def _library_error(exc):
+    raise HTTPException(409 if "trained" in str(exc) else 400, str(exc)) from exc
+
+
+@app.get("/api/character_library")
+def library_list():
+    return [{**e, "projects": [f"{sid}/{c['id']}" for sid, c in character_library.linked(e["id"])]}
+            for e in character_library.list_entries()]
+
+
+@app.get("/api/character_library/{lid}")
+def library_get(lid: str):
+    return character_library.get(lid) or _404("library character")
+
+
+@app.post("/api/character_library")
+def library_create(body: dict = Body(...)):
+    """Save a project character to the library ({"from": {"sid", "cid"}}) or make a new one ({name, appearance...})."""
+    try:
+        src = body.get("from") or {}
+        if src:
+            return character_library.save_from_project(str(src.get("sid")), str(src.get("cid")), body.get("name") or "")
+        return character_library.create({k: v for k, v in body.items() if k != "trained"}, trained=False)
+    except character_library.LibraryError as exc:
+        _library_error(exc)
+
+
+@app.put("/api/character_library/{lid}")
+def library_put(lid: str, body: dict = Body(...)):
+    try:
+        return character_library.update_user(lid, body)
+    except character_library.LibraryError as exc:
+        _library_error(exc)
+
+
+@app.delete("/api/character_library/{lid}")
+def library_delete(lid: str):
+    try:
+        character_library.delete(lid)
+    except character_library.LibraryError as exc:
+        _library_error(exc)
+    return {"ok": True}
+
+
+@app.post("/api/character_library/{lid}/fill")
+def library_fill(lid: str):
+    """The Director's fill step: a missing appearance is written from the front photo by the vision model."""
+    try:
+        return _library_fill(lid)
+    except character_library.LibraryError as exc:
+        _library_error(exc)
+
+
+def _library_fill(lid: str, force: bool = False) -> dict:
+    entry = character_library.get(lid) or _404("library character")
+    if force and entry.get("refs"):
+        entry["appearance"] = ""
+        character_library._save(entry, bump=False)
+    if (entry.get("appearance") or "").strip() or not entry.get("refs"):
+        return entry
+    views = entry.get("ref_views") or {}
+    photo = next((r for r in entry["refs"] if views.get(r) in ("front", "photo")), entry["refs"][0])
+    schema = {"type": "object", "properties": {"appearance": {"type": "string"}}, "required": ["appearance"]}
+    out = llm.chat(_s(), "vision", "You describe visual references accurately.",
+                   "Describe this person's stable visible identity for a production bible in one or two sentences "
+                   "that start with 'A woman' or 'A man' (or the right noun): age range, face shape, eyes, hair "
+                   "(colour including roots or highlights, length, usual style, fringe), skin tone, build, "
+                   "distinguishing marks such as freckles or moles. Write it as a description, not as a photo caption "
+                   "('The individual appears...'). No clothing, no jewellery, no background, no personality.", schema,
+                   images=[store.abs_media(photo)], temperature=0.2)
+    text = shot_craft.clean(str(out.get("appearance") or ""))
+    text = " ".join(x for x in re.split(r"(?<=[.!?])\s+", text) if x and not prompts._CLOTHES_SENTENCE.search(x))
+    return character_library.director_update(lid, {"appearance": text.strip()})
+
+
+@app.post("/api/s/{sid}/characters/from_library")
+def char_from_library(sid: str, body: dict = Body(...)):
+    store.get_series(sid) or _404("series")
+    lid = str(body.get("library_id") or "")
+    try:
+        entry = character_library.get(lid) or _404("library character")
+        if entry.get("missing") and "appearance" in entry["missing"]:
+            _library_fill(lid)
+        return character_library.add_to_project(sid, lid)
+    except character_library.LibraryError as exc:
+        _library_error(exc)
+
+
 @app.put("/api/s/{sid}/characters/{cid}")
 def char_put(sid: str, cid: str, body: dict = Body(...)):
     cur = store.get_character(sid, cid) or _404("character")
+    if (cur.get("library") or {}).get("trained"):
+        # A trained library character: its identity comes from training; the Director fills and updates the rest.
+        changed = [k for k, v in body.items() if k not in TRAINED_EDITABLE and k not in ("id", "version", "draft")
+                   and v != cur.get(k)]
+        if changed:
+            raise HTTPException(409, f"{cur.get('name')} is a trained library character and cannot be edited "
+                                     f"({', '.join(sorted(changed))}). Ask the Director for outfits or notes.")
     _guard(lambda: elements.guard_identity("character", cur, body))
     keep = {k: cur.get(k) for k in ("id", "refs", "sheet", "version")}
     merged = {**cur, **body, **keep, "draft": False}

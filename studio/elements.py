@@ -162,6 +162,8 @@ def _get(sid: str, kind: str, element_id: str) -> dict:
 
 def set_locked(sid: str, kind: str, element_id: str, locked: bool) -> dict:
     entity = _get(sid, kind, element_id)
+    if not locked and (entity.get("library") or {}).get("trained"):
+        raise Locked(f"{entity.get('name')} is a trained library character and stays locked.")
     entity["locked"] = bool(locked)
     if locked:
         entity["draft"] = False            # locking is the review: a locked element is no longer a planner draft

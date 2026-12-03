@@ -13,6 +13,7 @@ import re
 import time
 import uuid
 
+from . import character_library
 from . import cloud, elements, jobs, llm, motion_library, planner, providers, settings as settings_mod, store
 
 MAX_HISTORY = 40
@@ -20,7 +21,7 @@ MAX_REPLY = 2000
 MAX_ACTIONS = 30
 
 ACTION_TYPES = ["edit_shot", "delete_shot", "split_shot", "replan_scene", "edit_character", "edit_location",
-                "lock_element", "unlock_element"]
+                "add_library_character", "lock_element", "unlock_element"]
 SHOT_FIELDS = ["action", "camera", "framing", "duration_s", "frame_source", "engine", "video_model", "video_mode", "location_id",
                "time_of_day", "light", "characters", "image_prompt_extra", "motion_prompt_extra", "sound", "notes", "start_mode",
                "sings", "voiceover", "motion_preset", "expression"]
@@ -99,6 +100,12 @@ def system_prompt(autopilot: bool = False) -> str:
         "character's face in that shot's frame and take (strength subtle, clear or intense; an empty expression clears "
         "it). Expressions: " + ", ".join(expressions_keys()) + ". Use it whenever the story beat needs a readable "
         "emotion (grief, joy, shock); prefer intense for big turns.\n"
+        "- Character library (character_library in PROJECT): characters kept across projects. A trained one has its "
+        "own image/video models and is the most faithful way to show that person: when the story needs that person, "
+        "propose add_library_character with its id instead of inventing a new character. A trained character's name, "
+        "photos, trigger words and models are fixed; you may still set its outfits ('outfit:<key>'), default_outfit, "
+        "acting_notes, or fill an empty appearance with edit_character; those changes go to the library and every "
+        "project using it.\n"
         "- Motion library (motion_library in PROJECT): reusable movement clips (walks, talking gestures, sitting, turns, "
         "waves, dances...). Set a shot's motion_preset to a clip id when the shot's body movement should follow it; "
         "the shot then renders with Wan 2.2 Animate, its first frame performing that movement. Match the clip's people "
@@ -246,6 +253,10 @@ def context(sid: str, eid: str) -> str:
         "characters": [char(c) for c in b["characters"].values()],
         "locations": [loc(l) for l in b["locations"].values()],
         "motion_library": motion_library.brief(),
+        "character_library": [{"id": e["id"], "name": e["name"], "trained": character_library.is_trained(e),
+                               "appearance": (e.get("appearance") or "")[:200], "missing": e.get("missing") or [],
+                               "outfits": list((e.get("outfits") or {}).keys())}
+                              for e in character_library.list_entries()],
         "scenes": [{"id": sc.get("id"), "location": sc.get("location_id"), "summary": (sc.get("summary") or "")[:240]}
                    for sc in e.get("scenes") or []],
         "shots": [shot(sh) for sh in sorted(e.get("shots") or [], key=lambda x: x.get("order", 0))],
@@ -381,11 +392,27 @@ def check(sid: str, eid: str, action: dict) -> str:
         if field == "default_outfit" and value.strip() not in (c.get("outfits") or {}):
             raise Invalid(f"{c['name']} has no outfit {value.strip()!r}")
         proposed = _character_change(c, field, value)
+        if (c.get("library") or {}).get("trained"):
+            # A trained library character: the Director fills and updates outfits, notes and a missing appearance
+            # in the library (every project using it follows); its trained identity stays.
+            base = "outfits" if field.startswith("outfit:") else field
+            if base not in character_library.DIRECTOR_FIELDS:
+                raise Invalid(f"{c['name']} is a trained library character; its {field} comes from training")
+            if base == "appearance" and (c.get("appearance") or "").strip():
+                raise Invalid(f"{c['name']}'s appearance comes from training and is already filled")
+            return f"Update {c['name']}'s {field} in the character library"
         try:
             elements.guard_identity("character", c, proposed)
         except elements.Locked as exc:
             raise Invalid(str(exc)) from None
         return f"Change {c['name']}'s {field}"
+    if kind == "add_library_character":
+        entry = character_library.get(target)
+        if not entry:
+            raise Invalid(f"no library character {target}")
+        if any((c.get("library") or {}).get("id") == target for c in store.list_characters(sid)):
+            return f"Refresh {entry['name']} from the character library"
+        return f"Add {entry['name']} from the character library" + (" (trained, locked)" if character_library.is_trained(entry) else "")
     if kind == "edit_location":
         loc = store.get_location(sid, target)
         if not loc:
@@ -530,7 +557,12 @@ def apply(sid: str, eid: str, proposal_id: str, submit_replan=None) -> dict:
         result["job"] = submit_replan(target)
     elif kind == "edit_character":
         c = store.get_character(sid, target)
-        store.save_character(sid, {**c, **_character_change(c, field, value), "draft": False}, bump=True)
+        if (c.get("library") or {}).get("trained"):
+            character_library.director_update(c["library"]["id"], _character_change(c, field, value))
+        else:
+            store.save_character(sid, {**c, **_character_change(c, field, value), "draft": False}, bump=True)
+    elif kind == "add_library_character":
+        result["character"] = character_library.add_to_project(sid, target)["id"]
     elif kind == "edit_location":
         loc = store.get_location(sid, target)
         store.save_location(sid, {**loc, field: value.strip(), "draft": False}, bump=True)

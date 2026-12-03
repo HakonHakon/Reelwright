@@ -161,7 +161,10 @@ def flux2_klein_image(s: dict, prompt: str, seed: int, width: int, height: int, 
 
 
 def zimage_image(s: dict, prompt: str, seed: int, width: int, height: int, batch: int = 1,
-                 prefix: str = "studio/frame", init_image: str | None = None, denoise: float = 1.0) -> dict:
+                 prefix: str = "studio/frame", init_image: str | None = None, denoise: float = 1.0,
+                 loras: list[dict] | None = None) -> dict:
+    """Z-Image Turbo text-to-image; `loras` are character LoRAs trained on Z-Image (model_family "zimage"),
+    chained on the model in order, e.g. a library character's identity."""
     z = s["zimage"]
     wf = {
         "1": {"class_type": "UNETLoader", "inputs": {"unet_name": z["unet"], "weight_dtype": "default"}},
@@ -169,8 +172,14 @@ def zimage_image(s: dict, prompt: str, seed: int, width: int, height: int, batch
         "3": {"class_type": "VAELoader", "inputs": {"vae_name": z["vae"]}},
         "4": {"class_type": "CLIPTextEncode", "inputs": {"text": prompt, "clip": ["2", 0]}},
         "6": {"class_type": "ConditioningZeroOut", "inputs": {"conditioning": ["4", 0]}},
-        "11": {"class_type": "ModelSamplingAuraFlow", "inputs": {"shift": float(z["shift"]), "model": ["1", 0]}},
     }
+    model = ["1", 0]
+    for i, lora in enumerate(loras or []):
+        node = f"30{i}"
+        wf[node] = {"class_type": "LoraLoaderModelOnly",
+                    "inputs": {"lora_name": lora["name"], "strength_model": float(lora.get("strength", 1.0)), "model": model}}
+        model = [node, 0]
+    wf["11"] = {"class_type": "ModelSamplingAuraFlow", "inputs": {"shift": float(z["shift"]), "model": model}}
     latent = _latent(wf, s, "3", width, height, batch, init_image, use_sd3_latent=True)
     wf["8"] = {"class_type": "KSampler", "inputs": {
         "seed": int(seed), "steps": int(z["steps"]), "cfg": 1.0, "sampler_name": "res_multistep",

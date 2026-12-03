@@ -267,7 +267,7 @@ function renderNav() {
     const on = location.hash.replace(/\/(story|shots|frames|animatic|takes|cut)$/, "") === href.replace(/\/(story|shots|frames|animatic|takes|cut)$/, "");
     return `<a class="nav-item ${sub || ""} ${on ? "on" : ""}" href="${href}" ${on ? 'aria-current="page"' : ""} data-i="${esc(label.trim().charAt(0).toUpperCase())}" title="${esc(label)}"><span class="lbl">${esc(label)}</span>${extra}</a>`;
   };
-  let html = item("#/", "folder", "Projects", "", "top") + item("#/assistant", "clapper", "AI assistant", "", "top");
+  let html = item("#/", "folder", "Projects", "", "top") + item("#/assistant", "clapper", "AI assistant", "", "top") + item("#/library", "folder", "Character library", "", "top");
   if (d) {
     const chars = Object.values(d.bible.characters), locs = Object.values(d.bible.locations);
     html += `<div class="nav-sec">${esc(d.series.name)}</div>` +
@@ -530,6 +530,7 @@ async function route() {
     if (!parts.length) return await viewHome(view);
     if (parts[0] === "assistant") return await viewAssistant(view);
     if (parts[0] === "models") return await viewModels(view);
+    if (parts[0] === "library") return await viewLibrary(view);
     if (parts[0] === "ai") return await viewAI(view);
     if (parts[0] === "settings") return await viewSettings(view);
     if (parts[0] === "s") {
@@ -641,9 +642,10 @@ async function viewSeries(view, sid) {
     <div class="section-head"><h2>${isMovie ? "Feature film" : "Episodes"}</h2></div>
     ${d.episodes.length ? `<div class="eplist">${d.episodes.map((e, k) => `<a class="eprow" href="#/s/${sid}/e/${e.id}/${isMovie ? "director" : "story"}"><span class="n">${isMovie ? "FILM" : `EP ${String(k + 1).padStart(2, "0")}`}</span><span class="t">${esc(e.title)}</span><span class="muted small">${pl(e.shots, "shot")}</span>${isMovie ? "" : `<button type="button" class="link ep-clone" data-clone="${esc(e.id)}" data-title="${esc(e.title)}">Clone</button>`}</a>`).join("")}</div>` : `<div class="empty"><b>${isMovie ? "No film plan yet" : "No episodes yet"}</b>${isMovie ? "Create the feature film plan from Assistant." : "Name one below to start writing."}</div>`}
     ${isMovie ? "" : addCard("new-ep", "Episode title", "add-ep", "New episode", true)}
-    <div class="section-head"><h2>Characters</h2></div>
-    <div class="prints">${chars.map((c) => printFig(charThumb(c), c.name, `#/s/${sid}/c/${c.id}`, `${c.draft ? "draft, " : ""}${c.image_lora?.name ? "LoRA" : "no LoRA"}, ${pl((c.refs || []).length, "photo")}`)).join("")}</div>
+    <div class="section-head"><h2>Characters</h2><a class="small" href="#/library">Character library</a></div>
+    <div class="prints">${chars.map((c) => printFig(charThumb(c), c.name, `#/s/${sid}/c/${c.id}`, `${c.library?.trained ? "trained · " : c.library ? "library · " : ""}${c.draft ? "draft, " : ""}${c.image_lora?.name ? "LoRA" : "no LoRA"}, ${pl((c.refs || []).length, "photo")}`)).join("")}</div>
     ${addCard("new-char", "Character name", "add-char", "Add character")}
+    <div id="lib-add" class="row small" style="margin:6px 0 14px"></div>
     <div class="section-head"><h2>Locations</h2></div>
     <div class="prints wide">${locs.map((l) => printFig(locThumb(l), l.name, `#/s/${sid}/l/${l.id}`, `${l.draft ? "draft, " : ""}${Object.keys(l.variants || {}).join(", ") || "no variants"}`)).join("")}</div>
     ${addCard("new-loc", "Location name", "add-loc", "Add location")}`;
@@ -664,6 +666,21 @@ async function viewSeries(view, sid) {
   const addLoc = async () => { const l = await POST(`/api/s/${sid}/locations`, { name: $("#new-loc").value || "New location" }); location.hash = `#/s/${sid}/l/${l.id}`; };
   if (!isMovie) $("#add-ep").onclick = addEp;
   $("#add-char").onclick = addChar; $("#add-loc").onclick = addLoc;
+  // Characters kept in the library (trained ones come with their own models) can join this project.
+  GET("/api/character_library").then((lib) => {
+    const box = $("#lib-add"); if (!box) return;
+    const here = new Set(chars.map((c) => c.library?.id).filter(Boolean));
+    const avail = lib.filter((e) => !here.has(e.id));
+    if (!avail.length) { box.innerHTML = lib.length ? `<span class="muted">Every library character is in this project.</span>` : ""; return; }
+    box.innerHTML = `<span class="muted">From the character library:</span> ` + avail.map((e) =>
+      `<button data-libadd="${esc(e.id)}" title="${esc(e.appearance || "")}">${e.refs?.[0] ? `<img src="${media(e.refs[0])}" alt="" style="height:22px;width:22px;border-radius:50%;object-fit:cover;vertical-align:middle;margin-right:4px">` : ""}Add ${esc(e.name)}${e.library?.trained ? " · trained" : ""}</button>`).join(" ");
+    box.onclick = async (ev) => {
+      const b = ev.target.closest("[data-libadd]"); if (!b) return;
+      b.disabled = true;
+      try { const c = await POST(`/api/s/${sid}/characters/from_library`, { library_id: b.dataset.libadd }); delete App.sd[sid]; toast(`${c.name} added from the library.`); location.hash = `#/s/${sid}/c/${c.id}`; }
+      catch (err) { b.disabled = false; toast(String(err.message || err), true); }
+    };
+  }).catch(() => {});
   if (!isMovie) $("#shotparser-import").onclick = async () => {
     const file = $("#shotparser-video").files?.[0];
     if (!file) return toast("Choose a video first.", true);
@@ -759,6 +776,62 @@ function refView(c, rel) {
   return (c.ref_views || {})[rel] || ((c.sheet || []).find((x) => x.file === rel) || {}).view || "photo";
 }
 
+async function viewLibrary(view) {
+  crumbs([["Character library", null]]);
+  const [lib, series] = await Promise.all([GET("/api/character_library"), GET("/api/series")]);
+  const projects = (Array.isArray(series) ? series : series.series || []).map((s) => ({ id: s.id, name: s.name }));
+  const card = (e) => {
+    const trained = !!e.library?.trained;
+    const models = [e.image_lora?.name && `image: ${esc(e.image_lora.name.split("/").pop())} (${esc(e.image_lora.model_family || "")}, “${esc(e.trigger || "")}”)`,
+                    e.video_lora?.name && `video: ${esc(e.video_lora.name)} (“${esc(e.video_lora.trigger || "")}”)`].filter(Boolean);
+    return `<article class="card lib-card" data-lib="${esc(e.id)}">
+      <div class="row" style="align-items:flex-start;gap:12px">
+        <div class="row" style="gap:4px;flex-wrap:wrap;max-width:260px">${(e.refs || []).slice(0, 4).map((r) => `<img src="${media(r)}" data-zoom="${media(r)}" alt="${esc(e.name)} reference" style="height:84px;border-radius:6px">`).join("")}</div>
+        <div class="grow">
+          <h3 style="margin:0">${esc(e.name)} <span class="chip ${trained ? "accent" : ""}">${trained ? "trained · read-only" : "your character"}</span> <span class="chip">v${e.library?.version || 1}</span></h3>
+          ${(e.missing || []).length ? `<p class="chip warn">missing: ${esc(e.missing.join(", "))}</p>` : ""}
+          ${trained ? `<p class="small">${esc(e.appearance || "")}</p>
+            <p class="muted small">${models.join("<br>") || "no models"}</p>
+            <p class="muted small">Outfits: ${esc(Object.entries(e.outfits || {}).map(([k, v]) => `${k}: ${v}`).join(" · ") || "none")}</p>`
+          : `<label class="small">Name</label><input data-f="name" value="${esc(e.name)}">
+            <label class="small">Appearance</label><textarea data-f="appearance" rows="2">${esc(e.appearance || "")}</textarea>
+            <label class="small">Outfits — one per line, “name: description”</label><textarea data-f="outfits" rows="2">${esc(kvToText(e.outfits || {}))}</textarea>
+            <label class="small">Acting notes</label><input data-f="acting_notes" value="${esc(e.acting_notes || "")}">
+            <p class="muted small">${models.join("<br>")}</p>`}
+          <p class="muted small">Used in: ${(e.projects || []).map((p) => esc(p.split("/")[0])).join(", ") || "no project yet"}</p>
+          <div class="row small">
+            <select data-libproject aria-label="Project to add ${esc(e.name)} to"><option value="">Add to project…</option>${projects.map((p) => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join("")}</select>
+            ${(e.missing || []).includes("appearance") ? `<button data-libfill="${esc(e.id)}">Fill appearance from photo</button>` : ""}
+            ${trained ? "" : `<button class="primary" data-libsave="${esc(e.id)}">Save</button><button class="danger" data-libdel="${esc(e.id)}">Delete</button>`}
+          </div>
+        </div>
+      </div></article>`;
+  };
+  view.innerHTML = `<div class="page-head"><div><h1>Character library</h1>
+      <p class="sub">Characters kept across projects. Trained characters bring their own image and video models; their identity is read-only and the Director keeps outfits and notes current. Save any project character here from its page.</p></div></div>
+    ${lib.length ? lib.map(card).join("") : `<div class="empty"><b>No library characters yet</b>Open a character in a project and choose “Save to character library”.</div>`}`;
+  view.onchange = async (ev) => {
+    const sel = ev.target.closest("[data-libproject]"); if (!sel || !sel.value) return;
+    const lid = sel.closest("[data-lib]").dataset.lib;
+    try { const c = await POST(`/api/s/${sel.value}/characters/from_library`, { library_id: lid }); delete App.sd[sel.value]; toast(`${c.name} added to the project.`); location.hash = `#/s/${sel.value}/c/${c.id}`; }
+    catch (err) { sel.value = ""; toast(String(err.message || err), true); }
+  };
+  view.onclick = async (ev) => {
+    const b = ev.target.closest("[data-libsave],[data-libdel],[data-libfill]"); if (!b) return;
+    const box = b.closest("[data-lib]"), lid = box.dataset.lib;
+    try {
+      if (b.dataset.libfill) { b.disabled = true; await POST(`/api/character_library/${lid}/fill`); toast("Appearance filled from the photo."); }
+      else if (b.dataset.libdel) { if (!(await ask("Delete this library character? Projects keep their copies.", "Delete", true))) return; await api("DELETE", `/api/character_library/${lid}`); toast("Deleted."); }
+      else {
+        const v = (f) => box.querySelector(`[data-f="${f}"]`).value;
+        await PUT(`/api/character_library/${lid}`, { name: v("name"), appearance: v("appearance"), outfits: textToKv(v("outfits")), acting_notes: v("acting_notes") });
+        toast("Saved; projects using it are updated.");
+      }
+      route();
+    } catch (err) { b.disabled = false; toast(String(err.message || err), true); }
+  };
+}
+
 async function viewCharacter(view, sid, cid) {
   const d = await getSeries(sid);
   const c = d.bible.characters[cid];
@@ -767,7 +840,9 @@ async function viewCharacter(view, sid, cid) {
   view.innerHTML = `
     <div class="page-head">${charThumb(c) ? `<img class="thumb square" src="${charThumb(c)}" data-zoom="${charThumb(c)}" style="width:72px;height:72px;border-radius:50%">` : ""}
       <div><h1>${esc(c.name)}</h1><div class="row sub"><span class="chip">v${c.version}</span><span class="chip ${c.image_lora?.name ? "accent" : ""}">${c.image_lora?.name ? "LoRA set" : "no LoRA"}</span><span class="chip">${(c.refs || []).length} reference photos</span>${lockChip("character", c)}</div></div></div>
-    ${c.locked ? `<div class="notice">Locked: its photos, appearance and outfits are this character's approved identity. Unlock to change them.</div>` : ""}
+    ${c.library?.trained ? `<div class="notice">Trained library character: its photos, trigger words and models come from its training and cannot be edited here. The Director keeps its outfits and notes up to date in the <a href="#/library">character library</a>; every project using it follows.</div>`
+      : c.locked ? `<div class="notice">Locked: its photos, appearance and outfits are this character's approved identity. Unlock to change them.</div>` : ""}
+    ${c.library ? "" : `<div class="row small" style="margin:6px 0"><button id="to-library" title="Keep this character for other projects">Save to character library</button></div>`}
     ${c.draft ? `<div class="notice">Drafted from the story - review the description, pick a LoRA, then save.</div>` : ""}
     <div class="card form-grid">
       <h3 class="form-sec full">Identity</h3>
@@ -785,6 +860,7 @@ async function viewCharacter(view, sid, cid) {
       <div><label>Image LoRA base (must match training)</label><select id="f-ilora-family">
         <option value="flux1" ${(c.image_lora?.model_family || "flux1") === "flux1" ? "selected" : ""}>FLUX.1</option>
         <option value="flux2_klein" ${c.image_lora?.model_family === "flux2_klein" ? "selected" : ""}>FLUX.2 Klein Base 4B</option>
+        <option value="zimage" ${c.image_lora?.model_family === "zimage" ? "selected" : ""}>Z-Image (runs on Z-Image Turbo)</option>
       </select></div>
       <div><label>Video LoRA (Wan 2.2, optional)</label>${loraSelect("f-vlora", c.video_lora?.name)}</div>
       <div><label>Video LoRA strength</label><input id="f-vlora-s" type="number" step="0.05" value="${c.video_lora?.strength ?? 0.8}"></div>
@@ -852,6 +928,21 @@ async function viewCharacter(view, sid, cid) {
     activeImageLoraPreset = preset;
   });
   $("#save").onclick = async () => { await PUT(`/api/s/${sid}/characters/${cid}`, collect()); toast("Saved. Shots using this character are now marked stale."); route(); };
+  if (c.library?.trained) {
+    // Read-only identity: only the voice settings stay editable (they are per project); the rest is the library's.
+    $$(".card.form-grid input, .card.form-grid textarea, .card.form-grid select", view)
+      .forEach((el) => { if (!["f-wpm", "f-voice"].includes(el.id)) el.disabled = true; });
+    $("#save").textContent = "Save voice";
+    $("#save").onclick = async () => {
+      await PUT(`/api/s/${sid}/characters/${cid}`, { voice: { ...(c.voice || {}), wpm: +$("#f-wpm").value || 140, description: $("#f-voice").value } });
+      toast("Voice saved."); route();
+    };
+  }
+  const toLib = $("#to-library");
+  if (toLib) toLib.onclick = async () => {
+    try { const e = await POST("/api/character_library", { from: { sid, cid } }); delete App.sd[sid]; toast(`${e.name} saved to the character library.`); route(); }
+    catch (err) { toast(String(err.message || err), true); }
+  };
   $("#del").onclick = async () => { if (await ask(`Delete ${c.name}? Files are kept in a .deleted folder.`, "Delete", true)) { await api("DELETE", `/api/s/${sid}/characters/${cid}`); location.hash = `#/s/${sid}`; } };
   $("#sheet-qwen").onclick = () => startJob(`/api/s/${sid}/characters/${cid}/sheet`, { source: "qwen_refs" });
   $("#sheet-flux").onclick = () => startJob(`/api/s/${sid}/characters/${cid}/sheet`, { source: "flux_lora" });

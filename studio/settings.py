@@ -56,6 +56,10 @@ DEFAULTS = {
         "guidance": 1.0,
     },
     "image_lora_presets": {
+        "character_library/maryam_hknbln_zimage_v2.safetensors": {
+            "trigger": "hknbln woman",
+            "model_family": "zimage",
+        },
         "maryam_movie_actor_v1.safetensors": {
             "trigger": "mrvxwoman",
             "model_family": "flux2_klein",

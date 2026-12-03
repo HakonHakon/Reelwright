@@ -1,0 +1,103 @@
+"""Character library: trained characters are read-only, projects get locked copies that follow the library, the
+Director fills and updates them, and the user's own library characters stay editable."""
+import pytest
+from fastapi.testclient import TestClient
+from PIL import Image
+
+from studio import character_library as lib, director, elements, planner, settings, store, workflows
+from studio.app import app
+
+
+@pytest.fixture
+def world(tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "DATA_ROOT", str(tmp_path))
+    monkeypatch.setattr(settings, "SETTINGS_PATH", str(tmp_path / "settings.json"))
+    photo = tmp_path / "front.jpg"
+    Image.new("RGB", (64, 64), "tan").save(photo)
+    entry = lib.create({"id": "maryam", "name": "Maryam", "trigger": "hknbln woman", "appearance": "A woman, 30.",
+                        "outfits": {"default": "olive top"},
+                        "image_lora": {"name": "character_library/m.safetensors", "strength": 1.0, "model_family": "zimage"},
+                        "video_lora": {"name": "m_wan.safetensors", "strength": 1.0, "trigger": "m4ry4m"},
+                        "ref_views": {str(photo): "front"}}, trained=True, ref_files=[str(photo)])
+    sid = store.create_series("Film")["id"]
+    eid = store.create_episode(sid, "One")["id"]
+    return sid, eid, entry, TestClient(app, client=("127.0.0.1", 43210))
+
+
+def test_a_trained_character_joins_a_project_locked_with_its_models(world):
+    sid, eid, entry, client = world
+    assert entry["refs"] == ["character_library/maryam/refs/front.jpg"] and entry["missing"] == []
+    c = client.post(f"/api/s/{sid}/characters/from_library", json={"library_id": "maryam"}).json()
+    assert c["locked"] and c["library"] == {"id": "maryam", "version": 1, "trained": True}
+    assert c["image_lora"]["model_family"] == "zimage" and c["trigger"] == "hknbln woman"
+    assert c["refs"][0].startswith(f"series/{sid}/bible/characters/maryam/refs/library/")
+    assert c["ref_views"] == {c["refs"][0]: "front"}
+    edit = client.put(f"/api/s/{sid}/characters/maryam", json={"appearance": "someone else"})
+    assert edit.status_code == 409 and "trained library character" in edit.json()["detail"]
+    assert client.put(f"/api/s/{sid}/characters/maryam", json={"voice": {"wpm": 150}}).status_code == 200
+    with pytest.raises(elements.Locked):
+        elements.set_locked(sid, "character", "maryam", False)
+    assert client.put("/api/character_library/maryam", json={"name": "X"}).status_code == 409
+    assert client.delete("/api/character_library/maryam").status_code == 409
+
+
+def test_the_director_updates_a_trained_character_everywhere(world, monkeypatch):
+    sid, eid, entry, client = world
+    lib.add_to_project(sid, "maryam")
+    other = store.create_series("Second")["id"]
+    lib.add_to_project(other, "maryam")
+    monkeypatch.setattr(director.llm, "chat", lambda *a, **k: {"in_scope": True, "reply": "ok", "actions": [
+        {"type": "edit_character", "target": "maryam", "field": "outfit:robe", "value": "long cream robe", "reason": "r"},
+        {"type": "edit_character", "target": "maryam", "field": "trigger", "value": "other", "reason": "r"}]})
+    turn = director.chat({}, sid, eid, "she wears a robe")
+    assert [a["status"] for a in turn["actions"]] == ["proposed", "invalid"]          # trigger comes from training
+    director.apply(sid, eid, turn["actions"][0]["id"])
+    assert lib.get("maryam")["outfits"] == {"default": "olive top", "robe": "long cream robe"}
+    for s in (sid, other):
+        c = store.get_character(s, "maryam")
+        assert c["outfits"]["robe"] == "long cream robe" and c["library"]["version"] == lib.get("maryam")["library"]["version"]
+    with pytest.raises(lib.LibraryError):
+        lib.director_update("maryam", {"image_lora": {}})
+    assert lib.director_update("maryam", {"appearance": "new text"})["appearance"] == "A woman, 30."   # filled once
+
+
+def test_the_director_can_cast_a_library_character(world, monkeypatch):
+    sid, eid, entry, client = world
+    monkeypatch.setattr(director.llm, "chat", lambda *a, **k: {"in_scope": True, "reply": "ok", "actions": [
+        {"type": "add_library_character", "target": "maryam", "field": "", "value": "", "reason": "she plays Nora"}]})
+    turn = director.chat({}, sid, eid, "use Maryam")
+    assert turn["actions"][0]["summary"] == "Add Maryam from the character library (trained, locked)"
+    director.apply(sid, eid, turn["actions"][0]["id"])
+    assert store.get_character(sid, "maryam")["library"]["trained"]
+
+
+def test_your_own_library_characters_stay_editable(world):
+    sid, eid, entry, client = world
+    store.save_character(sid, store.new_character("Hakon", appearance="A man with glasses."), bump=False)
+    saved = client.post("/api/character_library", json={"from": {"sid": sid, "cid": "hakon"}}).json()
+    assert saved["library"]["trained"] is False and store.get_character(sid, "hakon")["library"]["id"] == saved["id"]
+    out = client.put(f"/api/character_library/{saved['id']}", json={"appearance": "A man with round glasses."}).json()
+    assert out["appearance"] == "A man with round glasses."
+    assert store.get_character(sid, "hakon")["appearance"] == "A man with round glasses."      # project follows
+    assert client.delete(f"/api/character_library/{saved['id']}").status_code == 200
+
+
+def test_z_image_draws_with_the_character_lora():
+    s = settings.load()
+    wf = workflows.zimage_image(s, "hknbln woman", 1, 768, 1024, loras=[{"name": "character_library/m.safetensors", "strength": 0.9}])
+    lora = next(n for n in wf.values() if n["class_type"] == "LoraLoaderModelOnly")
+    assert lora["inputs"]["lora_name"] == "character_library/m.safetensors" and lora["inputs"]["model"] == ["1", 0]
+    assert wf["11"]["inputs"]["model"][0] != "1"                                       # sampling runs on the LoRA model
+
+
+def test_a_shot_with_a_trained_character_draws_on_z_image_with_her_trigger(world):
+    from studio import jobs, prompts
+    sid, eid, entry, client = world
+    lib.add_to_project(sid, "maryam")
+    b = store.bible(sid)
+    sh = planner.new_shot(id="S01_SH01", characters=[{"id": "maryam", "outfit": "default"}], action="She smiles.",
+                          framing="medium")
+    assert jobs._resolve_source(sh, b) == "flux_lora"              # LoRA characters draw with their own model
+    assert prompts.image_loras(sh, b, 1.0) == [{"name": "character_library/m.safetensors", "strength": 1.0,
+                                                "model_family": "zimage"}]
+    assert "hknbln woman" in prompts.image_prompt(sh, b)

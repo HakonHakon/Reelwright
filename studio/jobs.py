@@ -800,13 +800,17 @@ def _render_images(job, s, c, source, prompt, seed, n, loras, prefix, init_image
     elif source == "flux_lora":
         families = {item.get("model_family", "flux1") for item in loras}
         if len(families) > 1:
-            raise RuntimeError("A shot cannot mix Flux 1 and Flux 2 Klein image LoRAs.")
-        if families == {"flux2_klein"}:
+            raise RuntimeError("A shot cannot mix image LoRAs of different model families "
+                               f"({', '.join(sorted(families))}).")
+        if families == {"zimage"}:
+            wf = workflows.zimage_image(s, prompt, seed, w, h, n, prefix, init_image, denoise, loras=loras)
+        elif families == {"flux2_klein"}:
             wf = workflows.flux2_klein_image(s, prompt, seed, w, h, n, loras, prefix, init_image, denoise)
         else:
             wf = workflows.flux_image(s, prompt, seed, w, h, n, loras, prefix, init_image, denoise)
     else:
-        wf = workflows.zimage_image(s, prompt, seed, w, h, n, prefix, init_image, denoise)
+        zloras = [x for x in loras or [] if x.get("model_family") == "zimage"]
+        wf = workflows.zimage_image(s, prompt, seed, w, h, n, prefix, init_image, denoise, loras=zloras)
     record({**workflows.describe(wf, label), "engine": source})
     res = c.run(wf, cancel=lambda: job.cancel_flag)
     if not res["images"]:

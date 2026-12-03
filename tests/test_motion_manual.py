@@ -157,3 +157,14 @@ def test_editing_one_shot_of_an_approved_film_reopens_only_that_shot(tmp_path, m
     assert question["kind"] == "change_review" and [c["id"] for c in question["choices"]] == ["approve_changes", "hold_changes"]
     asked = store.get_episode(sid, eid)["director"]["messages"][-1]["content"]
     assert "S01_SH01" in asked and "keeps its approved" in asked
+
+
+def test_an_openart_take_can_end_on_the_shots_last_frame(monkeypatch):
+    from studio import openart_mcp
+    monkeypatch.setattr(openart_mcp, "_schema_for", lambda m, mode="image2video": (
+        {"prompt": {}, "startFrame": {}, "endFrame": {}, "duration": {"type": "integer"}}, {}))
+    monkeypatch.setattr(openart_mcp, "_config_params", lambda props, s, a: {"duration": s})
+    params = openart_mcp.generation_params("vivix-w1", "p", {"url": "a"}, 15, "9:16", end_frame={"url": "z"})
+    assert params["startFrame"] == {"url": "a"} and params["endFrame"] == {"url": "z"}
+    monkeypatch.setattr(openart_mcp, "_schema_for", lambda m, mode="image2video": ({"prompt": {}, "startFrame": {}}, {}))
+    assert "endFrame" not in openart_mcp.generation_params("other", "p", {"url": "a"}, 5, "9:16", end_frame={"url": "z"})

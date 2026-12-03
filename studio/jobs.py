@@ -3155,6 +3155,7 @@ def job_takes(job, sid, eid, shot_ids=None, takes=None, force=False, engine_over
                         path, elapsed, model = openart_mcp.generate(
                             job, first, motion, model, seconds, b["style"].get("aspect") or "16:9", out_dir,
                             mode=mode, references=references, resume_history_id=resume,
+                            end_frame=store.abs_media(sh["end_frame"]) if sh.get("end_frame") and mode == "image2video" else "",
                             on_submit=lambda hid, sid_=sh["id"], m=model: _set_openart_pending(
                                 sid, eid, sid_, {"history_id": hid, "model": m, "mode": mode, "created": store.now(),
                                                  "seconds": seconds, "first_frame": store.rel(first) if first else "",

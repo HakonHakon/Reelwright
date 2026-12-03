@@ -594,11 +594,21 @@ def quote_params(model: str, seconds: int, aspect: str, mode: str = "image2video
     return _config_params(props, seconds, aspect)
 
 
-def generation_params(model: str, prompt: str, first_frame: dict, seconds: int, aspect: str) -> dict:
+def generation_params(model: str, prompt: str, first_frame: dict, seconds: int, aspect: str,
+                      end_frame: dict | None = None) -> dict:
     props, _ = _schema_for(model)
     params = _config_params(props, seconds, aspect)
     params.update({"prompt": prompt, "startFrame": first_frame})
+    if end_frame and "endFrame" in props:
+        params["endFrame"] = end_frame       # the shot's planned last frame (e.g. a face only seen at the end)
     return params
+
+
+def supports_end_frame(model: str) -> bool:
+    try:
+        return "endFrame" in _schema_for(model)[0]
+    except OpenArtMCPError:
+        return False
 
 
 def element_params(model: str, prompt: str, references: list[dict], seconds: int, aspect: str) -> dict:
@@ -754,7 +764,7 @@ def generate_images(job, prompt: str, model: str, mode: str, count: int, aspect:
 
 def generate(job, first_frame: str, prompt: str, model: str, seconds: float, aspect: str,
              out_dir: str, mode: str = "image2video", references: list[tuple[str, str]] | None = None,
-             on_submit=None, resume_history_id: str = "") -> tuple[str, float, str]:
+             on_submit=None, resume_history_id: str = "", end_frame: str = "") -> tuple[str, float, str]:
     """Submit and collect one approved generation through OpenArt MCP.
 
     mode "image2video" starts from first_frame; "element2video" gives the model the labelled reference images
@@ -778,7 +788,10 @@ def generate(job, first_frame: str, prompt: str, model: str, seconds: float, asp
             params = element_params(model, prompt, refs, int(round(seconds or 5)), aspect or "16:9")
         else:
             first_frame_reference = reference(job, client, first_frame, label="Reelwright approved first frame")
-            params = generation_params(model, prompt, first_frame_reference, int(round(seconds or 5)), aspect or "16:9")
+            end_reference = (reference(job, client, end_frame, label="Reelwright planned last frame")
+                             if end_frame and supports_end_frame(model) else None)
+            params = generation_params(model, prompt, first_frame_reference, int(round(seconds or 5)), aspect or "16:9",
+                                       end_frame=end_reference)
         job.check()
         job.activity(f"OpenArt MCP: submitting {model} {mode} generation ({seconds}s)…")
         submitted = _payload(client.call_tool("openart_generate_video", {

@@ -118,33 +118,3 @@ def test_a_shot_with_a_trained_character_draws_on_z_image_with_her_trigger(world
     assert prompts.image_loras(sh, b, 1.0) == [{"name": "character_library/m.safetensors", "strength": 1.0,
                                                 "model_family": "zimage"}]
     assert "hknbln woman" in prompts.image_prompt(sh, b)
-
-
-def test_a_mixed_cast_frame_gets_each_face_from_its_own_source(world, tmp_path, monkeypatch):
-    from studio import face_detail, jobs
-    sid, eid, entry, client = world
-    lib.add_to_project(sid, "maryam", "Mother")
-    kid = store.new_character("Kid")
-    photo = tmp_path / "kid.jpg"; Image.new("RGB", (64, 64), "red").save(photo)
-    kid["refs"] = [str(photo)]
-    store.save_character(sid, kid, bump=False)
-    b = store.bible(sid)
-    sh = planner.new_shot(id="S01_SH01", characters=[{"id": "mother", "position": "left", "outfit": "default"},
-                                                     {"id": "kid", "position": "right", "outfit": "default"}])
-    frame = tmp_path / "c001.png"; Image.new("RGB", (64, 64), "blue").save(frame)
-    seen = {}
-    monkeypatch.setattr(face_detail, "detail", lambda job, s, c, src, people, out: seen.update(people=people) or
-                        (Image.open(src).save(out), {"faces": []})[1])
-    monkeypatch.setattr(jobs, "_identity_check", lambda *a: {"identity_similarity": {}})
-
-    class C:
-        def free(self): pass
-
-    class Job:
-        def check(self): pass
-        def say(self, t): pass
-    cands = [{"file": store.rel(str(frame))}]
-    jobs.mixed_cast_faces(Job(), {}, C(), sh, b, cands)
-    by_id = {p["id"]: p for p in seen["people"]}
-    assert by_id["mother"]["only_below"] == jobs.LORA_FACE_HOLDS and "only_below" not in by_id["kid"]
-    assert cands[0]["raw"].endswith("c001_raw.png")

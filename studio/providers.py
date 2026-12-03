@@ -8,6 +8,8 @@ import uuid
 
 import requests
 
+from . import agnes
+
 VIDEO_MODELS = [
     {"engine": "minimax_local", "id": "MiniMax-H3", "name": "MiniMax H3 · local, audio, no API fees"},
     {"engine": "ltx", "id": "ltx", "name": "LTX-2.3 · local, audio"},
@@ -18,6 +20,7 @@ VIDEO_MODELS = [
     {"engine": "minimax", "id": "MiniMax-Hailuo-2.3", "name": "MiniMax Hailuo 2.3 · cloud"},
     {"engine": "minimax", "id": "MiniMax-Hailuo-2.3-Fast", "name": "MiniMax Hailuo 2.3 Fast · cloud"},
     {"engine": "minimax", "id": "MiniMax-Hailuo-02", "name": "MiniMax Hailuo 02 · cloud"},
+    *agnes.VIDEO_MODELS,
 ]
 
 
@@ -83,6 +86,11 @@ def engine_problem(s, engine):
             return "Connect Higgsfield from Studio → Video models to use its cloud video engines."
         if not higgsfield.video_models():
             return "Higgsfield is connected, but no video models are available to this account."
+        return ""
+    if engine == "agnes":
+        from . import agnes
+        if not agnes.status(s)["ready"]:
+            return "Paste your Agnes AI API key into the Agnes AI connection on the AI models page."
         return ""
     if engine == "openart":
         from . import openart

@@ -292,7 +292,7 @@ def test_outfit_reference_leads_and_drops_full_body_views(client):
 def test_ai_page_adds_a_connection_and_stores_its_key_privately(client):
     view = client.get("/api/ai").json()
     assert [c["id"] for c in view["connections"]] == [
-        "openai", "gemini", "claude", "codex", "chatgpt_plan", "claude_code", "fal"
+        "openai", "gemini", "claude", "codex", "chatgpt_plan", "claude_code", "fal", "agnes"
     ] and view["presets"]
     assert not any(choice["conn"] == "chatgpt_plan" for choice in view["choices"]["text"])
     conns = view["connections"] + [{"id": "openrouter", "name": "OpenRouter", "type": "openai_compatible",

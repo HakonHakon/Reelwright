@@ -26,6 +26,7 @@ from PIL import Image, ImageOps
 TYPES = {"openai": "OpenAI", "gemini": "Google Gemini", "anthropic": "Anthropic Claude", "codex": "ChatGPT app (Codex on this PC)",
          "chatgpt_plan": "ChatGPT plan (sign in)",
          "claude_code": "Claude Code on this PC",
+         "agnes": "Agnes AI (images + video)",
          "openai_compatible": "OpenAI-compatible"}
 DEFAULT_CONNECTIONS = [
     {"id": "openai", "name": "ChatGPT (OpenAI)", "type": "openai", "base_url": "https://api.openai.com/v1",
@@ -55,7 +56,13 @@ DEFAULT_CONNECTIONS = [
      "base_url": "https://fal.run/openrouter/router/openai/v1", "api_key_env": "FAL_KEY",
      "text_model": "anthropic/claude-opus-5.5", "image_model": "", "max_refs": 8,
      "extra_models": "anthropic/claude-sonnet-5", "enabled": True},
+    # Agnes AI: one API key for images (free Flash models) and the "agnes" video engine (studio/agnes.py).
+    {"id": "agnes", "name": "Agnes AI", "type": "agnes", "base_url": "https://apihub.agnes-ai.com/v1",
+     "api_key_env": "AGNES_API_KEY", "text_model": "", "image_model": "agnes-image-2.5-flash", "max_refs": 8,
+     "extra_models": "agnes-image-2.1-flash, agnes-image-2.0-flash", "enabled": True},
 ]
+# Connections added after a user saved their own list: offered once, like the ChatGPT plan sign-in.
+ALWAYS_OFFERED = ("chatgpt_plan", "agnes")
 # Starting points for "Add connection" (all editable).
 PRESETS = [
     {"label": "OpenRouter (many models, one key)", "type": "openai_compatible", "id": "openrouter", "name": "OpenRouter",
@@ -72,6 +79,8 @@ PRESETS = [
      "base_url": "https://api.x.ai/v1", "api_key_env": "XAI_API_KEY"},
     {"label": "Together AI", "type": "openai_compatible", "id": "together", "name": "Together AI",
      "base_url": "https://api.together.xyz/v1", "api_key_env": "TOGETHER_API_KEY"},
+    {"label": "Agnes AI (images + video, one key)", "type": "agnes", "id": "agnes", "name": "Agnes AI",
+     "base_url": "https://apihub.agnes-ai.com/v1", "api_key_env": "AGNES_API_KEY"},
     {"label": "LM Studio on this PC (no key)", "type": "openai_compatible", "id": "lmstudio", "name": "LM Studio",
      "base_url": "http://localhost:1234/v1", "api_key_env": ""},
     {"label": "Another OpenAI-compatible service", "type": "openai_compatible", "id": "custom", "name": "Custom",
@@ -99,9 +108,11 @@ def connections(s: dict) -> list[dict]:
     """The configured connections (defaults + user list), with legacy openai/gemini sections applied."""
     if s.get("ai_connections") is not None:
         conns = copy.deepcopy(s["ai_connections"])
-        # The local sign-in connection is managed by its own account controls, not as an API-key preset.
-        if not any(c.get("id") == "chatgpt_plan" for c in conns if isinstance(c, dict)):
-            conns.append(copy.deepcopy(next(c for c in DEFAULT_CONNECTIONS if c["id"] == "chatgpt_plan")))
+        # The local sign-in connection is managed by its own account controls, not as an API-key preset. Agnes AI
+        # arrived after most users had saved their list, so it is always offered too (untick Enabled to hide it).
+        for cid in ALWAYS_OFFERED:
+            if not any(isinstance(c, dict) and (c.get("id") == cid or c.get("type") == cid) for c in conns):
+                conns.append(copy.deepcopy(next(c for c in DEFAULT_CONNECTIONS if c["id"] == cid)))
         return conns
     conns = copy.deepcopy(DEFAULT_CONNECTIONS)
     for c in conns:                        # settings saved before connections existed
@@ -664,6 +675,13 @@ def generate_images(s: dict, source: str, prompt: str, n: int, width: int, heigh
     refs = [p for p in (refs or []) if p and os.path.isfile(p)][:int(c.get("max_refs", 6))]
     if c["type"] == "gemini":
         out = [_gemini_image(s, c, model, prompt, width, height, refs) for _ in range(int(n))]
+    elif c["type"] == "agnes":
+        from . import agnes
+        try:
+            out = agnes.generate_images(s, model, prompt, n, width, height, refs, base_url=c["base_url"],
+                                        key=_need_key(s, c))
+        except agnes.AgnesError as exc:
+            raise CloudError(str(exc)) from None
     else:
         out = _openai_images(s, c, model, prompt, n, width, height, refs, log)
     if not out:
@@ -745,6 +763,8 @@ def list_models(s: dict, conn_id: str) -> list[str]:
         except chatgpt_plan.ChatGPTPlanError as exc:
             raise CloudError(str(exc)) from exc
     key = _need_key(s, c)
+    if c["type"] == "agnes":
+        return _agnes_models(c, key)
     if c["type"] == "anthropic":
         import anthropic
         try:
@@ -762,6 +782,26 @@ def list_models(s: dict, conn_id: str) -> list[str]:
     if c["type"] == "gemini":
         return sorted(m["name"].removeprefix("models/") for m in data.get("models") or [] if m.get("name"))
     return sorted(m["id"] for m in data.get("data") or [] if m.get("id"))
+
+
+def _agnes_models(c, key) -> list[str]:
+    """The gateway's own model list when it answers (it is OpenAI-compatible), plus the image and video models
+    this studio uses. A wrong key fails here, so "Test" on the AI models page checks it without generating."""
+    from . import agnes
+    try:
+        r = requests.get(c["base_url"] + "/models", headers=_headers(c, key), timeout=30)
+    except requests.RequestException as exc:
+        raise CloudError(f"{c['name']} is unreachable: {type(exc).__name__}") from None
+    if r.status_code in (401, 403):
+        raise _error(c, r)
+    listed = []
+    if r.ok:
+        try:
+            listed = [m["id"] for m in r.json().get("data") or [] if m.get("id")]
+        except (ValueError, AttributeError):
+            listed = []
+    known = agnes.IMAGE_MODELS + [m["id"] for m in agnes.VIDEO_MODELS]
+    return sorted(dict.fromkeys(listed + known))
 
 
 # ── settings helpers (older keys saved inside settings.json) ───────────

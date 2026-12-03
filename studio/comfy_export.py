@@ -34,7 +34,7 @@ FILE_RE = re.compile(r"^[^\n\r]{1,240}\.(%s)$" % "|".join(e[1:] for e in MEDIA_E
 
 HOSTED = {
     "openart": "OpenArt (hosted)", "openart_mcp": "OpenArt (hosted, via Claude)", "higgsfield": "Higgsfield (hosted)",
-    "higgsfield_claude": "Higgsfield (hosted, via Claude)", "minimax": "MiniMax API (hosted)",
+    "higgsfield_claude": "Higgsfield (hosted, via Claude)", "minimax": "MiniMax API (hosted)", "agnes": "Agnes AI (hosted)",
 }
 
 TAKE_NOTES = {

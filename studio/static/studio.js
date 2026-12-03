@@ -117,8 +117,8 @@ function pageMenu(view, actions) {
 document.addEventListener("click", (e) => { $$(".more-menu[open]").forEach((m) => { if (!m.contains(e.target) || e.target.closest(".more-pop button")) m.open = false; }); });
 // Seconds for humans: 1.1666667 -> "1.2s".
 const fmtDur = (s) => `${Math.round((+s || 0) * 10) / 10}s`;
-const VIDEO_ENGINES = ["infinitetalk", "minimax_local", "ltx", "ltx_lipsync", "wan", "minimax", "higgsfield", "higgsfield_claude", "openart", "openart_mcp"];
-const ENGINE_NAMES = {infinitetalk: "InfiniteTalk (local, lip-sync)", minimax_local: "MiniMax H3 (local)", ltx: "LTX-2.3 (local)", ltx_lipsync: "LTX-2.3 lip-sync (local)", wan: "Wan 2.2 (local)", minimax: "MiniMax Hailuo (cloud)", higgsfield: "Higgsfield (cloud)", higgsfield_claude: "Higgsfield via Claude chat", openart: "OpenArt CLI (credits · approval required)", openart_mcp: "OpenArt MCP (credits · approval required)"};
+const VIDEO_ENGINES = ["infinitetalk", "minimax_local", "ltx", "ltx_lipsync", "wan", "minimax", "agnes", "higgsfield", "higgsfield_claude", "openart", "openart_mcp"];
+const ENGINE_NAMES = {infinitetalk: "InfiniteTalk (local, lip-sync)", minimax_local: "MiniMax H3 (local)", ltx: "LTX-2.3 (local)", ltx_lipsync: "LTX-2.3 lip-sync (local)", wan: "Wan 2.2 (local)", minimax: "MiniMax Hailuo (cloud)", agnes: "Agnes AI (cloud · API key)", higgsfield: "Higgsfield (cloud)", higgsfield_claude: "Higgsfield via Claude chat", openart: "OpenArt CLI (credits · approval required)", openart_mcp: "OpenArt MCP (credits · approval required)"};
 const engineOptions = (current) => VIDEO_ENGINES.map(x => `<option value="${x}" ${x === current ? "selected" : ""}>${esc(ENGINE_NAMES[x])}</option>`).join("");
 
 // ── toasts ───────────────────────────────────────────────────────────────
@@ -1773,6 +1773,10 @@ async function viewModels(view, refreshHiggsfield = false) {
     <h2>MiniMax cloud (optional, paid)</h2><p>Cloud generation sends your first frame and prompt to MiniMax and uses your paid API account. Set <code>${esc(cfg.minimax.api_key_env)}</code> in the server environment, then restart Studio.</p>
     <div class="card form-grid"><div><label>Default MiniMax model</label><select id="mm-model">${models.filter(m => m.engine === "minimax").map(m => `<option value="${esc(m.id)}" ${m.id === cfg.minimax.model ? "selected" : ""}>${esc(m.name)}</option>`).join("")}</select></div>
     <div><label>Resolution</label><select id="mm-resolution">${["768P", "1080P"].map(x => `<option ${x === cfg.minimax.resolution ? "selected" : ""}>${x}</option>`).join("")}</select></div></div>
+    <h2>Agnes AI cloud (API key)</h2><p>Sends the shot’s first frame (and its planned end frame, when it has one) with the motion prompt to Agnes AI. Paste your key into the <a href="#/ai">Agnes AI connection on AI models</a> (or set <code>AGNES_API_KEY</code> on the server). Video 2.5 Flash is 720P and free while your account is on the Agnes trial; Video 2.5 is billed per second (720P $0.025, 1080P/1K $0.04, 2K $0.055). Clips are 4–12 seconds; trim shorter shots in Takes. The same key gives free image models in each shot’s Frame source menu.</p>
+    <div class="card form-grid"><div><label for="ag-model">Default Agnes video model</label><select id="ag-model">${models.filter(m => m.engine === "agnes").map(m => `<option value="${esc(m.id)}" ${m.id === (cfg.agnes || {}).model ? "selected" : ""}>${esc(m.name)}</option>`).join("")}</select></div>
+    <div><label for="ag-size">Resolution (Video 2.5 only)</label><select id="ag-size">${["720P", "1080P", "1K", "2K"].map(x => `<option ${x === ((cfg.agnes || {}).size || "720P") ? "selected" : ""}>${x}</option>`).join("")}</select></div>
+    ${models.some(m => m.engine === "agnes" && !m.available) ? `<p class="muted small full">${esc(models.find(m => m.engine === "agnes" && !m.available).note)}</p>` : ""}</div>
     <h2>Face correction</h2><p>Qwen Image Edit corrects each original frame using the uploaded character portrait and retains the source soundtrack. It is also available on First frames. MiniMax H3 edits single-character videos up to 15 seconds. KEEP restores a single main face over time; CodeFormer restores multiple faces. Each correction adds a version for review and retains your original. See STUDIO.md for model installation.</p>
     <div class="card form-grid"><div><label>Default correction model</label><select id="face-model"><option value="qwen_identity" ${face.model === "qwen_identity" ? "selected" : ""}>Qwen Image Edit · every frame</option><option value="minimax_identity" ${face.model === "minimax_identity" ? "selected" : ""}>MiniMax H3 · match character references</option><option value="keep" ${face.model === "keep" ? "selected" : ""}>KEEP · temporal video restoration</option><option value="codeformer" ${face.model === "codeformer" ? "selected" : ""}>CodeFormer · multiple faces</option></select></div>
     <div><label>Restorer Python executable (blank: Studio Python)</label><input id="face-python" value="${esc(face.python)}"></div>
@@ -1829,6 +1833,7 @@ async function viewModels(view, refreshHiggsfield = false) {
       style_defaults: {...(settings.user.style_defaults || {}), default_engine: $("#new-engine").value},
       openart_budget: {monthly_limit:Number($("#oa-monthly").value), episode_limit:Number($("#oa-episode").value), reserve:Number($("#oa-reserve").value)},
       minimax: {...(settings.user.minimax || {}), model: $("#mm-model").value, resolution: $("#mm-resolution").value},
+      agnes: {...(settings.user.agnes || {}), model: $("#ag-model").value, size: $("#ag-size").value},
       face_correction: {...(settings.user.face_correction || {}), model: $("#face-model").value,
         python: $("#face-python").value.trim(), keep_dir: $("#keep-dir").value.trim(),
         codeformer_dir: $("#codeformer-dir").value.trim(), fidelity: Number($("#face-fidelity").value),

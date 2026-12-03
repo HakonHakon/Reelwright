@@ -175,6 +175,12 @@ DEFAULTS = {
         "api_key_env": "MINIMAX_API_KEY", "base_url": "https://api.minimax.io/v1",
         "poll_seconds": 5, "timeout_seconds": 1800, "max_seconds": 10,
     },
+    # Agnes AI video (studio/agnes.py); the key is the "agnes" AI connection's. size applies to agnes-video-2.5
+    # only (720P, 1080P, 1K or 2K); Flash is always 720P.
+    "agnes": {
+        "model": "agnes-video-2.5-flash", "size": "720P",
+        "poll_seconds": 3, "timeout_seconds": 1800, "max_seconds": 12,
+    },
     # Local engines remain the default; OpenArt needs a quote approval for each batch.
     "openart_budget": {"monthly_limit": 12000, "episode_limit": 2400, "reserve": 1800},
     "face_correction": {

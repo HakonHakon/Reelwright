@@ -18,7 +18,7 @@ from collections import deque
 from contextlib import nullcontext
 
 from . import comfy as comfy_mod
-from . import blocking, claude_bridge, elements, motion_library, cloud, higgsfield, llm, media, planner, prompts, store, workflows, providers, lipsync_engine, lipsync, openart, openart_mcp, openart_images
+from . import agnes, blocking, claude_bridge, elements, motion_library, cloud, higgsfield, llm, media, planner, prompts, store, workflows, providers, lipsync_engine, lipsync, openart, openart_mcp, openart_images
 from . import settings as settings_mod
 
 
@@ -2573,7 +2573,7 @@ def _anchor_end(s, sh) -> bool:
     return sh.get("start_mode") == "punch_in" or (sh.get("framing") or "").lower() in prompts.CLOSE_FRAMINGS
 
 
-CLOUD_ENGINES = {"minimax", "higgsfield", "higgsfield_claude", "openart", "openart_mcp"}
+CLOUD_ENGINES = {"minimax", "agnes", "higgsfield", "higgsfield_claude", "openart", "openart_mcp"}
 
 
 VIDEO_MODES = ("auto", "image2video", "element2video")
@@ -3293,6 +3293,30 @@ def job_takes(job, sid, eid, shot_ids=None, takes=None, force=False, engine_over
                         "render_s": round(elapsed), "flags": media.qc_video(path, info["duration"], info["duration"]),
                         "first_frame": store.rel(first), "sig": store.bible_signature(b, sh), "created": store.now()}
                 store.update_episode(sid, eid, lambda ep: store.find_shot(ep, sh["id"])["takes"]["items"].append(item))
+                done += 1
+                job.progress = [done, len(todo) * n_takes]
+                continue
+            if engine == "agnes":
+                model = model_override or sh.get("video_model") or s["agnes"]["model"]
+                aspect_ratio = b["style"].get("aspect") or ("9:16" if s["video"]["height"] > s["video"]["width"] else "16:9")
+                end = store.abs_media(sh["end_frame"]) if sh.get("end_frame") else ""
+                motion = prompts.motion_prompt(sh, b, engine)
+                path, elapsed, model, remote_job_id = agnes.generate_video(
+                    job, s, first, motion, seconds, out_dir, model, aspect_ratio,
+                    last=end if end and os.path.isfile(end) else "")
+                info = media.probe(s["ffprobe"], path)
+                frames = max(1, round(info["duration"] * info["fps"]))
+                item = {"file": store.rel(path), "engine": engine, "model": model, "prompt": motion,
+                        "remote_job_id": remote_job_id, "seed": None, "frames": frames,
+                        "seconds": round(info["duration"], 2), "render_s": round(elapsed),
+                        "flags": media.qc_video(path, agnes.video_seconds(seconds), info["duration"]),
+                        "first_frame": store.rel(first),
+                        "end_frame": store.rel(end) if end and os.path.isfile(end) else "",
+                        "sig": store.bible_signature(b, sh), "created": store.now(),
+                        "cost_usd_list": agnes.estimate_usd(model, seconds, s["agnes"].get("size", "720P"))}
+                store.update_episode(sid, eid, lambda ep, sid_=sh["id"], item_=item:
+                                     store.find_shot(ep, sid_)["takes"]["items"].append(item_))
+                job.say(f"{sh['id']}: Agnes video saved in Takes ({store.rel(path)}).")
                 done += 1
                 job.progress = [done, len(todo) * n_takes]
                 continue

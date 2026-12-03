@@ -19,7 +19,7 @@ MAX_HISTORY = 40
 MAX_REPLY = 2000
 MAX_ACTIONS = 30
 
-ACTION_TYPES = ["edit_shot", "delete_shot", "replan_scene", "edit_character", "edit_location",
+ACTION_TYPES = ["edit_shot", "delete_shot", "split_shot", "replan_scene", "edit_character", "edit_location",
                 "lock_element", "unlock_element"]
 SHOT_FIELDS = ["action", "camera", "framing", "duration_s", "frame_source", "engine", "video_model", "video_mode", "location_id",
                "time_of_day", "light", "characters", "image_prompt_extra", "motion_prompt_extra", "sound", "notes", "start_mode",
@@ -42,7 +42,7 @@ SCHEMA = {
         "actions": {"type": "array", "items": {"type": "object", "properties": {
             "type": {"type": "string", "enum": ACTION_TYPES},
             "target": {"type": "string", "description": "shot id(s) comma-separated or 'all' for edit_shot; a shot id "
-                       "for delete_shot; a scene id for replan_scene; a character or location id; "
+                       "for delete_shot or split_shot; a scene id for replan_scene; a character or location id; "
                        "'character:<id>' or 'location:<id>' for lock/unlock"},
             "field": {"type": "string", "description": "the field to change for edit_* actions; for an outfit: "
                       "'outfit:<outfit key>'; empty otherwise"},
@@ -104,6 +104,10 @@ def system_prompt(autopilot: bool = False) -> str:
         "the shot then renders with Wan 2.2 Animate, its first frame performing that movement. Match the clip's people "
         "count to the shot's cast and its framing (full_body for wide shots, medium for waist-up). Not for shots where "
         "a face speaks or sings on screen (those use lip-sync). Set motion_preset to an empty value to remove it.\n"
+        "- One shot carries one or two actions. When a shot holds more, or an object passes from one person to "
+        "another (video models duplicate the object or skip beats), propose split_shot for it instead of rewriting "
+        "it as one long take; write each action as its own sentence in order so the split keeps them. When a face is "
+        "first seen at the end of a shot (back to the camera, then turns), say that the shot needs an end frame.\n"
         "- When you write a shot's action: name only people who are in that shot's characters (the frame is drawn "
         "from the text, so a named listener outside the frame gets drawn into it; write 'looks at a point just off "
         "frame left' instead), never quote the spoken line (it gets drawn as a caption; lines live in dialogue), and "
@@ -356,6 +360,14 @@ def check(sid: str, eid: str, action: dict) -> str:
     if kind == "delete_shot":
         ids = _shot_ids(e, target)
         return f"Delete {', '.join(ids)}"
+    if kind == "split_shot":
+        ids = _shot_ids(e, target)
+        if len(ids) != 1:
+            raise Invalid("split one shot at a time")
+        pieces = planner.split_shot_by_beats(store.find_shot(e, ids[0]))
+        if len(pieces) < 2:
+            raise Invalid(f"{ids[0]} has a single action; there is nothing to split")
+        return f"Split {ids[0]} into {len(pieces)} shots ({', '.join(p['id'] for p in pieces)}), one or two actions each"
     if kind == "replan_scene":
         if target not in {sc.get("id") for sc in e.get("scenes") or []}:
             raise Invalid(f"unknown scene {target}")
@@ -488,6 +500,17 @@ def apply(sid: str, eid: str, proposal_id: str, submit_replan=None) -> dict:
             if (store.get_series(sid) or {}).get("production_type") != "movie":
                 ep["gates"]["shots"] = False      # a film reopens only the edited shots (movie_director.invalidate_plan)
         store.update_episode(sid, eid, edit)
+    elif kind == "split_shot":
+        shot_id = _shot_ids(e, target)[0]
+
+        def split(ep):
+            i = next(k for k, sh in enumerate(ep["shots"]) if sh["id"] == shot_id)
+            pieces = planner.split_shot_by_beats(ep["shots"][i])
+            ep["shots"][i:i + 1] = pieces
+            for n, sh in enumerate(ep["shots"]):
+                sh["order"] = n
+            result["shots"] = [p["id"] for p in pieces]
+        store.update_episode(sid, eid, split)
     elif kind == "delete_shot":
         ids = set(_shot_ids(e, target))
 

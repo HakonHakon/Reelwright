@@ -6,7 +6,7 @@ The LLM never writes final prompts. Editing a bible entry changes every prompt t
 import math
 import re
 
-from . import blocking, expressions, store
+from . import blocking, expressions, shot_craft, store
 
 CLOSE_FRAMINGS = {"medium close-up", "close-up", "extreme close-up", "insert"}
 
@@ -110,7 +110,7 @@ def appearance_text(c: dict, outfit_desc: str = "") -> str:
         # A photo caption saying "light blonde hair in an updo" must not survive next to the brief's "dark hair".
         groups = look_groups(look)
         keep = [x for x in keep if not (look_groups(x) & groups)] + [look]
-    return " ".join(x for x in keep if x).strip(" .;,\n")
+    return shot_craft.clean(" ".join(x for x in keep if x)).strip(" .;,\n")
 
 
 def brief_override_text(cast: list[dict]) -> str:
@@ -731,6 +731,11 @@ def motion_prompt(shot: dict, bible: dict, engine: str = "ltx", segment: tuple[i
     style = bible["style"]
     loc = bible["locations"].get(shot.get("location_id") or "")
     chars = [_char_text(c, ch.get("outfit"), False) for c, ch in characters_in(shot, bible)]
+    # Timed beats ("0–2 s: she vacuums."), not one paragraph: untimed, models jumped to the last beat and cut.
+    # Not for dialogue shots (their timing follows the voice) or a chained segment (it already holds its own part).
+    action = shot.get("action") or ""
+    if not segment and not shot.get("dialogue") and engine not in ("ltx_lipsync", "infinitetalk"):
+        action = shot_craft.timed_action(action, float(shot.get("duration_s") or 0))
     if engine == "wan":
         # a character's video LoRA (applied to Wan renders) answers to its trigger word, e.g. "s4m"
         # Image-to-video: the first frame already shows faces and clothes. Repeating the bible's appearance/outfit
@@ -745,11 +750,12 @@ def motion_prompt(shot: dict, bible: dict, engine: str = "ltx", segment: tuple[i
         # Long dance takes drifted wider and wider; unless the shot asks for a move, hold the distance.
         hold = "" if CAMERA_MOVE.search(camera) else "The camera keeps the same distance and framing; the people stay the same size in frame"
         face = expression_text(shot, bible)
-        lines = [style.get("look", ""), "; ".join(chars), face, shot.get("action", ""),
+        lines = [style.get("look", ""), "; ".join(chars), face, action,
                  f"Camera: {camera}" if camera else "", hold,
                  motion_notes(shot),
                  f"The expression holds through the whole shot: {face}" if face else ""]
-        return _resolve_source_tokens(". ".join(l.strip().rstrip(".") for l in lines if l and l.strip()) + ".", shot, bible)
+        return shot_craft.fix(_resolve_source_tokens(". ".join(l.strip().rstrip(".") for l in lines if l and l.strip()) + ".",
+                                                     shot, bible), shot, bible)
 
     camera = (shot.get("camera") or "").strip() or "static camera"
     framing = (shot.get("framing") or "").lower()
@@ -769,7 +775,7 @@ def motion_prompt(shot: dict, bible: dict, engine: str = "ltx", segment: tuple[i
         "Characters: " + "; ".join(chars) if chars else "",
         ("The same person stays on screen the whole shot; age, face, hair and clothing do not change"
          if chars else ""),
-        f"Action: {shot.get('action', '')}" if shot.get("action") else "",
+        ("Action:\n" + action if "\n" in action else f"Action: {action}") if action else "",
         expression_text(shot, bible),
         f"Light: {setting}" if from_frame and setting else (f"Setting: {setting}" if setting else ""),
         f"Light: {shot_light(shot)}" if shot_light(shot) else "",
@@ -784,7 +790,14 @@ def motion_prompt(shot: dict, bible: dict, engine: str = "ltx", segment: tuple[i
     if sound:
         lines.append(f"Sound: {sound}")
     lines.append(motion_notes(shot))
-    return _resolve_source_tokens(". ".join(l.strip().rstrip(".") for l in lines if l and l.strip()) + ".", shot, bible)
+    text = shot_craft.fix(_resolve_source_tokens(". ".join(l.strip().rstrip(".") for l in lines if l and l.strip()) + ".",
+                                                 shot, bible), shot, bible)
+    if len(text) > shot_craft.PROMPT_SOFT_LIMIT and setting and not from_frame and loc:
+        # Too long: the first frame already shows the room, so the full room description goes first (only its light
+        # stays); a long prompt dilutes the action and camera instructions.
+        short = (loc.get("variants") or {}).get(shot.get("time_of_day") or "", "") or loc.get("palette", "")
+        text = shot_craft.fix(text.replace(f"Setting: {setting}", f"Light: {short}" if short else ""), shot, bible)
+    return text
 
 
 def image_loras(shot: dict, bible: dict, second_scale: float) -> list[dict]:

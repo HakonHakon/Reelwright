@@ -795,6 +795,53 @@ def split_motion_shots(shots: list[dict], max_seconds: float = MOTION_SHOT_MAX_S
     return out
 
 
+def split_shot_by_beats(sh: dict) -> list[dict]:
+    """One shot cut into pieces of at most two actions, a hand-over ending a piece (shot_craft.split_points). The
+    first piece keeps the shot's id and opening blocking; the others get ids <id>_2, <id>_3 ... and draw their own
+    first frame. Duration is shared by each piece's share of the action. A shot that needs no split comes back
+    unchanged in a one-item list."""
+    from . import shot_craft
+    pieces = shot_craft.split_points(sh)
+    if len(pieces) < 2:
+        return [sh]
+    d = float(sh.get("duration_s") or 0) or 5.0
+    words = [max(4, len(p.split())) for p in pieces]
+    out = []
+    for i, action in enumerate(pieces):
+        piece = copy.deepcopy(sh)
+        seconds = max(2.0, round(d * words[i] / sum(words), 1))
+        piece.update(id=sh["id"] if i == 0 or not sh.get("id") else f"{sh['id']}_{i + 1}", action=action,
+                     duration_s=seconds, duration_locked=True, action_seconds=max(1.5, round(seconds - 0.5, 1)),
+                     start_mode="new", flows_from_previous=bool(i) or sh.get("flows_from_previous", False),
+                     frame={"candidates": [], "selected": None, "locked": False, "bible_sig": ""},
+                     takes={"items": [], "selected": None, "locked": False, "trim_in": 0.0, "trim_out": 0.0},
+                     split_from=sh.get("id") or "")
+        for key in ("motion_prompt_override", "end_frame", "motion_manual"):
+            piece.pop(key, None)                     # written for the whole shot; each cut gets its own
+        if i:
+            piece.pop("first_frame", None)          # the blocking describes the opening moment of the original only
+        out.append(piece)
+    return out
+
+
+def split_beat_shots(shots: list[dict], log=print) -> list[dict]:
+    """Planning pass: every shot shot_craft.needs_split flags (more than two actions, or a hand-over) becomes cuts."""
+    from . import shot_craft
+    out, n = [], 0
+    for sh in shots:
+        if shot_craft.needs_split(sh):
+            pieces = split_shot_by_beats(sh)
+            n += len(pieces) > 1
+            out.extend(pieces)
+        else:
+            out.append(sh)
+    for i, sh in enumerate(out):
+        sh["order"] = i
+    if n:
+        log(f"  {n} shot(s) with more than two actions or a hand-over split into cuts ({len(shots)} -> {len(out)} shots)")
+    return out
+
+
 def assign_motion_presets(shots: list[dict], log=print) -> int:
     """Give each body-movement shot (no on-screen speech, no singing) the motion-library clip that fits its action,
     so it renders with Wan Animate following a real movement. Shots that already have one keep it."""
@@ -845,6 +892,7 @@ def plan_episode(s: dict, sid: str, story: str, log=print, reference_mode: bool 
     if not reference_mode and not budget["shots"]:       # a shot count stated in the brief is a hard limit
         before = len(shots)
         shots = split_motion_shots(shots)
+        shots = split_beat_shots(shots, log)
         if len(shots) > before:
             log(f"  split long movement shots into cuts of about {MOTION_SHOT_TARGET_SECONDS:.0f}s: "
                 f"{before} -> {len(shots)} shots (same runtime)")

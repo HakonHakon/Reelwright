@@ -2393,6 +2393,86 @@ def job_vision(job, sid, eid, shot_ids, comfy=None, model="", force=False):
     job.say(f"Vision check done. {picked} shots got their best checked frame selected (nobody looking into the lens).")
 
 
+def end_frame_shot(sh, b) -> dict:
+    """The shot as its last moment: the final beat of the action, everyone facing as that beat says, no opening
+    blocking (it describes the first frame)."""
+    from . import shot_craft
+    moment = shot_craft.final_moment(sh)
+    last = {k: v for k, v in sh.items() if k not in ("first_frame", "end_frame", "image_prompt_override")}
+    last["action"] = (moment + " This is the final moment of the shot; whoever turned toward the camera now faces "
+                      "it, face fully visible.")
+    return last
+
+
+def job_end_frame(job, sid, eid, shot_id, count: int = 4):
+    """A planned last frame for a shot whose face is first seen at its end (shot_craft.needs_end_frame): local
+    Qwen 2511 candidates from the cast's photos and the location plate, the one most like the cast is set as the
+    shot's end_frame. Free; the video model then ends on the right face instead of inventing one."""
+    s, c = _ctx()
+    e = store.get_episode(sid, eid)
+    s = settings_mod.for_episode(s, e)
+    b = _episode_bible(sid, e)
+    s = {**s, "image": frame_size(s, e, b)}
+    sh = store.find_shot(e, shot_id)
+    last = end_frame_shot(sh, b)
+    found = _qwen2511_refs(last, b, int(s["qwen_2511"].get("max_refs", 3)))
+    if not found:
+        raise ValueError(f"{shot_id}: no character photo to draw the end frame from")
+    _gpu_prepare(job, s, c)
+    prompt = qwen2511_prompt(last, b, found)
+    names = [c.upload(store.abs_media(rel), f"studio_end_{uuid.uuid4().hex[:8]}{os.path.splitext(rel)[1]}")
+             for _, rel in found]
+    seed = _seed()
+    job.say(f"{shot_id}: {count} end-frame candidates (Qwen 2511, local) from {len(found)} photo(s)...")
+    wf = workflows.qwen2511_image(s, prompt, seed, s["image"]["width"], s["image"]["height"], count, names,
+                                  f"studio/{eid}/{shot_id}_end")
+    items = c.run(wf, cancel=lambda: job.cancel_flag)["images"]
+    c.free()
+    paths = _save_outputs(c, items, _ep_path(sid, eid, "frames", shot_id), "endauto")
+    cands = []
+    for p in paths:
+        check = _identity_check(p, last, b)
+        sims = list((check.get("identity_similarity") or {}).values())
+        cands.append({"file": store.rel(p), "seed": seed, "prompt": prompt, "check": check,
+                      "score": round(min(sims) if sims else 0, 3)})
+        job.say(f"  {os.path.basename(p)}: likeness {check.get('identity_similarity')}")
+    best = max(cands, key=lambda x: x["score"])
+
+    def apply(ep):
+        shot = store.find_shot(ep, shot_id)
+        shot.setdefault("end_frame_candidates", []).extend(cands)
+        shot["end_frame"] = best["file"]
+        shot["end_frame_auto"] = True
+    store.update_episode(sid, eid, apply)
+    job.say(f"{shot_id}: end frame set to {os.path.basename(best['file'])} (likeness {best['score']}).")
+    return best
+
+
+def job_beats_from_video(job, sid, eid, shot_id, video, model_ref=""):
+    """A reference video for one shot -> the shot's timed video prompt (Start / 0–2 s: ... beats), written by the
+    vision model from frames about a second apart and named with the shot's cast. It becomes the shot's motion
+    prompt (marked as the user's, so the Director adds no notes to it); the beat sheet is kept on the shot."""
+    from . import video_brief
+    s, _ = _ctx()
+    e = store.get_episode(sid, eid)
+    b = store.bible(sid)
+    sh = store.find_shot(e, shot_id)
+    cast = [f"{c.get('name') or c['id']} ({(c.get('appearance') or '')[:120]})" for c, _ in prompts.characters_in(sh, b)]
+    llm.unload(s["ollama_host"], [s["planner_model"]])
+    sheet = video_brief.shot_beats(s, store.abs_media(video), cast, model_ref, log=job.say)
+    text = video_brief.beats_prompt(sheet, float(sh.get("duration_s") or sheet["duration"]),
+                                    (b.get("style") or {}).get("look", ""))
+    for line in text.splitlines():
+        job.say("  " + line[:160])
+
+    def apply(ep):
+        shot = store.find_shot(ep, shot_id)
+        shot.update(motion_prompt_override=text, motion_manual=True, reference_beats=sheet, reference_video=video)
+    store.update_episode(sid, eid, apply)
+    job.say(f"{shot_id}: timed prompt written from the reference ({len(sheet['beats'])} beats).")
+    return sheet
+
+
 def best_candidate(cands):
     """Only passing visual checks are eligible; a failed check must never become an automatic pick."""
     scored = [(not (c.get("check") or {}).get("looks_at_camera", False), bool((c.get("check") or {}).get("matches")),

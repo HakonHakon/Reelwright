@@ -843,6 +843,7 @@ async function tabShots(el, ctx) {
             <label>Image prompt (auto)</label><pre class="prompt">${esc(sh._image_prompt)}</pre>
             <label>Extra for image${sh.first_frame ? " · edit the blocking plan instead" : ""}</label><input data-i="${i}" data-f="image_prompt_extra" value="${esc(sh.image_prompt_extra)}" ${sh.first_frame ? "disabled" : ""}>
             <label>Motion prompt sent to ${esc(sh._engine)}${sh.motion_manual ? " · written by you, the Director leaves it alone" : ""}</label><pre class="prompt" data-motion-preview="${i}">${esc(sh._motion_prompt)}</pre>
+            ${(sh._prompt_issues || []).map((x) => `<p class="chip warn small">${esc(x)}</p>`).join("")}
             <label>Extra for motion</label><textarea rows="2" data-i="${i}" data-f="motion_prompt_extra">${esc(sh.motion_prompt_extra)}</textarea>
             <label>Full image prompt override${sh.first_frame ? " · controlled by blocking" : " (replaces auto)"}</label><textarea data-i="${i}" data-f="image_prompt_override" ${sh.first_frame ? "disabled" : ""}>${esc(sh.image_prompt_override)}</textarea>
             <label>Full motion prompt override</label><textarea data-i="${i}" data-f="motion_prompt_override">${esc(sh.motion_prompt_override)}</textarea>
@@ -1815,6 +1816,14 @@ async function tabTakes(el, ctx) {
       catch (err) { toast(String(err.message || err), true); }
       return;
     }
+    const bv = ev.target.dataset.beatsvid;
+    if (bv && ev.target.files[0]) {
+      const fd = new FormData(); fd.append("file", ev.target.files[0]);
+      try { await FORM(`${ctx.base}/shots/${bv}/beats_from_video`, fd); toast(`Reading the video for ${bv}; its timed prompt appears when done.`); }
+      catch (err) { toast(String(err.message || err), true); }
+      ev.target.value = "";
+      return;
+    }
     const up = ev.target.dataset.upmotion;
     if (up && ev.target.files[0]) {
       const fd = new FormData(); fd.append("file", ev.target.files[0]);
@@ -2039,6 +2048,11 @@ async function tabTakes(el, ctx) {
         toast("Saved to the motion library."); reload();
       }
     }
+    if (ds.endframe) {
+      try { await POST(`${ctx.base}/shots/${ds.endframe}/end_frame_auto`); toast(`Drawing the end frame of ${ds.endframe} (local).`); }
+      catch (err) { toast(String(err.message || err), true); }
+      return;
+    }
     if (ds.motionClear) {
       const fd = new FormData(); fd.append("clear", "1");
       const fresh = await FORM(`${ctx.base}/shots/${ds.motionClear}/motion_ref`, fd);
@@ -2173,6 +2187,11 @@ function takeCard(ctx, sh) {
         <button class="link" data-motion-clear="${esc(sh.id)}">remove upload</button>` : ""}
       <label class="btn file-pick" style="margin:0">Upload video<input type="file" accept="video/*,.mp4,.mov,.webm,.m4v" data-upmotion="${esc(sh.id)}" aria-label="Upload a motion reference video for ${esc(sh.id)}"></label>
       ${(ctx.motionLib || []).length ? "" : `<button class="link" data-motion-starter="1">Build the starter library</button>`}</div>
+    <div class="row small">Prompt:
+      <label class="btn file-pick" style="margin:0" title="The vision model reads the video about once a second and writes this shot's timed prompt">From a reference video<input type="file" accept="video/*,.mp4,.mov,.webm,.m4v" data-beatsvid="${esc(sh.id)}" aria-label="Write ${esc(sh.id)}'s prompt from a reference video"></label>
+      <button data-endframe="${esc(sh.id)}" title="Draw the last frame from the cast's photos (local, free); OpenArt models with an end frame and LTX end on it">${sh.end_frame ? "Redraw end frame" : "Draw end frame"}</button>
+      ${sh.end_frame ? `<a href="${media(sh.end_frame)}" target="_blank"><img src="${media(sh.end_frame)}" alt="End frame of ${esc(sh.id)}" style="height:48px;vertical-align:middle;border-radius:4px"></a>` : ""}</div>
+    ${(sh._prompt_issues || []).map((x) => `<p class="chip warn small">${esc(x)}</p>`).join("")}
     <details><summary>motion prompt</summary><pre class="prompt">${esc(sh._motion_prompt)}</pre></details>
     </details></div></div>`;
 }

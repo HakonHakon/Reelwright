@@ -19,6 +19,7 @@ from fastapi.responses import FileResponse, HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
 from PIL import Image
 
+from . import shot_craft
 from . import comfy as comfy_mod
 from . import movie_director
 from . import assistant, beats, director, elements, blocking, expressions, motion_library, chatgpt_plan, claude_bridge, cloud, dialogue, elevenlabs, higgsfield, jobs, llm, media, planner, prompts, store, providers, timeline, voices, openart, openart_mcp, openart_images
@@ -1390,6 +1391,10 @@ def _movie_action_shots(sid: str, eid: str, action: dict) -> list[str]:
     episode = store.get_episode(sid, eid) or {}
     shots = episode.get("shots") or []
     kind, target = action.get("type"), str(action.get("target") or "").strip()
+    if kind == "split_shot":
+        # the shot and the new pieces after it (ids <id>_2, <id>_3 ...): all of them need a frame and a take
+        target = str(action.get("target") or "").strip()
+        return [shot["id"] for shot in shots if shot["id"] == target or shot["id"].startswith(target + "_")]
     if kind in {"edit_shot", "delete_shot"}:
         # Sound notes feed ambience/SFX and do not change the existing frame or take pixels.
         # Reopening all 32 video approvals for an audio-only note previously restarted the film.
@@ -1898,6 +1903,7 @@ def _decorate(sid: str, e: dict) -> dict:
         if openart_images.is_source(src):
             sh["_image_prompt"] = prompts.openart_mentions(sh["_image_prompt"], sh, b)
         sh["_motion_prompt"] = _motion_preview(sh, b, s, engine)
+        sh["_prompt_issues"] = [i["text"] for i in shot_craft.lint(sh["_motion_prompt"], sh, b) if not i["fixed"]]
         sig = store.bible_signature(b, sh)
         sh["_stale"] = bool(sh["frame"].get("candidates")) and sh["frame"].get("bible_sig") not in ("", sig)
         sh["_loras"] = prompts.image_loras(sh, b, float(s["flux"]["second_lora_scale"]))
@@ -2274,6 +2280,7 @@ def _movie_autopilot_choice(question: dict) -> tuple[str, int | None] | None:
         "recovery": "retry",
         "assembly_choice": "rebuild_cut",
         "change_review": "approve_changes",
+        "split_advice": "split_shot",
     }.get(str(kind))
     if kind == "location_plate_review":
         preferred = "use_best_plate" if payload.get("best_file") else "retry_location_plate"
@@ -2586,6 +2593,33 @@ def _advance_movie_workflow(sid: str, eid: str) -> dict | None:
                                           event_id=f"take-approved-{shot_id}-{item.get('file')}" )
                 continue
 
+            if shot_craft.needs_split(take_shot) and not take_shot.get("split_asked") and not items:
+                # Before rendering a shot no video model can hold (too many actions, or a hand-over): offer to cut it.
+                pieces = planner.split_shot_by_beats(take_shot)
+                if len(pieces) > 1:
+                    store.update_episode(sid, eid, lambda ep: store.find_shot(ep, shot_id).update(split_asked=True))
+                    found = shot_craft.beat_count(take_shot.get("action") or "")
+                    why = (f"{found} actions" + (" and an object passed between people" if shot_craft.has_handoff(
+                        take_shot.get("action") or "") else ""))
+                    movie_director.ask(sid, eid,
+                        f"{shot_id} holds {why} in one shot. Video models skip beats, cut on their own or duplicate the "
+                        f"object, so I’d split it into {len(pieces)} cuts with one or two actions each:\n"
+                        + "\n".join(f"• {p['id']} ({p['duration_s']}s): {p['action'][:140]}" for p in pieces)
+                        + "\n\nSplit it, or keep it as one long take?",
+                        [{"id": "split_shot", "label": f"Split into {len(pieces)} cuts"},
+                         {"id": "keep_long_take", "label": "Keep one long take"}],
+                        kind="split_advice", payload={"shot_id": shot_id})
+                    return movie_director.refresh(sid, eid)
+            if (shot_craft.needs_end_frame(take_shot) and not take_shot.get("end_frame") and not items
+                    and not take_shot.get("end_frame_tried") and _engine_takes_end_frame(take_shot, store.bible(sid))):
+                # A face first seen at the end of the shot: draw that last frame from the cast's photos (local,
+                # free) so the video ends on the right face instead of inventing one.
+                store.update_episode(sid, eid, lambda ep: store.find_shot(ep, shot_id).update(end_frame_tried=True))
+                job = _submit("frames", f"End frame {shot_id}", jobs.job_end_frame, sid=sid, eid=eid, shot_id=shot_id)
+                movie_director.chat_event(sid, eid,
+                    f"{shot_id} shows a face only at its end, so I’m drawing its last frame from the cast’s photos "
+                    "first (local, free); the take will end on it.", event_id=f"end-frame-{shot_id}")
+                return movie_director.refresh(sid, eid)
             request_body = {"shot_ids": [shot_id], "takes": 1, "force": True}
             engine = take_shot.get("engine") or (store.bible(sid).get("style") or {}).get("default_engine") or "ltx"
             if state.get("autopilot_enabled") and (engine in jobs.CLOUD_ENGINES or engine in {"openart", "openart_mcp", "higgsfield", "higgsfield_claude"}):
@@ -2832,6 +2866,21 @@ def _answer_movie_director_locked(sid: str, eid: str, body: dict, *, continue_wo
             ep_takes(sid, eid, {"shot_ids": [shot_id], "takes": 1, "force": True})
         else:
             raise ValueError("Choose a current take-review option.")
+    elif kind == "split_advice" and choice in {"split_shot", "keep_long_take"}:
+        shot_id = str(payload.get("shot_id") or "")
+
+        def decide(ep):
+            if choice == "keep_long_take":
+                store.find_shot(ep, shot_id)["long_take"] = True
+                return
+            i = next(k for k, sh in enumerate(ep["shots"]) if sh["id"] == shot_id)
+            pieces = planner.split_shot_by_beats(ep["shots"][i])
+            ep["shots"][i:i + 1] = pieces
+            for n, sh in enumerate(ep["shots"]):
+                sh["order"] = n
+            movie_director.invalidate_plan(ep, [p["id"] for p in pieces], review=False)   # the answer was the go-ahead
+        store.update_episode(sid, eid, decide)
+        state = movie_director.refresh(sid, eid) or state
     elif kind == "change_review" and choice in {"approve_changes", "hold_changes"}:
         state["updated_at"] = store.now()
         if choice == "hold_changes":
@@ -3673,6 +3722,31 @@ async def shot_upload_frame(sid: str, eid: str, shot_id: str, file: UploadFile =
     return _decorate(sid, store.update_episode(sid, eid, apply))
 
 
+@app.post("/api/s/{sid}/e/{eid}/shots/{shot_id}/beats_from_video")
+async def shot_beats_from_video(sid: str, eid: str, shot_id: str, file: UploadFile = File(None),
+                                use: str = Form(""), model_ref: str = Form("")):
+    """Write the shot's timed video prompt from a reference video (an upload, or `use`: an episode media path such
+    as the shot's motion reference). Local vision model unless another model is chosen; nothing is spent."""
+    e = _ep(sid, eid)
+    shot = store.find_shot(e, shot_id)
+    if file is not None:
+        video = store.rel(await _save_upload(file, os.path.join(store.ep_dir(sid, eid), "reference"),
+                                             f"{shot_id}_{file.filename or 'reference.mp4'}"))
+    else:
+        video = use or shot.get("motion_ref") or shot.get("reference_video") or ""
+        if not video or not os.path.exists(store.abs_media(video)):
+            raise HTTPException(400, "Upload the reference video for this shot.")
+    return _submit("assistant", f"Beats from video {shot_id}", jobs.job_beats_from_video, sid=sid, eid=eid,
+                   shot_id=shot_id, video=video, model_ref=model_ref)
+
+
+@app.post("/api/s/{sid}/e/{eid}/shots/{shot_id}/end_frame_auto")
+def shot_end_frame_auto(sid: str, eid: str, shot_id: str):
+    """Draw the shot's last frame from the cast's photos (local Qwen 2511), for a face first seen at its end."""
+    store.find_shot(_ep(sid, eid), shot_id)
+    return _submit("frames", f"End frame {shot_id}", jobs.job_end_frame, sid=sid, eid=eid, shot_id=shot_id)
+
+
 @app.post("/api/s/{sid}/e/{eid}/shots/{shot_id}/motion_ref")
 async def shot_motion_ref(sid: str, eid: str, shot_id: str, file: UploadFile = File(None), start: float = Form(0.0),
                           clear: str = Form(""), preset: str | None = Form(None)):
@@ -4160,9 +4234,36 @@ def ep_takes_quote(sid: str, eid: str, body: dict = Body(default={} )):
         if count > 2:
             raise ValueError("OpenArt allows at most two approved generations per shot per request.")
         budget = _s().get("openart_budget") or settings_mod.DEFAULTS["openart_budget"]
-        return openart.create_quote(sid, eid, lines, count, budget)
+        quote = openart.create_quote(sid, eid, lines, count, budget)
+        # Before money is spent: what is still wrong with each shot's prompt (too many beats, a hand-over, length).
+        quote["warnings"] = (quote.get("warnings") or []) + _prompt_warnings(sid, eid, [l["shot_id"] for l in lines])
+        return quote
     except (ValueError, TypeError, openart.OpenArtError, openart_mcp.OpenArtMCPError) as exc:
         raise HTTPException(400, str(exc)) from exc
+
+
+def _engine_takes_end_frame(shot: dict, bible: dict) -> bool:
+    """Whether the shot's video engine can end on a given frame: LTX locally, and OpenArt models with an endFrame."""
+    engine = shot.get("engine") or (bible.get("style") or {}).get("default_engine") or "ltx"
+    if engine == "ltx":
+        return True
+    if engine == "openart_mcp" and shot.get("video_model"):
+        return openart_mcp.supports_end_frame(str(shot["video_model"]))
+    return False
+
+
+def _prompt_warnings(sid: str, eid: str, shot_ids: list[str]) -> list[str]:
+    e = _ep(sid, eid)
+    s = settings_mod.for_episode(_s(), e)
+    b = store.bible(sid)
+    out = []
+    for shot_id in dict.fromkeys(shot_ids):
+        sh = store.find_shot(e, shot_id)
+        engine = sh.get("engine") or b["style"].get("default_engine") or "ltx"
+        for issue in shot_craft.lint(_motion_preview(sh, b, s, engine), sh, b):
+            if not issue["fixed"]:
+                out.append(f"{shot_id}: {issue['text']}")
+    return out
 
 
 @app.post("/api/s/{sid}/e/{eid}/takes")

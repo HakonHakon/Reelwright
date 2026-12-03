@@ -315,3 +315,86 @@ def as_text(a: dict, duration: float, info: dict | None = None, numbered: bool =
             out.append(line)
     text = "\n".join(out)
     return text if len(text) <= MAX_TEXT else text[:MAX_TEXT - 1].rsplit("\n", 1)[0] + "\n…"
+
+
+# ── one continuous shot -> timed beats (the shot's video prompt) ─────────────────────────────────────────────────
+
+BEATS_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "opening": {"type": "string", "description": "where everyone is and what they hold in the first frame"},
+        "beats": {"type": "array", "items": {
+            "type": "object",
+            "properties": {"start": {"type": "number"}, "end": {"type": "number"},
+                           "action": {"type": "string", "description": "one clear visible action, present tense"}},
+            "required": ["start", "end", "action"]}},
+        "camera": {"type": "string", "description": "the camera for the whole shot, e.g. 'static eye-level medium-wide'"},
+        "props": {"type": "string", "description": "objects that matter and how many of each, e.g. 'one upright vacuum'"},
+    },
+    "required": ["opening", "beats", "camera", "props"],
+}
+
+BEATS_SYSTEM = (
+    "You write the timed beat sheet of ONE continuous video shot for a video-generation model. You receive frames "
+    "sampled about once a second, each labelled with its time. Describe only what is visible: who does what, in "
+    "order, with start and end seconds. Each beat is one clear action of one or two people. Name the people with "
+    "the cast names you are given (match them by look and role); never invent names. Say where each person faces "
+    "(back to camera, toward the other, toward the camera) when it changes. Say how objects move between people. "
+    "No camera jargon in beats; the camera goes in 'camera'. Never describe on-screen text or watermarks.")
+
+
+def shot_beats(s: dict, video: str, cast: list[str], model_ref: str = "", log=lambda _m: None) -> dict:
+    """One continuous reference shot -> {"opening", "beats": [{start, end, action}], "camera", "props", "duration"}."""
+    info = media.probe(s["ffprobe"], video)
+    duration = float(info.get("video_duration") or info.get("duration") or 0)
+    if duration <= 0 or not info.get("width"):
+        raise VideoBriefError("The file has no playable video.")
+    if duration > 60:
+        raise VideoBriefError("Give one shot of up to a minute; trim the part this shot should copy.")
+    step = max(1.0, duration / MAX_FRAMES)
+    times = [(round(min(duration - 0.05, i * step + 0.05), 2), 0) for i in range(int(duration / step) + 1)]
+    with tempfile.TemporaryDirectory(prefix="reelwright-beats-") as work:
+        frames = _frames(s["ffmpeg"], video, times, work)
+        if not frames:
+            raise VideoBriefError("No frames could be read from the video.")
+        lines = [f"SHOT: {duration:.1f} s, one continuous take.", "CAST (use these names): " + "; ".join(cast),
+                 "FRAMES (attached images, in this order):"]
+        lines += [f"  Image {n}: {f['time']:.1f} s" for n, f in enumerate(frames, 1)]
+        chosen, role, conn = _model(s, model_ref)
+        log("Reading the shot frame by frame…")
+        try:
+            result = llm.chat(chosen, role, BEATS_SYSTEM, "\n".join(lines), BEATS_SCHEMA,
+                              images=[f["path"] for f in frames], temperature=0.2)
+        except (llm.LLMError, cloud.CloudError) as exc:
+            raise VideoBriefError(f"The model could not read the frames: {exc}") from exc
+    beats = []
+    for b in (result or {}).get("beats") or []:
+        try:
+            a, z = max(0.0, float(b.get("start") or 0)), min(duration, float(b.get("end") or 0))
+        except (TypeError, ValueError):
+            continue
+        text = _s(b.get("action"), 400)
+        if text and z > a:
+            beats.append({"start": round(a, 1), "end": round(z, 1), "action": text})
+    beats.sort(key=lambda b: b["start"])
+    if not beats:
+        raise VideoBriefError("The model found no actions in the shot.")
+    return {"opening": _s(result.get("opening"), 600), "beats": beats, "camera": _s(result.get("camera"), 200),
+            "props": _s(result.get("props"), 300), "duration": round(duration, 2)}
+
+
+def beats_prompt(sheet: dict, seconds: float, style: str = "") -> str:
+    """The beat sheet as a timed video prompt, scaled to the shot's length."""
+    scale = (float(seconds) / sheet["duration"]) if seconds and sheet.get("duration") else 1.0
+    fmt = lambda t: f"{t * scale:.1f}".rstrip("0").rstrip(".")
+    lines = [f"One continuous {fmt(sheet['duration'])}-second shot, no cuts. "
+             f"Camera: {(sheet.get('camera') or 'static').rstrip(' .')}."]
+    if style:
+        lines.append(style)
+    if sheet.get("props"):
+        lines.append(f"Objects: {sheet['props'].rstrip(' .;')}; no object is ever duplicated.")
+    if sheet.get("opening"):
+        lines.append(f"Start: {sheet['opening']}")
+    lines += [f"{fmt(b['start'])}–{fmt(b['end'])} s: {b['action']}" for b in sheet["beats"]]
+    lines.append("Same people, clothes and room from the first frame to the last. No captions, no dialogue.")
+    return "\n".join(lines)

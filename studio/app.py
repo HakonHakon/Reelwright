@@ -2204,6 +2204,33 @@ def _movie_take_only_render(sid: str, eid: str, shot_id: str, turn: dict, applie
     return turn
 
 
+def _movie_auto_recover(sid: str, eid: str, recovery: dict) -> bool:
+    """A step that failed with an error is tried once more by the Director itself, saying so in the chat, before it
+    asks the user. A step the user cancelled, or one that already failed the same way after a retry, is asked about.
+    Paid work is unaffected: a retried paid step still stops at its cost approval."""
+    if recovery.get("status") != "error":
+        return False
+    key = f"{recovery.get('kind')}:{recovery.get('shot_id') or ''}:{str(recovery.get('message') or '')[:120]}"
+    done = {}
+
+    def apply(ep):
+        state = ep.setdefault("movie_director", movie_director._initial(ep))
+        tried = state.setdefault("auto_recovered", [])
+        if key in tried:
+            return
+        tried.append(key)
+        del tried[:-50]
+        state.update({"recovery": None, "updated_at": store.now()})
+        done["yes"] = True
+    store.update_episode(sid, eid, apply)
+    if done:
+        step = recovery.get("kind") or "production"
+        movie_director.chat_event(sid, eid,
+            f"The {step} step stopped ({str(recovery.get('message') or 'an error')[:200]}). I’m trying it once more "
+            "on my own; if it fails the same way I’ll ask you.", event_id=f"auto-recover-{recovery.get('job_id')}")
+    return bool(done)
+
+
 def advance_movie_workflow(sid: str, eid: str) -> dict | None:
     with _movie_lock(sid, eid):
         state = None
@@ -2343,6 +2370,8 @@ def _advance_movie_workflow(sid: str, eid: str) -> dict | None:
         state = movie_director.refresh(sid, eid)
     if not state or state.get("mode") != "run" or state.get("paused") or state.get("active_job") or state.get("pending_question"):
         return state
+    if state.get("recovery") and _movie_auto_recover(sid, eid, state["recovery"]):
+        state = movie_director.refresh(sid, eid) or state
     if state.get("recovery"):
         recovery = state["recovery"]
         movie_director.ask(sid, eid,
@@ -2357,10 +2386,13 @@ def _advance_movie_workflow(sid: str, eid: str) -> dict | None:
     if not episode.get("gates", {}).get("shots"):
         _movie_gate(sid, eid, "shots")
         episode = store.get_episode(sid, eid) or {}
-        movie_director.chat_event(sid, eid,
-            f"I’ve turned your brief into {len(episode.get('scenes') or [])} scenes and {len(episode.get('shots') or [])} shots. "
-            "I’m preparing the cast sheets and location plates before I check the first frames. I’ll bring you a choice only when a check needs your judgment.",
-            event_id=f"plan-ready-{state.get('plan_revision', 1)}")
+        # Said once, for the first plan: every later edit reopened the gate and repeated "I've turned your brief into
+        # ... scenes", as if the film had been planned again.
+        if int(state.get("plan_revision") or 1) <= 1:
+            movie_director.chat_event(sid, eid,
+                f"I’ve turned your brief into {len(episode.get('scenes') or [])} scenes and {len(episode.get('shots') or [])} shots. "
+                "I’m preparing the cast sheets and location plates before I check the first frames. I’ll bring you a choice only when a check needs your judgment.",
+                event_id=f"plan-ready-{state.get('plan_revision', 1)}")
 
     # A feature film needs its reusable cast and location references before the first shot frame.
     if not episode.get("gates", {}).get("frames"):

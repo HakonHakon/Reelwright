@@ -101,3 +101,15 @@ def test_fitted_voice_clips_become_episode_media(tmp_path, monkeypatch):
     fit = store.rel(folder) + "/line_S01_SH01_fit.wav"
     jobs._register_audio(sid, eid, {"audio": [{"file": fit}, {"file": "elsewhere/x.wav"}]}, folder)
     assert store.get_episode(sid, eid)["audio_assets"] == [fit]
+
+
+def test_the_director_retries_a_failed_free_step_once_on_its_own(tmp_path, monkeypatch):
+    from studio import movie_director
+    sid, eid = setup(tmp_path, monkeypatch)
+    said = []
+    monkeypatch.setattr(movie_director, "chat_event", lambda s, e, text, **k: said.append(text))
+    failure = {"job_id": "j1", "status": "error", "kind": "audio", "message": "Choose media from this episode"}
+    assert app_mod._movie_auto_recover(sid, eid, failure) is True
+    assert store.get_episode(sid, eid)["movie_director"]["recovery"] is None and "once more" in said[0]
+    assert app_mod._movie_auto_recover(sid, eid, {**failure, "job_id": "j2"}) is False      # same failure again: ask
+    assert app_mod._movie_auto_recover(sid, eid, {**failure, "status": "cancelled", "message": "x"}) is False

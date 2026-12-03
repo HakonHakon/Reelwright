@@ -2614,6 +2614,24 @@ def has_motion_source(sh) -> bool:
                 or (sh.get("reference") or {}).get("start_s") is not None)
 
 
+def take_prompt(s, sh, b, engine, chained_seconds=None) -> str:
+    """The prompt a local take was rendered from, kept on the take so it can be looked up later (the Takes page,
+    the Director). A chained Wan take lists each segment's prompt."""
+    try:
+        if engine == "infinitetalk":
+            return prompts.infinitetalk_prompt(sh, b)
+        if engine == "ltx_lipsync":
+            return lipsync_engine.prompt(sh, b)
+        if engine == "wan" and chained_seconds:
+            n = prompts.wan_segment_count(sh, s)
+            return "\n\n".join(f"Segment {i + 1}/{n}: " + prompts.motion_prompt(sh, b, "wan", segment=(i, n))
+                                for i in range(n))
+        return prompts.motion_prompt(sh, b, "wan" if engine in ("wan", "wan_animate") else
+                                     "ltx" if engine == "ltx" else engine)
+    except Exception:
+        return ""
+
+
 def motion_used(sh) -> str:
     """The shot's current motion choice as stored on a take: 'upload:<file>', 'preset:<id>' or 'source' (the
     reconstructed episode's own window), in the order motion_driver picks them."""
@@ -3148,7 +3166,7 @@ def job_takes(job, sid, eid, shot_ids=None, takes=None, force=False, engine_over
                     frames = max(1, round(info["duration"] * info["fps"]))
                     check = take_identity_check(s, path, sh, b, info["duration"])
                     item = {"file": store.rel(path), "engine": engine, "model": model, "mode": mode,
-                            "seed": None, "frames": frames, "seconds": round(info["duration"], 2),
+                            "prompt": motion, "seed": None, "frames": frames, "seconds": round(info["duration"], 2),
                             "render_s": round(elapsed),
                             "flags": media.qc_video(path, seconds, info["duration"]) + identity_flags(check),
                             "first_frame": store.rel(first) if first else "",
@@ -3185,6 +3203,7 @@ def job_takes(job, sid, eid, shot_ids=None, takes=None, force=False, engine_over
                 info = media.probe(s["ffprobe"], path)
                 frames = max(1, round(info["duration"] * info["fps"]))
                 item = {"file": store.rel(path), "engine": engine, "model": model,
+                        "prompt": prompts.motion_prompt(sh, b, engine),
                         "seed": None, "frames": frames, "seconds": round(info["duration"], 2),
                         "render_s": round(elapsed), "flags": media.qc_video(path, info["duration"], info["duration"]),
                         "first_frame": store.rel(first), "sig": store.bible_signature(b, sh), "created": store.now()}
@@ -3201,7 +3220,7 @@ def job_takes(job, sid, eid, shot_ids=None, takes=None, force=False, engine_over
                 info = media.probe(s["ffprobe"], path)
                 frames = max(1, round(info["duration"] * info["fps"]))
                 item = {"file": store.rel(path), "engine": engine, "model": model,
-                        "remote_job_id": remote_job_id, "seed": None, "frames": frames,
+                        "prompt": prompts.motion_prompt(sh, b, engine), "remote_job_id": remote_job_id, "seed": None, "frames": frames,
                         "seconds": round(info["duration"], 2), "render_s": round(elapsed),
                         "flags": media.qc_video(path, seconds, info["duration"]),
                         "first_frame": store.rel(first), "sig": store.bible_signature(b, sh),
@@ -3322,6 +3341,7 @@ def job_takes(job, sid, eid, shot_ids=None, takes=None, force=False, engine_over
                     "flags": flags, "first_frame": store.rel(first),
                     "sig": store.bible_signature(b, sh), "created": store.now(),
                     "comfy_runs": _runs(c)[runs_mark:]}
+            item["prompt"] = take_prompt(s, sh, b, engine, wan_seconds if wf is None else None)
             if engine == "wan_animate":
                 # Which move drove this take, so the Takes page can tell a take made with an older choice apart.
                 item["motion"] = motion_used(sh)

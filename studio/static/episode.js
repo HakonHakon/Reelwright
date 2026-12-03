@@ -2145,6 +2145,7 @@ function takeCard(ctx, sh) {
     <div class="cands take-cands ${portrait ? "portrait" : ""}" style="--ar:${vw} / ${vh}"><div class="cands-in">${items.map((t, k) => `<div class="cand ${picked === k ? "sel" : ""}">
       <div class="frame"><video playsinline preload="none" controls ${t.first_frame || f?.file ? `poster="${media(t.first_frame || f.file)}"` : ''} src="${media(t.file)}"></video></div>
       <div class="meta"><span class="code">${esc(sh.id)}/T${k + 1}</span>${picked === k ? `<span class="pick">picked</span>` : ""}<span>${esc(t.model || t.engine)}${t.face_correction ? " · " + esc(t.face_correction) + " corrected" : ""}, ${t.seconds}s, ${t.render_s}s render</span> ${motionChip(ctx, sh, t)} ${(t.flags || []).map((x) => `<span class="chip warn">${esc(x)}</span>`).join(" ")}</div>
+      ${t.prompt ? `<details class="small take-prompt"><summary>Prompt used</summary><pre class="prompt">${esc(t.prompt)}</pre></details>` : ""}
       <div class="acts">${picked === k ? "" : `<button data-pick="${k}" data-shot="${sh.id}">Pick this</button>`}
         <button data-timeline-add="${k}" data-shot="${sh.id}">Add to timeline</button>
         <details class="cand-more"><summary aria-label="More actions for ${esc(sh.id)}/T${k + 1}">More</summary><div class="cand-pop">

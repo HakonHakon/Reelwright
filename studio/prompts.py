@@ -403,7 +403,10 @@ def openart_mentions(prompt: str, shot: dict, bible: dict) -> str:
 
     # Older and AI-authored shots may carry the previous trailing metadata format.
     # Remove it before ensuring each mention is attached to the action sentence.
-    prompt = re.sub(r"(?:\s*\.?\s*)(?:Cast|Characters):\s*[^.\n]+", "", prompt, flags=re.I)
+    # Only a bare list of mentions ("Cast: @a, @b."): the motion prompt's own "Characters: @name (looks...)" block
+    # is the cast's description, and matching it up to the first full stop cut a character's description in half.
+    prompt = re.sub(r"(?:\s*\.?\s*)(?:Cast|Characters):\s*@[\w-]+(?:\s*(?:,|and|&)\s*@[\w-]+)*\s*(?=[.\n]|$)", "",
+                    prompt, flags=re.I)
     prompt = re.sub(r"(?:\s*\.?\s*)Location:\s*@?[\w-]+", "", prompt, flags=re.I)
 
     def inline_prefix(value: str) -> None:

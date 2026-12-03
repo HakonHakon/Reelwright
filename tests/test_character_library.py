@@ -28,12 +28,12 @@ def test_a_trained_character_joins_a_project_locked_with_its_models(world):
     sid, eid, entry, client = world
     assert entry["refs"] == ["character_library/maryam/refs/front.jpg"] and entry["missing"] == []
     c = client.post(f"/api/s/{sid}/characters/from_library", json={"library_id": "maryam"}).json()
-    assert c["locked"] and c["library"] == {"id": "maryam", "version": 1, "trained": True}
+    assert c["locked"] and c["library"] == {"id": "maryam", "version": 1, "trained": True, "actor": "Maryam"}
     assert c["image_lora"]["model_family"] == "zimage" and c["trigger"] == "hknbln woman"
     assert c["refs"][0].startswith(f"series/{sid}/bible/characters/maryam/refs/library/")
     assert c["ref_views"] == {c["refs"][0]: "front"}
     edit = client.put(f"/api/s/{sid}/characters/maryam", json={"appearance": "someone else"})
-    assert edit.status_code == 409 and "trained library character" in edit.json()["detail"]
+    assert edit.status_code == 409 and "face cannot be edited" in edit.json()["detail"]
     assert client.put(f"/api/s/{sid}/characters/maryam", json={"voice": {"wpm": 150}}).status_code == 200
     with pytest.raises(elements.Locked):
         elements.set_locked(sid, "character", "maryam", False)
@@ -41,24 +41,41 @@ def test_a_trained_character_joins_a_project_locked_with_its_models(world):
     assert client.delete("/api/character_library/maryam").status_code == 409
 
 
-def test_the_director_updates_a_trained_character_everywhere(world, monkeypatch):
+def test_an_actor_plays_a_role_whose_name_and_costume_are_the_films(world, monkeypatch):
     sid, eid, entry, client = world
-    lib.add_to_project(sid, "maryam")
+    mother = client.post(f"/api/s/{sid}/characters/from_library", json={"library_id": "maryam", "role": "Mother"}).json()
+    assert mother["id"] == "mother" and mother["name"] == "Mother" and mother["library"]["actor"] == "Maryam"
+    assert mother["trigger"] == "hknbln woman" and mother["locked"]
     other = store.create_series("Second")["id"]
-    lib.add_to_project(other, "maryam")
+    nora = lib.add_to_project(other, "maryam", "Nora")
+    assert nora["name"] == "Nora"
+    # the role is the film's: name, costume and notes change; the face does not
+    ok = client.put(f"/api/s/{sid}/characters/mother", json={"name": "Mom", "outfits": {"default": "red coat"}})
+    assert ok.status_code == 200 and ok.json()["name"] == "Mom" and ok.json()["trigger"] == "hknbln woman"
+    assert client.put(f"/api/s/{sid}/characters/mother", json={"trigger": "x"}).status_code == 409
     monkeypatch.setattr(director.llm, "chat", lambda *a, **k: {"in_scope": True, "reply": "ok", "actions": [
-        {"type": "edit_character", "target": "maryam", "field": "outfit:robe", "value": "long cream robe", "reason": "r"},
-        {"type": "edit_character", "target": "maryam", "field": "trigger", "value": "other", "reason": "r"}]})
+        {"type": "edit_character", "target": "mother", "field": "outfit:robe", "value": "long cream robe", "reason": "r"},
+        {"type": "edit_character", "target": "mother", "field": "trigger", "value": "other", "reason": "r"}]})
     turn = director.chat({}, sid, eid, "she wears a robe")
     assert [a["status"] for a in turn["actions"]] == ["proposed", "invalid"]          # trigger comes from training
     director.apply(sid, eid, turn["actions"][0]["id"])
-    assert lib.get("maryam")["outfits"] == {"default": "olive top", "robe": "long cream robe"}
-    for s in (sid, other):
-        c = store.get_character(s, "maryam")
-        assert c["outfits"]["robe"] == "long cream robe" and c["library"]["version"] == lib.get("maryam")["library"]["version"]
+    assert store.get_character(sid, "mother")["outfits"]["robe"] == "long cream robe"
+    assert "robe" not in store.get_character(other, "nora")["outfits"]                # another film's role untouched
+    # the actor's face changes reach every role, the roles keep their names and costumes
+    lib.director_update("maryam", {"ref_views": {}})
+    e = lib.get("maryam"); e["image_lora"] = {**e["image_lora"], "strength": 0.8}; lib._save(e); lib.sync_projects("maryam")
+    assert store.get_character(sid, "mother")["image_lora"]["strength"] == 0.8
+    assert store.get_character(sid, "mother")["name"] == "Mom" and store.get_character(other, "nora")["name"] == "Nora"
     with pytest.raises(lib.LibraryError):
         lib.director_update("maryam", {"image_lora": {}})
-    assert lib.director_update("maryam", {"appearance": "new text"})["appearance"] == "A woman, 30."   # filled once
+
+
+def test_the_face_detailer_leaves_the_lora_actor_and_fixes_the_rest():
+    from studio import face_detail
+    faces = [{"box": [100, 50, 60, 60]}, {"box": [400, 120, 40, 40]}]
+    people = [{"id": "mother", "position": "left", "skip": True}, {"id": "kid", "position": "right"}]
+    pairs = face_detail.assign(faces, people)
+    assert [(f["box"][0], p["id"]) for f, p in pairs] == [(100, "mother"), (400, "kid")]   # matched by position
 
 
 def test_the_director_can_cast_a_library_character(world, monkeypatch):
@@ -66,7 +83,7 @@ def test_the_director_can_cast_a_library_character(world, monkeypatch):
     monkeypatch.setattr(director.llm, "chat", lambda *a, **k: {"in_scope": True, "reply": "ok", "actions": [
         {"type": "add_library_character", "target": "maryam", "field": "", "value": "", "reason": "she plays Nora"}]})
     turn = director.chat({}, sid, eid, "use Maryam")
-    assert turn["actions"][0]["summary"] == "Add Maryam from the character library (trained, locked)"
+    assert turn["actions"][0]["summary"] == "Cast Maryam from the character library (trained face, locked)"
     director.apply(sid, eid, turn["actions"][0]["id"])
     assert store.get_character(sid, "maryam")["library"]["trained"]
 
@@ -101,3 +118,33 @@ def test_a_shot_with_a_trained_character_draws_on_z_image_with_her_trigger(world
     assert prompts.image_loras(sh, b, 1.0) == [{"name": "character_library/m.safetensors", "strength": 1.0,
                                                 "model_family": "zimage"}]
     assert "hknbln woman" in prompts.image_prompt(sh, b)
+
+
+def test_a_mixed_cast_frame_gets_each_face_from_its_own_source(world, tmp_path, monkeypatch):
+    from studio import face_detail, jobs
+    sid, eid, entry, client = world
+    lib.add_to_project(sid, "maryam", "Mother")
+    kid = store.new_character("Kid")
+    photo = tmp_path / "kid.jpg"; Image.new("RGB", (64, 64), "red").save(photo)
+    kid["refs"] = [str(photo)]
+    store.save_character(sid, kid, bump=False)
+    b = store.bible(sid)
+    sh = planner.new_shot(id="S01_SH01", characters=[{"id": "mother", "position": "left", "outfit": "default"},
+                                                     {"id": "kid", "position": "right", "outfit": "default"}])
+    frame = tmp_path / "c001.png"; Image.new("RGB", (64, 64), "blue").save(frame)
+    seen = {}
+    monkeypatch.setattr(face_detail, "detail", lambda job, s, c, src, people, out: seen.update(people=people) or
+                        (Image.open(src).save(out), {"faces": []})[1])
+    monkeypatch.setattr(jobs, "_identity_check", lambda *a: {"identity_similarity": {}})
+
+    class C:
+        def free(self): pass
+
+    class Job:
+        def check(self): pass
+        def say(self, t): pass
+    cands = [{"file": store.rel(str(frame))}]
+    jobs.mixed_cast_faces(Job(), {}, C(), sh, b, cands)
+    by_id = {p["id"]: p for p in seen["people"]}
+    assert by_id["mother"]["only_below"] == jobs.LORA_FACE_HOLDS and "only_below" not in by_id["kid"]
+    assert cands[0]["raw"].endswith("c001_raw.png")

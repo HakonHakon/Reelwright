@@ -100,12 +100,11 @@ def system_prompt(autopilot: bool = False) -> str:
         "character's face in that shot's frame and take (strength subtle, clear or intense; an empty expression clears "
         "it). Expressions: " + ", ".join(expressions_keys()) + ". Use it whenever the story beat needs a readable "
         "emotion (grief, joy, shock); prefer intense for big turns.\n"
-        "- Character library (character_library in PROJECT): characters kept across projects. A trained one has its "
-        "own image/video models and is the most faithful way to show that person: when the story needs that person, "
-        "propose add_library_character with its id instead of inventing a new character. A trained character's name, "
-        "photos, trigger words and models are fixed; you may still set its outfits ('outfit:<key>'), default_outfit, "
-        "acting_notes, or fill an empty appearance with edit_character; those changes go to the library and every "
-        "project using it.\n"
+        "- Character library (character_library in PROJECT): actors kept across projects. A trained actor has their "
+        "own image/video models and keeps their face most faithfully, so cast one for a role instead of inventing a "
+        "new face: add_library_character with the actor's id as target and the role's name in this film as value "
+        "(e.g. 'Mother'). The role's name, outfits ('outfit:<key>'), default_outfit and acting_notes are this film's "
+        "and editable with edit_character; the actor's face (photos, trigger words, models, appearance) is fixed.\n"
         "- Motion library (motion_library in PROJECT): reusable movement clips (walks, talking gestures, sitting, turns, "
         "waves, dances...). Set a shot's motion_preset to a clip id when the shot's body movement should follow it; "
         "the shot then renders with Wan 2.2 Animate, its first frame performing that movement. Match the clip's people "
@@ -393,14 +392,16 @@ def check(sid: str, eid: str, action: dict) -> str:
             raise Invalid(f"{c['name']} has no outfit {value.strip()!r}")
         proposed = _character_change(c, field, value)
         if (c.get("library") or {}).get("trained"):
-            # A trained library character: the Director fills and updates outfits, notes and a missing appearance
-            # in the library (every project using it follows); its trained identity stays.
+            # Played by a trained library actor: the role (name, costumes, notes) is this film's; the face is the
+            # actor's, of which the Director may only fill an empty appearance (in the library).
             base = "outfits" if field.startswith("outfit:") else field
-            if base not in character_library.DIRECTOR_FIELDS:
-                raise Invalid(f"{c['name']} is a trained library character; its {field} comes from training")
-            if base == "appearance" and (c.get("appearance") or "").strip():
-                raise Invalid(f"{c['name']}'s appearance comes from training and is already filled")
-            return f"Update {c['name']}'s {field} in the character library"
+            if base == "appearance":
+                if (c.get("appearance") or "").strip():
+                    raise Invalid(f"{c['name']}'s face comes from the actor's training and is already described")
+                return f"Fill the actor's appearance for {c['name']} in the character library"
+            if base not in character_library.ROLE_FIELDS:
+                raise Invalid(f"{c['name']} is played by a trained actor; their {field} comes from training")
+            return f"Change {c['name']}'s {field} (this film's role)"
         try:
             elements.guard_identity("character", c, proposed)
         except elements.Locked as exc:
@@ -410,9 +411,11 @@ def check(sid: str, eid: str, action: dict) -> str:
         entry = character_library.get(target)
         if not entry:
             raise Invalid(f"no library character {target}")
-        if any((c.get("library") or {}).get("id") == target for c in store.list_characters(sid)):
+        role = value.strip()
+        if not role and any((c.get("library") or {}).get("id") == target for c in store.list_characters(sid)):
             return f"Refresh {entry['name']} from the character library"
-        return f"Add {entry['name']} from the character library" + (" (trained, locked)" if character_library.is_trained(entry) else "")
+        return (f"Cast {entry['name']}" + (f" as {role}" if role else "") + " from the character library"
+                + (" (trained face, locked)" if character_library.is_trained(entry) else ""))
     if kind == "edit_location":
         loc = store.get_location(sid, target)
         if not loc:
@@ -557,12 +560,14 @@ def apply(sid: str, eid: str, proposal_id: str, submit_replan=None) -> dict:
         result["job"] = submit_replan(target)
     elif kind == "edit_character":
         c = store.get_character(sid, target)
-        if (c.get("library") or {}).get("trained"):
-            character_library.director_update(c["library"]["id"], _character_change(c, field, value))
+        if (c.get("library") or {}).get("trained") and field == "appearance":
+            character_library.director_update(c["library"]["id"], {"appearance": value.strip()})
+        elif (c.get("library") or {}).get("trained"):
+            store.save_character(sid, {**c, **_character_change(c, field, value), "draft": False}, bump=True)
         else:
             store.save_character(sid, {**c, **_character_change(c, field, value), "draft": False}, bump=True)
     elif kind == "add_library_character":
-        result["character"] = character_library.add_to_project(sid, target)["id"]
+        result["character"] = character_library.add_to_project(sid, target, value)["id"]
     elif kind == "edit_location":
         loc = store.get_location(sid, target)
         store.save_location(sid, {**loc, field: value.strip(), "draft": False}, bump=True)

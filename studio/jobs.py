@@ -2299,6 +2299,8 @@ def job_frames(job, sid, eid, shot_ids=None, force=False, source_override="", ch
                       "image_options": image_options or {},
                       "check": _identity_check(p, sh, b) if is_cloud and found else None}
                      for k, p in enumerate(paths)]
+            if src == "flux_lora" and loras:
+                mixed_cast_faces(job, s, c, sh, b, cands)
             for cand in cands:
                 check = cand.get("check") or {}
                 if check.get("issues") and any("does not sufficiently resemble" in issue for issue in check["issues"]):
@@ -3899,6 +3901,38 @@ def job_frames_once(job, sid, eid, shot_ids, source, openart_approval=None):
     store.update_episode(sid, eid, apply)
     for line in report:
         job.say(line)
+
+
+LORA_FACE_HOLDS = 0.5      # a LoRA actor's face at least this close to their photos is left as the LoRA drew it
+
+
+def mixed_cast_faces(job, s, c, sh, b, cands) -> None:
+    """Faces in a frame drawn with a character's trained LoRA (a library actor). The LoRA draws its actor, and also
+    pulls every other face toward theirs (a kid the user defined from photos came out with the mother's features).
+    The face detailer gives each cast member without a LoRA their face from their portrait, and redraws a LoRA actor
+    from their own photos only where the LoRA face is weak (turned heads in medium-wide shots measured 0.29-0.47;
+    detailed 0.66-0.76). The corrected picture replaces the candidate (the raw one is kept as "raw")."""
+    from . import face_detail
+    people = face_detail_people(sh, b)
+    if not people:
+        return
+    with_lora = {ch["id"] for ch, _ in prompts.characters_in(sh, b) if (ch.get("image_lora") or {}).get("name")}
+    for p in people:
+        if p["id"] in with_lora:
+            p["only_below"] = LORA_FACE_HOLDS
+    c.free()
+    for cand in cands:
+        job.check()
+        src = store.abs_media(cand["file"])
+        raw = os.path.splitext(src)[0] + "_raw.png"
+        shutil.copy2(src, raw)
+        report = face_detail.detail(job, s, c, raw, people, src)
+        cand.update(raw=store.rel(raw), face_detail=report["faces"], check=_identity_check(src, sh, b))
+        job.say(f"  {os.path.basename(src)}: " + ", ".join(
+            f"{f['id']} {f['before']}" + (" (LoRA face holds)" if f.get("already") else
+                                         f"→{f['after']}{'' if f['kept'] else ' (kept as drawn)'}")
+            for f in report["faces"]))
+    c.free()
 
 
 def face_detail_people(sh, b) -> list[dict]:

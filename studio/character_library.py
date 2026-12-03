@@ -21,6 +21,10 @@ import time
 from . import settings, store
 
 IDENTITY = ("name", "trigger", "refs", "ref_views", "image_lora", "video_lora")   # trained: from training, read-only
+# A library character is an actor; in a project it plays a role. The face (photos, trigger words, models, the
+# appearance text) is the actor's and stays locked; the role's name, costumes and notes belong to the project.
+FACE = ("trigger", "refs", "ref_views", "image_lora", "video_lora", "appearance")
+ROLE_FIELDS = ("name", "outfits", "default_outfit", "acting_notes", "never_change", "brief_look", "voice", "frame_source")
 DIRECTOR_FIELDS = ("appearance", "brief_look", "outfits", "default_outfit", "acting_notes", "ref_views", "voice")
 REQUIRED = ("refs", "trigger", "appearance")
 
@@ -167,35 +171,46 @@ def _not_found(lid):
 
 # ── projects ─────────────────────────────────────────────────────────────────────────────────────────────────────
 
-def _project_copy(entry: dict, sid: str, cid: str, current: dict | None) -> dict:
-    """The library entry as a project character: refs copied into the project, outfits the project added kept."""
-    c = copy.deepcopy(current) if current else store.new_character(entry["name"])
+def _project_copy(entry: dict, sid: str, cid: str, current: dict | None, role: str = "") -> dict:
+    """The library actor as a project character playing a role: the face (photos, triggers, models, appearance) from
+    the library; the role's name, costumes and notes from the project (the actor's wardrobe fills what it lacks)."""
+    c = copy.deepcopy(current) if current else store.new_character(role or entry["name"])
     dest = os.path.join(store.char_dir(sid, cid), "refs", "library")
     refs = _copy_refs(entry.get("refs") or [], dest)
     views = {new: (entry.get("ref_views") or {}).get(old) for new, old in zip(refs, entry.get("refs") or [])}
-    for field in IDENTITY + ("appearance", "brief_look", "acting_notes"):
+    for field in FACE:
         if field in entry and entry[field] not in (None, "", [], {}):
             c[field] = copy.deepcopy(entry[field])
     c.update(id=cid, refs=refs, ref_views={k: v for k, v in views.items() if v}, draft=False)
+    if not current:
+        c["name"] = role or entry["name"]
+        for field in ("acting_notes", "brief_look"):
+            if entry.get(field):
+                c[field] = copy.deepcopy(entry[field])
     c["outfits"] = {**(entry.get("outfits") or {}), **((current or {}).get("outfits") or {})}
     if not (current or {}).get("default_outfit"):
         c["default_outfit"] = entry.get("default_outfit") or next(iter(c["outfits"] or {"default": ""}))
     trained = is_trained(entry)
-    c["library"] = {"id": entry["id"], "version": entry["library"]["version"], "trained": trained}
+    c["library"] = {"id": entry["id"], "version": entry["library"]["version"], "trained": trained,
+                    "actor": entry["name"]}
     c["locked"] = trained or bool((current or {}).get("locked"))
     return c
 
 
-def add_to_project(sid: str, lid: str) -> dict:
-    """Put a library character into a project (a locked copy for a trained one). Adding it again refreshes it."""
+def add_to_project(sid: str, lid: str, role: str = "") -> dict:
+    """Cast a library actor in a project, as `role` (the character's name in this film; the actor's name when
+    empty). A trained actor's face is locked. Without a new role name, casting the same actor again refreshes the
+    existing copy; with one, the actor plays another part."""
     entry = get(lid) or _not_found(lid)
-    existing = next((c for c in store.list_characters(sid) if (c.get("library") or {}).get("id") == lid), None)
+    role = str(role or "").strip()
+    existing = next((c for c in store.list_characters(sid) if (c.get("library") or {}).get("id") == lid
+                     and (not role or c.get("name") == role)), None)
     if existing:
         c = _project_copy(entry, sid, existing["id"], existing)
     else:
         taken = {c["id"] for c in store.list_characters(sid)}
-        cid = store._unique(store.slug(entry["id"], "character"), taken)
-        c = _project_copy(entry, sid, cid, None)
+        cid = store._unique(store.slug(role or entry["id"], "character"), taken)
+        c = _project_copy(entry, sid, cid, None, role)
     c = store.save_character(sid, c, bump=bool(existing))
     store.relink_characters(sid)
     return c

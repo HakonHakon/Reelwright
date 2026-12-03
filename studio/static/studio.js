@@ -676,8 +676,11 @@ async function viewSeries(view, sid) {
       `<button data-libadd="${esc(e.id)}" title="${esc(e.appearance || "")}">${e.refs?.[0] ? `<img src="${media(e.refs[0])}" alt="" style="height:22px;width:22px;border-radius:50%;object-fit:cover;vertical-align:middle;margin-right:4px">` : ""}Add ${esc(e.name)}${e.library?.trained ? " · trained" : ""}</button>`).join(" ");
     box.onclick = async (ev) => {
       const b = ev.target.closest("[data-libadd]"); if (!b) return;
+      const actor = avail.find((e) => e.id === b.dataset.libadd);
+      const role = prompt(`Which role does ${actor?.name || "this actor"} play in this project? (their face and models stay; the name is the role's)`, actor?.name || "");
+      if (role === null) return;
       b.disabled = true;
-      try { const c = await POST(`/api/s/${sid}/characters/from_library`, { library_id: b.dataset.libadd }); delete App.sd[sid]; toast(`${c.name} added from the library.`); location.hash = `#/s/${sid}/c/${c.id}`; }
+      try { const c = await POST(`/api/s/${sid}/characters/from_library`, { library_id: b.dataset.libadd, role }); delete App.sd[sid]; toast(`${actor?.name} cast as ${c.name}.`); location.hash = `#/s/${sid}/c/${c.id}`; }
       catch (err) { b.disabled = false; toast(String(err.message || err), true); }
     };
   }).catch(() => {});
@@ -812,8 +815,10 @@ async function viewLibrary(view) {
     ${lib.length ? lib.map(card).join("") : `<div class="empty"><b>No library characters yet</b>Open a character in a project and choose “Save to character library”.</div>`}`;
   view.onchange = async (ev) => {
     const sel = ev.target.closest("[data-libproject]"); if (!sel || !sel.value) return;
-    const lid = sel.closest("[data-lib]").dataset.lib;
-    try { const c = await POST(`/api/s/${sel.value}/characters/from_library`, { library_id: lid }); delete App.sd[sel.value]; toast(`${c.name} added to the project.`); location.hash = `#/s/${sel.value}/c/${c.id}`; }
+    const lid = sel.closest("[data-lib]").dataset.lib, actor = lib.find((e) => e.id === lid);
+    const role = prompt(`Which role does ${actor?.name} play in that project?`, actor?.name || "");
+    if (role === null) { sel.value = ""; return; }
+    try { const c = await POST(`/api/s/${sel.value}/characters/from_library`, { library_id: lid, role }); delete App.sd[sel.value]; toast(`${actor?.name} cast as ${c.name}.`); location.hash = `#/s/${sel.value}/c/${c.id}`; }
     catch (err) { sel.value = ""; toast(String(err.message || err), true); }
   };
   view.onclick = async (ev) => {
@@ -840,7 +845,7 @@ async function viewCharacter(view, sid, cid) {
   view.innerHTML = `
     <div class="page-head">${charThumb(c) ? `<img class="thumb square" src="${charThumb(c)}" data-zoom="${charThumb(c)}" style="width:72px;height:72px;border-radius:50%">` : ""}
       <div><h1>${esc(c.name)}</h1><div class="row sub"><span class="chip">v${c.version}</span><span class="chip ${c.image_lora?.name ? "accent" : ""}">${c.image_lora?.name ? "LoRA set" : "no LoRA"}</span><span class="chip">${(c.refs || []).length} reference photos</span>${lockChip("character", c)}</div></div></div>
-    ${c.library?.trained ? `<div class="notice">Trained library character: its photos, trigger words and models come from its training and cannot be edited here. The Director keeps its outfits and notes up to date in the <a href="#/library">character library</a>; every project using it follows.</div>`
+    ${c.library?.trained ? `<div class="notice">Played by <b>${esc(c.library.actor || c.library.id)}</b> from the <a href="#/library">character library</a>. The face (photos, trigger words, models, appearance) comes from the actor's training and is locked; this role's name, outfits, acting notes and voice are yours to edit.</div>`
       : c.locked ? `<div class="notice">Locked: its photos, appearance and outfits are this character's approved identity. Unlock to change them.</div>` : ""}
     ${c.library ? "" : `<div class="row small" style="margin:6px 0"><button id="to-library" title="Keep this character for other projects">Save to character library</button></div>`}
     ${c.draft ? `<div class="notice">Drafted from the story - review the description, pick a LoRA, then save.</div>` : ""}
@@ -931,11 +936,13 @@ async function viewCharacter(view, sid, cid) {
   if (c.library?.trained) {
     // Read-only identity: only the voice settings stay editable (they are per project); the rest is the library's.
     $$(".card.form-grid input, .card.form-grid textarea, .card.form-grid select", view)
-      .forEach((el) => { if (!["f-wpm", "f-voice"].includes(el.id)) el.disabled = true; });
-    $("#save").textContent = "Save voice";
+      .forEach((el) => { if (!["f-name", "f-outfits", "f-defout", "f-never", "f-acting", "f-wpm", "f-voice"].includes(el.id)) el.disabled = true; });
+    $("#save").textContent = "Save role";
     $("#save").onclick = async () => {
-      await PUT(`/api/s/${sid}/characters/${cid}`, { voice: { ...(c.voice || {}), wpm: +$("#f-wpm").value || 140, description: $("#f-voice").value } });
-      toast("Voice saved."); route();
+      const all = collect();
+      const role = Object.fromEntries(["name", "outfits", "default_outfit", "never_change", "acting_notes", "voice"].filter((k) => k in all).map((k) => [k, all[k]]));
+      try { await PUT(`/api/s/${sid}/characters/${cid}`, role); delete App.sd[sid]; toast("Role saved."); route(); }
+      catch (err) { toast(String(err.message || err), true); }
     };
   }
   const toLib = $("#to-library");

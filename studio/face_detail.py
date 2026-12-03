@@ -95,8 +95,9 @@ def options(s: dict) -> dict:
 
 
 def detail(job, s: dict, client, frame_path: str, people: list[dict], out_path: str, seed: int | None = None) -> dict:
-    """Correct every assigned face in frame_path; writes out_path. people: [{id, name, position, ref}] where ref is
-    an absolute path to a front portrait. Returns {faces: [{id, before, after, kept}]}."""
+    """Correct every assigned face in frame_path; writes out_path. people: [{id, name, position, ref, skip?}] where
+    ref is an absolute path to a front portrait; a person with skip is matched to a face but not redrawn.
+    Returns {faces: [{id, before, after, kept}]}."""
     import cv2
     from . import detect, workflows
 
@@ -115,8 +116,15 @@ def detail(job, s: dict, client, frame_path: str, people: list[dict], out_path: 
     with tempfile.TemporaryDirectory(prefix="reelwright_face_detail_") as work:
         for n, (face, person) in enumerate(pairs):
             job.check()
+            if person.get("skip"):
+                continue        # assigned so the others match their faces, but drawn by its own LoRA: left as is
             ref_emb = detect.reference_embedding(person["ref"])
             before = detect.similarity(detect.embedding(img, face["raw"]), ref_emb) if ref_emb is not None else None
+            if person.get("only_below") is not None and before is not None and before >= person["only_below"]:
+                # a LoRA actor whose face already holds: not redrawn
+                report.append({"id": person["id"], "before": round(before, 3), "after": round(before, 3),
+                               "kept": False, "face_px": int(face["box"][2]), "already": True})
+                continue
             crop = crop_box(face["box"], W, H, opt["context"])
             side = crop[2] - crop[0]
             crop_path = os.path.join(work, f"crop{n}.png")

@@ -1033,7 +1033,7 @@ def char_create(sid: str, body: dict = Body(...)):
     return c
 
 
-TRAINED_EDITABLE = {"voice", "frame_source", "elevenlabs_voice", "never_change"}
+TRAINED_EDITABLE = set(character_library.ROLE_FIELDS) | {"elevenlabs_voice"}
 
 
 # ── character library ───────────────────────────────────────────────────
@@ -1121,7 +1121,7 @@ def char_from_library(sid: str, body: dict = Body(...)):
         entry = character_library.get(lid) or _404("library character")
         if entry.get("missing") and "appearance" in entry["missing"]:
             _library_fill(lid)
-        return character_library.add_to_project(sid, lid)
+        return character_library.add_to_project(sid, lid, str(body.get("role") or ""))
     except character_library.LibraryError as exc:
         _library_error(exc)
 
@@ -1130,12 +1130,19 @@ def char_from_library(sid: str, body: dict = Body(...)):
 def char_put(sid: str, cid: str, body: dict = Body(...)):
     cur = store.get_character(sid, cid) or _404("character")
     if (cur.get("library") or {}).get("trained"):
-        # A trained library character: its identity comes from training; the Director fills and updates the rest.
+        # A trained library actor playing a role: the face (photos, triggers, models, appearance) is locked; the
+        # role's name, costumes and notes are the project's to edit.
         changed = [k for k, v in body.items() if k not in TRAINED_EDITABLE and k not in ("id", "version", "draft")
                    and v != cur.get(k)]
         if changed:
-            raise HTTPException(409, f"{cur.get('name')} is a trained library character and cannot be edited "
-                                     f"({', '.join(sorted(changed))}). Ask the Director for outfits or notes.")
+            raise HTTPException(409, f"{cur.get('name')} is played by the trained actor "
+                                     f"{cur['library'].get('actor') or cur['library']['id']}; their face cannot be "
+                                     f"edited ({', '.join(sorted(changed))}).")
+        role = {k: v for k, v in body.items() if k in TRAINED_EDITABLE}
+        c = store.save_character(sid, {**cur, **role, "draft": False}, bump=True)
+        if (cur.get("name") or "") != (c.get("name") or ""):
+            store.relink_characters(sid)
+        return c
     _guard(lambda: elements.guard_identity("character", cur, body))
     keep = {k: cur.get(k) for k in ("id", "refs", "sheet", "version")}
     merged = {**cur, **body, **keep, "draft": False}

@@ -113,3 +113,47 @@ def test_the_director_retries_a_failed_free_step_once_on_its_own(tmp_path, monke
     assert store.get_episode(sid, eid)["movie_director"]["recovery"] is None and "once more" in said[0]
     assert app_mod._movie_auto_recover(sid, eid, {**failure, "job_id": "j2"}) is False      # same failure again: ask
     assert app_mod._movie_auto_recover(sid, eid, {**failure, "status": "cancelled", "message": "x"}) is False
+
+
+def test_editing_one_shot_of_an_approved_film_reopens_only_that_shot(tmp_path, monkeypatch):
+    from studio import movie_director
+    monkeypatch.setattr(settings, "DATA_ROOT", str(tmp_path))
+    monkeypatch.setattr(settings, "SETTINGS_PATH", str(tmp_path / "settings.json"))
+    sid = store.create_series("Eden")["id"]
+    monkeypatch.setattr(movie_director, "is_movie", lambda s: True)
+    monkeypatch.setattr(store, "get_series", lambda s: {"id": s, "production_type": "movie"})
+    store.save_character(sid, store.new_character("Lilith"), bump=False)
+    store.save_location(sid, store.new_location("Lake", variants={"day": ""}), bump=False)
+    eid = store.create_episode(sid, "One")["id"]
+
+    def approved(ep):
+        ep["scenes"] = [{"id": "S01", "location_id": "lake"}]
+        ep["shots"] = [planner.new_shot(id=f"S01_SH0{i}", scene_id="S01", order=i, location_id="lake", engine="wan",
+                                        action="She waits.", characters=[{"id": "lilith", "outfit": "default"}])
+                       for i in (1, 2)]
+        for sh in ep["shots"]:
+            sh["frame"].update(candidates=[{"file": "f.png"}], selected=0, locked=True)
+            sh["takes"].update(items=[{"file": "t.mp4"}], selected=0, locked=True)
+        ep["gates"] = {"shots": True, "frames": True, "animatic": True, "takes": True}
+        ep["movie_director"] = {**movie_director._initial(ep), "mode": "run", "paused": False}
+    store.update_episode(sid, eid, approved)
+    client = TestClient(app, client=("127.0.0.1", 43210))
+    client.put(f"/api/s/{sid}/e/{eid}/shots", json=client.get(f"/api/s/{sid}/e/{eid}").json()["shots"])  # studio form
+    store.update_episode(sid, eid, lambda ep: [ep.update(gates=dict.fromkeys(ep["gates"], True))] +
+                         [sh[k].update(locked=True) for sh in ep["shots"] for k in ("frame", "takes")]
+                         + [ep["movie_director"].update(change_review=None, pending_question=None)])
+    shots = client.get(f"/api/s/{sid}/e/{eid}").json()["shots"]
+    shots[0]["action"] = "She turns her back to us and faces the lake."
+    assert client.put(f"/api/s/{sid}/e/{eid}/shots", json=shots).status_code == 200
+    e = store.get_episode(sid, eid)
+    assert all(e["gates"].values())                                         # nothing to approve again
+    one, two = store.find_shot(e, "S01_SH01"), store.find_shot(e, "S01_SH02")
+    assert not one["frame"]["locked"] and not one["takes"]["locked"]
+    assert two["frame"]["locked"] and two["takes"]["locked"], e["movie_director"].get("change_review")
+    review = e["movie_director"]["change_review"]
+    assert review["shots"] == ["S01_SH01"] and review["frames"] == ["S01_SH01"] and "action" in review["changes"][0]
+    state = app_mod.advance_movie_workflow(sid, eid)
+    question = state["pending_question"]
+    assert question["kind"] == "change_review" and [c["id"] for c in question["choices"]] == ["approve_changes", "hold_changes"]
+    asked = store.get_episode(sid, eid)["director"]["messages"][-1]["content"]
+    assert "S01_SH01" in asked and "keeps its approved" in asked

@@ -485,7 +485,8 @@ def apply(sid: str, eid: str, proposal_id: str, submit_replan=None) -> dict:
                                  if x["order"] == sh["order"] - 1), None)
                     if not planner.chain_ok(prev, sh):
                         raise Invalid(f"{shot_id} cannot chain: the previous shot is in another scene or place")
-            ep["gates"]["shots"] = False
+            if (store.get_series(sid) or {}).get("production_type") != "movie":
+                ep["gates"]["shots"] = False      # a film reopens only the edited shots (movie_director.invalidate_plan)
         store.update_episode(sid, eid, edit)
     elif kind == "delete_shot":
         ids = set(_shot_ids(e, target))

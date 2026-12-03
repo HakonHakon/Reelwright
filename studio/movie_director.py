@@ -49,10 +49,13 @@ def drop_auto_notes(shot: dict, fields=("image_prompt_extra", "motion_prompt_ext
             shot.setdefault("frame_diagnoses_archived", []).extend(shot.pop("frame_diagnoses"))
 
 
-def invalidate_plan(episode: dict, shot_ids: list[str], frame_ids: list[str] | None = None) -> None:
+def invalidate_plan(episode: dict, shot_ids: list[str], frame_ids: list[str] | None = None,
+                    changes: list[str] | None = None, review: bool = True) -> None:
     """Record a plan revision and reopen review for exactly the shots that were changed. frame_ids: the shots
     whose first frame must be redrawn (default: all of shot_ids); the others keep their locked frame and only
-    get a new take."""
+    get a new take. The film-wide approvals (shot list, frames, takes) stay: every unchanged shot keeps its
+    approved frame and take, so nothing has to be approved again from the shot list. With `review`, the Director
+    first shows `changes` and what it will redo, and waits for the user's go-ahead."""
     state = episode.get("movie_director")
     if not isinstance(state, dict):
         state = _initial(episode)
@@ -63,11 +66,13 @@ def invalidate_plan(episode: dict, shot_ids: list[str], frame_ids: list[str] | N
             if shot.get("id") in frames:
                 (shot.get("frame") or {})["locked"] = False
             (shot.get("takes") or {})["locked"] = False
-    episode.setdefault("gates", {}).update({"shots": False, "frames": False, "animatic": False, "takes": False})
+    # The cut no longer matches the film; the approvals of the unchanged shots still hold.
     episode["outputs"] = {}
     state = {**state, "version": VERSION, "plan_revision": int(state.get("plan_revision") or 1) + 1,
              "invalidated_shots": sorted(set(shot_ids)), "stage": "plan_review", "status": "awaiting_review",
              "pending_question": None, "recovery": None, "assembly_decision": None,
+             "change_review": ({"shots": sorted(affected), "frames": sorted(frames & affected),
+                                "changes": [str(c)[:300] for c in (changes or [])][:20]} if review and affected else None),
              "updated_at": store.now()}
     for key in list((state.get("auto_retries") or {})):
         if any(key.endswith(f":{shot_id}") for shot_id in affected):

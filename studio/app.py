@@ -1490,7 +1490,7 @@ def _apply_movie_actions(sid: str, eid: str, actions: list[dict], take_only: str
     """Apply only the validated, stored Director proposals, then reopen exactly what they change: a motion or
     video change reopens only the take (the locked frame stays); a picture change reopens the frame and take
     and drops the Director's older automatic notes so they cannot contradict the request."""
-    applied, affected, source_changed, frame_changed = [], set(), set(), set()
+    applied, affected, source_changed, frame_changed, summaries = [], set(), set(), set(), []
 
     def replan(scene_id):
         _ensure_idle(sid, eid)
@@ -1513,6 +1513,7 @@ def _apply_movie_actions(sid: str, eid: str, actions: list[dict], take_only: str
             frame_changed.update(action_shots)
         director.apply(sid, eid, str(item.get("id") or ""), submit_replan=replan)
         applied.append(str(item.get("id") or ""))
+        summaries.append(str(item.get("summary") or f"{item.get('type')} {item.get('target')}"))
     if affected:
         frame_changed = _movie_expand_dependencies(sid, eid, frame_changed) if frame_changed else set()
         affected = affected | frame_changed
@@ -1535,7 +1536,8 @@ def _apply_movie_actions(sid: str, eid: str, actions: list[dict], take_only: str
                             takes.setdefault("items_archived", []).extend(takes["items"])
                         takes.update({"items": [], "selected": None, "locked": False})
                         state.setdefault("auto_retry_pending", {}).pop(shot_id, None)
-                movie_director.invalidate_plan(ep, sorted(affected), sorted(frame_changed))
+                movie_director.invalidate_plan(ep, sorted(affected), sorted(frame_changed), changes=summaries,
+                                               review=not take_only)
                 state = ep["movie_director"]
                 state.update({"mode": "run", "paused": False})
             if frame_changed or source_changed:
@@ -1701,7 +1703,8 @@ def director_chat(sid: str, eid: str, request: Request, body: dict = Body(...)):
                     visual_changes = any(action.get("id") in applied and _movie_action_shots(sid, eid, action)
                                          for action in proposed_actions)
                     turn["content"] = (turn.get("content") or "") + (
-                        " I’ve applied those changes and will regenerate the affected shots." if visual_changes else
+                        " I’ve made those edits; below is what changed and what I’d redo. Nothing renders until you say go ahead."
+                        if visual_changes else
                         " I’ve applied the audio note; approved frames and takes remain locked.")
                     turn["actions"] = [{**action, "status": "applied" if action.get("id") in applied else action.get("status")}
                                        for action in turn.get("actions") or []]
@@ -1745,7 +1748,7 @@ def director_apply(sid: str, eid: str, body: dict = Body(...)):
         def resume_movie(ep):
             movie_director.dismiss_pending(ep)
             if affected:
-                movie_director.invalidate_plan(ep, affected)
+                movie_director.invalidate_plan(ep, affected, review=False)   # the Apply button was the confirmation
             state = ep.setdefault("movie_director", movie_director._initial(ep))
             state.update(
                 {"mode": "run", "paused": False, "pending_question": None, "updated_at": store.now()})
@@ -2270,6 +2273,7 @@ def _movie_autopilot_choice(question: dict) -> tuple[str, int | None] | None:
         "missing_character_reference": "continue_without_sheet",
         "recovery": "retry",
         "assembly_choice": "rebuild_cut",
+        "change_review": "approve_changes",
     }.get(str(kind))
     if kind == "location_plate_review":
         preferred = "use_best_plate" if payload.get("best_file") else "retry_location_plate"
@@ -2370,6 +2374,25 @@ def _advance_movie_workflow(sid: str, eid: str) -> dict | None:
         state = movie_director.refresh(sid, eid)
     if not state or state.get("mode") != "run" or state.get("paused") or state.get("active_job") or state.get("pending_question"):
         return state
+    if state.get("change_review"):
+        review = state["change_review"]
+        frames, shots = review.get("frames") or [], review.get("shots") or []
+        take_only = [s for s in shots if s not in frames]
+        lines = [f"• {c}" for c in review.get("changes") or []]
+        plan = []
+        if frames:
+            plan.append("a new first frame and take for " + ", ".join(frames))
+        if take_only:
+            plan.append("a new take only for " + ", ".join(take_only))
+        movie_director.ask(sid, eid,
+            "Here is what changed:\n" + ("\n".join(lines) if lines else "• " + ", ".join(shots)) +
+            f"\n\nTo apply it I’ll make {' and '.join(plan) or 'nothing new'}. Every other shot keeps its approved "
+            "frame and take. Go ahead?",
+            [{"id": "approve_changes", "label": "Go ahead"},
+             {"id": "hold_changes", "label": "Not now"}],
+            kind="change_review", payload={"shots": shots, "frames": frames})
+        store.update_episode(sid, eid, lambda ep: ep["movie_director"].update({"change_review": None}))
+        return movie_director.refresh(sid, eid)
     if state.get("recovery") and _movie_auto_recover(sid, eid, state["recovery"]):
         state = movie_director.refresh(sid, eid) or state
     if state.get("recovery"):
@@ -2409,7 +2432,8 @@ def _advance_movie_workflow(sid: str, eid: str) -> dict | None:
             return state
         if state.get("recovery"):
             return advance_movie_workflow(sid, eid)
-        frame = _movie_frame_pending(sid, eid, episode) if not episode.get("gates", {}).get("frames") else None
+        frame = (_movie_frame_pending(sid, eid, episode)
+                 if not episode.get("gates", {}).get("frames") or state.get("next_frame_shot") else None)
         if frame and frame["id"] in approved_now:
             # Never approve the same shot twice in one step: something keeps it pending (a stale fingerprint).
             # Stop and say so instead of looping while holding the Director lock.
@@ -2808,6 +2832,11 @@ def _answer_movie_director_locked(sid: str, eid: str, body: dict, *, continue_wo
             ep_takes(sid, eid, {"shot_ids": [shot_id], "takes": 1, "force": True})
         else:
             raise ValueError("Choose a current take-review option.")
+    elif kind == "change_review" and choice in {"approve_changes", "hold_changes"}:
+        state["updated_at"] = store.now()
+        if choice == "hold_changes":
+            state["paused"] = True
+        store.update_episode(sid, eid, lambda ep: ep.__setitem__("movie_director", state))
     elif kind == "recovery" and choice == "retry":
         recovery_kind = str(payload.get("kind") or "")
         state["recovery"] = None
@@ -2826,7 +2855,7 @@ def _answer_movie_director_locked(sid: str, eid: str, body: dict, *, continue_wo
         store.update_episode(sid, eid, lambda ep: ep.__setitem__("movie_director", state))
     elif kind not in {"recovery"}:
         raise ValueError("That Director choice is not supported by this workflow.")
-    if continue_workflow and choice not in {"pause", "cancel_quote"}:
+    if continue_workflow and choice not in {"pause", "cancel_quote", "hold_changes"}:
         state = advance_movie_workflow(sid, eid) or state
     return state
 
@@ -3264,6 +3293,7 @@ def ep_shots(sid: str, eid: str, body: list = Body(...)):
         old = {sh["id"]: sh for sh in e["shots"]}
         new_list = []
         changed_ids = set()
+        changed_fields = {}
         for inc in body:
             base = old.get(inc.get("id") or "") or planner.new_shot()
             before = json.dumps({key: base.get(key) for key in EDITABLE_SHOT_FIELDS}, sort_keys=True, ensure_ascii=False)
@@ -3300,6 +3330,8 @@ def ep_shots(sid: str, eid: str, body: list = Body(...)):
             after = json.dumps({key: base.get(key) for key in EDITABLE_SHOT_FIELDS}, sort_keys=True, ensure_ascii=False)
             if before != after:
                 changed_ids.add(base["id"])
+                old_fields, new_fields = json.loads(before), json.loads(after)
+                changed_fields[base["id"]] = [k for k in EDITABLE_SHOT_FIELDS if old_fields.get(k) != new_fields.get(k)]
             new_list.append(base)
         if {sh["id"] for sh in e["shots"]} - {sh.get("id") for sh in new_list}:
             _ensure_idle(sid, eid)
@@ -3307,13 +3339,19 @@ def ep_shots(sid: str, eid: str, body: list = Body(...)):
             e["outputs"] = {}
         if movie_project and changed_ids:
             _ensure_idle(sid, eid)
+            # A change to what the still shows (action, camera, framing, cast...) redraws the frame; motion notes,
+            # the motion override, engine or duration only need a new take.
+            frame_ids = [i for i in changed_ids
+                         if set(changed_fields.get(i) or ()) - set(TAKE_ONLY_FIELDS) - {"motion_prompt_override", "motion_ref_start"}]
             for shot in new_list:
                 if shot["id"] in changed_ids:
-                    shot["frame"]["locked"] = False
+                    if shot["id"] in frame_ids:
+                        shot["frame"]["locked"] = False
                     shot["takes"]["locked"] = False
-            e["gates"].update({"shots": False, "frames": False, "animatic": False, "takes": False})
-            e["outputs"] = {}
-            movie_director.invalidate_plan(e, list(changed_ids))
+            # Only the edited shots reopen; the film's other approved frames and takes stay approved.
+            movie_director.invalidate_plan(e, list(changed_ids), frame_ids,
+                                           changes=[f"{i}: {', '.join(sorted(changed_fields.get(i) or []))} edited"
+                                                    for i in sorted(changed_ids)])
         e["shots"] = new_list
         store.renumber_shots(e)
     return _decorate(sid, store.update_episode(sid, eid, apply))

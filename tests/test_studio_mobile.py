@@ -10,6 +10,8 @@ import time
 import pytest
 from PIL import Image
 
+from conftest import launch_browser
+
 playwright = pytest.importorskip('playwright.sync_api')
 
 
@@ -215,7 +217,7 @@ def test_touch_crop_upload_and_mobile_layout(mobile_server, engine, tmp_path):
     from studio import store
     base,sid,eid = mobile_server
     with playwright.sync_playwright() as p:
-        browser = getattr(p, engine).launch(headless=True)
+        browser = launch_browser(p, engine)
         context = browser.new_context(viewport={'width':390,'height':844},is_mobile=True,has_touch=True)
         page = context.new_page(); errors=[]
         page.on('pageerror', lambda e: errors.append(str(e)))
@@ -424,7 +426,7 @@ def test_music_upload_asks_before_lipsync_and_selects_the_singer(mobile_server, 
         audio.writeframes(b'\x00\x00' * 16000)
     upload = {'name': 'song.wav', 'mimeType': 'audio/wav', 'buffer': wav.getvalue()}
     with playwright.sync_playwright() as p:
-        browser = getattr(p, engine).launch(headless=True)
+        browser = launch_browser(p, engine)
         page = browser.new_page(viewport={'width':390, 'height':844}, is_mobile=True, has_touch=True)
         errors, submitted = [], []
         page.on('pageerror', lambda e: errors.append(str(e)))

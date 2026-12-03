@@ -6,6 +6,7 @@ import time
 import pytest
 import uvicorn
 
+from conftest import launch_browser
 from studio import store
 from studio.app import app
 from test_lipsync import film
@@ -51,7 +52,7 @@ def _takes_editor_open(monkeypatch):
 def test_timeline_edit_music_generate_and_export(edit_server,engine,mobile,tmp_path):
     base,sid,eid,shots,music,submitted=edit_server
     with playwright.sync_playwright() as p:
-        browser=getattr(p,engine).launch(headless=True)
+        browser=launch_browser(p,engine)
         context=browser.new_context(viewport={'width':390 if mobile else 1440,'height':844 if mobile else 1100},
                                     is_mobile=mobile,has_touch=mobile,service_workers='block')
         page=context.new_page();errors=[]

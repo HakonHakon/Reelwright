@@ -740,6 +740,18 @@ def test_lipsync_engine_is_listed_and_pipeline_endpoints_queue_jobs(client, monk
     sid, eid, _ = project(client)
     queued = []
     monkeypatch.setattr(app_module, "_submit", lambda kind, title, fn, **params: queued.append((kind, fn.__name__, params)) or {"id": "j"})
+    # ElevenLabs voicing refuses before queueing anything it cannot finish: not connected, or a speaker without a voice
+    monkeypatch.setattr(app_module.elevenlabs, "status", lambda: {"ready": False})
+    refused = client.post(f"/api/s/{sid}/e/{eid}/dialogue_elevenlabs", json={})
+    assert refused.status_code == 400 and "Connect ElevenLabs" in refused.json()["detail"]
+    monkeypatch.setattr(app_module.elevenlabs, "status", lambda: {"ready": True})
+    sam = store.save_character(sid, store.new_character("Sam"), bump=False)
+    store.update_episode(sid, eid, lambda e: e["shots"][0].update(dialogue=[{"speaker": "sam", "line": "Hi."}]))
+    missing = client.post(f"/api/s/{sid}/e/{eid}/dialogue_elevenlabs", json={})
+    assert missing.status_code == 400 and "Assign an ElevenLabs voice to: sam" in missing.json()["detail"]
+    sam["voice"] = {**(sam.get("voice") or {}), "elevenlabs_voice_id": "v1"}
+    store.save_character(sid, sam, bump=False)
+    assert not queued
     for path in ("dialogue_elevenlabs", "sfx", "lipsync_cut"):
         assert client.post(f"/api/s/{sid}/e/{eid}/{path}", json={}).status_code == 200
     assert [q[1] for q in queued] == ["job_dialogue_elevenlabs", "job_sfx", "job_lipsync_cut"]

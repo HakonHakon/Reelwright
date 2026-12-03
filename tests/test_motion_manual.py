@@ -91,3 +91,13 @@ def test_a_take_request_changes_only_that_take(tmp_path, monkeypatch):
                                     "engine_override": "", "model_override": "", "openart_approval": None})]
     assert not advanced and e["movie_director"]["paused"]
     assert "S01_SH01" not in (e["movie_director"].get("frame_review_from") or {})
+
+
+def test_fitted_voice_clips_become_episode_media(tmp_path, monkeypatch):
+    """The Director's voice step saved a cut whose fitted clips the episode did not list: 'Choose media'."""
+    from studio import jobs
+    sid, eid = setup(tmp_path, monkeypatch)
+    folder = jobs._ep_path(sid, eid, "dialogue")
+    fit = store.rel(folder) + "/line_S01_SH01_fit.wav"
+    jobs._register_audio(sid, eid, {"audio": [{"file": fit}, {"file": "elsewhere/x.wav"}]}, folder)
+    assert store.get_episode(sid, eid)["audio_assets"] == [fit]

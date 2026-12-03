@@ -3968,6 +3968,22 @@ def job_sfx(job, sid, eid, shot_ids=None):
     job.say(f"Done: {len(shots)} sound-effect beds in sfx/. Build the cut to place them under the picture.")
 
 
+def _register_audio(sid, eid, edit, folder) -> None:
+    """Audio the job made for the cut (voice lines fitted to a take's length, under `folder`) becomes episode media:
+    the timeline only accepts audio the episode lists, and fitted clips were missing, so the Director's voice step
+    stopped with 'Choose media from this episode' whenever a take changed length."""
+    prefix = store.rel(folder).rstrip("/") + "/"
+    files = [a.get("file") for a in edit.get("audio") or [] if str(a.get("file") or "").startswith(prefix)]
+
+    def apply(ep):
+        known = ep.setdefault("audio_assets", [])
+        for f in files:
+            if f not in known:
+                known.append(f)
+    if files:
+        store.update_episode(sid, eid, apply)
+
+
 def job_dialogue_elevenlabs(job, sid, eid, shot_ids=None, model_id="eleven_v4", voiceover_only=False):
     """Generate ElevenLabs lines, cache by voice/model, and add lip-sync clips to the existing Cut.
     voiceover_only: voice just the narration / inner-voice lines and lay them over the cut (the lip-sync takes
@@ -4048,6 +4064,7 @@ def job_dialogue_elevenlabs(job, sid, eid, shot_ids=None, model_id="eleven_v4", 
     edit = episode.get("timeline") or timeline.default_edit(episode, s)
     if voiceover_only:
         edit, missing, warnings = dialogue.with_voiceover(episode, bible, edit, elevenlabs_only=True)
+        _register_audio(sid, eid, edit, out)
         timeline.save(sid, eid, {**edit, "revision": (episode.get("timeline") or {}).get("revision", 0)}, s)
         for warning in warnings:
             job.say("⚠ " + warning)
@@ -4071,6 +4088,7 @@ def job_dialogue_elevenlabs(job, sid, eid, shot_ids=None, model_id="eleven_v4", 
     edit = dialogue.with_revoice(edit, clips, mute)
     edit["audio"] = edit["audio"] + [{**a, "lane": a.get("lane", 0)} for a in kept]
     edit, missing_vo, vo_warnings = dialogue.with_voiceover(store.get_episode(sid, eid), bible, edit, elevenlabs_only=True)
+    _register_audio(sid, eid, edit, out)
     timeline.save(sid, eid, {**edit, "revision": (episode.get("timeline") or {}).get("revision", 0)}, s)
     for warning in warnings + vo_warnings:
         job.say("⚠ " + warning)

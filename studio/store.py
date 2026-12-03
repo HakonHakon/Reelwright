@@ -380,7 +380,7 @@ def bible_signature(b: dict, shot: dict) -> str:
             parts.append(f"char:{c['id']}:{c.get('version', 1)}")
     inputs = {key: shot.get(key) for key in (
         "first_frame", "screen_text", "framing", "camera", "characters", "location_id", "time_of_day",
-        "action", "image_prompt_override", "image_prompt_extra")}
+        "action", "image_prompt_override", "image_prompt_extra", "setting_override")}
     parts.append(json.dumps(inputs, sort_keys=True, ensure_ascii=False))
     return hashlib.sha1("|".join(parts).encode()).hexdigest()[:12]
 

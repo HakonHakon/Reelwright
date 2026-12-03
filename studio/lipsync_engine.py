@@ -123,7 +123,7 @@ def prompt(shot, bible):
             + ("Clear, committed facial acting that keeps this expression, " if face else "Realistic restrained acting, ")
             + "natural blinking and breathing, subtle eye movement. Photorealistic cinematic film. "
 
-            + (shot.get("motion_prompt_extra") or ""))
+            + prompts.motion_notes(shot))
 
 
 def shot_audio(cfg, episode, shot, row, seconds, path):

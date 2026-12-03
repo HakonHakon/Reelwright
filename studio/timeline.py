@@ -756,3 +756,30 @@ def render(job, sid, eid, edit, video, window=None):
         outputs.pop('srt', None)
     store.update_episode(sid, eid, publish)
     job.say('Range preview ready in Takes.' if window else 'Timeline export ready in Cut. Source takes retained.')
+
+
+def apply_shot_titles(episode, edit):
+    """Titles the plan pins to shots (episode['shot_titles']: {shot_id, text, shots, x, y, size, color, box}) placed
+    at that shot's position on the cut, so rebuilding the cut from new takes keeps them. Earlier pinned titles
+    (id 'shot_title_*') are replaced; titles added by hand stay."""
+    starts, t = {}, 0
+    order = []
+    for c in edit.get('clips') or []:
+        if c['shot_id'] not in starts:
+            starts[c['shot_id']] = t
+            order.append(c['shot_id'])
+        t += c['frames']
+    ends = {sid_: (starts[order[i + 1]] if i + 1 < len(order) else t) for i, sid_ in enumerate(order)}
+    keep = [x for x in edit.get('titles') or [] if not str(x.get('id', '')).startswith('shot_title_')]
+    pinned = []
+    for n, spec in enumerate(episode.get('shot_titles') or []):
+        shot_id = spec.get('shot_id')
+        if shot_id not in starts:
+            continue
+        span = max(1, int(spec.get('shots') or 1))
+        last = order[min(order.index(shot_id) + span - 1, len(order) - 1)]
+        start = starts[shot_id]
+        pinned.append({'id': f'shot_title_{n}', 'text': str(spec.get('text') or '')[:200], 'start_frame': start,
+                       'frames': max(1, ends[last] - start), 'x': spec.get('x', .5), 'y': spec.get('y', .5),
+                       'size': spec.get('size', .08), 'color': spec.get('color', '#ffffff'), 'box': spec.get('box', False)})
+    return {**edit, 'titles': keep + [p for p in pinned if p['text']]}

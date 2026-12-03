@@ -420,6 +420,32 @@ def _framed_ref(rel: str, framing: str) -> str:
     return store.rel(out)
 
 
+WIDE_REF_FRAMINGS = {"extreme wide", "wide", "full", "medium wide"}
+LOOK_REF_MIN_LIKENESS = 0.6     # a sheet view at 0.46 already reads as another woman; frames drawn from it drift further
+MOVIE_MIN_LIKENESS = 0.45       # a film frame below this does not read as the person in the reference photo
+
+
+def brief_look_refs(c: dict, framing: str = "") -> list[str]:
+    """Sheet views drawn with the character's current brief look, front view first (full-body view first for wide
+    shots, where the costume is in the picture: a head-and-shoulders view left Lilith's gown to the model, which
+    drew it dark in the blue dusk every time); [] when there is no brief look or no such view yet."""
+    look = prompts.brief_look(c)
+    if not look:
+        return []
+    rank = {"front": 0, "three_quarter": 1, "profile": 2, "full_body": 3}
+    if (framing or "").lower() in WIDE_REF_FRAMINGS:
+        rank = {"full_body": 0, "front": 1, "three_quarter": 2, "profile": 3}
+    if c.get("refs_show_brief_look"):
+        # The user's own references already show the scripted look: they win over any generated look sheet.
+        views = c.get("ref_views") or {}
+        refs = [r for r in c.get("refs") or [] if os.path.exists(store.abs_media(r))]
+        return sorted(refs, key=lambda r: rank.get(views.get(r), 9))
+    views = [x for x in c.get("sheet") or [] if x.get("brief_look") == look and x.get("file")
+             and os.path.exists(store.abs_media(x["file"]))
+             and (x.get("likeness") is None or x["likeness"] >= LOOK_REF_MIN_LIKENESS)]
+    return [x["file"] for x in sorted(views, key=lambda x: rank.get(x.get("view"), 9))]
+
+
 def _qwen2511_refs(sh, b, max_refs: int = 3) -> list[tuple[dict, str]]:
     """(character, photo) pairs for a Qwen 2511 frame, at most max_refs images in total.
     Only visible subjects get photos (an insert of shoes, a back-of-head or offscreen subject would be drawn whole
@@ -438,7 +464,13 @@ def _qwen2511_refs(sh, b, max_refs: int = 3) -> list[tuple[dict, str]]:
         outfit = (ch or {}).get("outfit") or c.get("default_outfit") or ""
         outfit_ref = (c.get("outfit_refs") or {}).get(outfit)
         uploaded_refs = [r for r in (c.get("refs") or []) if r and os.path.exists(store.abs_media(r))]
-        if uploaded_refs:
+        look_refs = brief_look_refs(c, sh.get("framing") or "")
+        if look_refs:
+            # The script changes something the photo shows (dark hair instead of blonde): draw from the sheet views
+            # made with that change, or the photo's hair comes back in every frame. Their order is kept: the
+            # full-body view leads in wide shots.
+            photos = [r for r in look_refs if _face_size(r) > 0] or look_refs[:1]
+        elif uploaded_refs:
             photos = sorted((r for r in uploaded_refs if _face_size(r) > 0),
                             key=lambda r: -_face_size(r))
             if not photos:
@@ -459,6 +491,11 @@ def _qwen2511_refs(sh, b, max_refs: int = 3) -> list[tuple[dict, str]]:
         return []
     per = max(1, min(2, max_refs // len(people)))
     framing = sh.get("framing") or ""
+    if per == 1:
+        # One image per person (a two-shot fills Qwen's three inputs): the face must come from the image that shows
+        # it largest. A full-body view put first for wide shots left Lilith's face a few pixels wide, and every
+        # candidate failed likeness (0.28-0.38) while Adam, given a portrait, passed. The costume is in the text.
+        people = [(c, sorted(photos, key=lambda r: -_face_size(r))) for c, photos in people]
     return [(c, _framed_ref(rel, framing)) for c, photos in people for rel in photos[:per]]
 
 
@@ -476,6 +513,55 @@ def _visible_outfit(outfit: str, framing: str) -> str:
         return outfit
     parts = [p for p in re.split(r",\s*", outfit) if p and not cut.search(p)]
     return ", ".join(parts)
+
+
+def movie_likeness(check: dict, path: str, sh, b) -> dict:
+    """A feature-film frame must look like the cast's uploaded photos, whatever model drew it. A text-only
+    model (Z-Image) gets no face check at render time, so a frame with invented faces passed on composition
+    alone. Faces below MOVIE_MIN_LIKENESS fail the frame."""
+    if not _character_refs(sh, b):
+        return check
+    sims = check.get("identity_similarity")
+    if not sims:
+        ident = _identity_check(path, sh, b)
+        sims = ident.get("identity_similarity") or {}
+        check = merge_identity(check, {**ident, "kind": "identity"})
+        check["identity_similarity"] = sims
+    names = {c["id"]: c.get("name") or c["id"] for c, _ in prompts.characters_in(sh, b)}
+    low = [f"{names.get(cid, cid)} does not look like the reference photo (likeness {score:.2f}, needs "
+           f"{MOVIE_MIN_LIKENESS:.2f})" for cid, score in sims.items() if score is not None and score < MOVIE_MIN_LIKENESS]
+    if low:
+        check = {**check, "matches": False, "issues": list(check.get("issues") or []) + low,
+                 "critical": list(check.get("critical") or []) + low, "score": min(int(check.get("score") or 0), 3)}
+    return check
+
+
+def identity_only(check: dict | None) -> bool:
+    """A face-detector result made at render time: it says who is in the picture, not whether the picture is the
+    shot (angle, pose, wardrobe, light). It still needs the composition check."""
+    if not check:
+        return False
+    if check.get("kind"):
+        return check["kind"] == "identity"
+    # Saved before checks were labelled: a face-detector result never sets looks_at_camera.
+    return (check.get("looks_at_camera") is None and check.get("camera_gaze_allowed") is False
+            and "(minor) camera gaze not checked" in (check.get("issues") or []))
+
+
+def merge_identity(composition: dict, identity: dict | None) -> dict:
+    """The composition check with the render-time face findings kept: a duplicated or missing face fails it."""
+    if not identity_only(identity):
+        return composition
+    out = dict(composition)
+    for key in ("identity_match", "identity_similarity", "resemblance", "detector"):
+        out.setdefault(key, identity.get(key))
+    critical = identity.get("critical") or []
+    if critical:
+        out["matches"] = False
+        out["issues"] = list(out.get("issues") or []) + critical
+        out["critical"] = list(out.get("critical") or []) + critical
+    out["kind"] = "composition"
+    return out
 
 
 def _identity_check(path: str, sh, b) -> dict:
@@ -509,7 +595,7 @@ def _identity_check(path: str, sh, b) -> dict:
     vals = [v for v in per_character.values() if v > 0]
     # A face-identity detector cannot establish eyeline. Leave gaze unverified so
     # these candidates cannot be auto-selected before a composition check.
-    return {"matches": not critical, "score": max(0, 10 - 4 * len(critical) - 3 * len(low_identity)),
+    return {"kind": "identity", "matches": not critical, "score": max(0, 10 - 4 * len(critical) - 3 * len(low_identity)),
             "looks_at_camera": None, "camera_gaze_allowed": False,
             "issues": critical + low_identity + ["(minor) camera gaze not checked"], "critical": critical,
             "identity_match": not low_identity,
@@ -535,10 +621,12 @@ def qwen2511_prompt(sh, b, refs) -> str:
         lines.append(f"Scene cast: exactly {len(cast)} {'person' if len(cast) == 1 else 'people'} ({names}); "
                      "each appears once. Reference images supply identity only, not additional people or panels. "
                      "Do not reproduce reference portraits, inset photos, duplicates or reflected copies.")
+    override = prompts.brief_override_text(list({c["id"]: c for c, _ in refs}.values()))
     lines.append("Create a brand-new cinematic film still: one single continuous image, not a collage or split screen. "
                  "Each mapped reference is the sole identity source for its named character. Preserve that person's "
-                 "exact identity; if written appearance details conflict with the photo, follow the photo. For "
-                 "people, retain the face, age, hair and skin tone; for animated or nonhuman characters, retain the "
+                 "exact identity; " + (override + " Otherwise, if" if override else "if") +
+                 " written appearance details conflict with the photo, follow the photo. For "
+                 "people, retain the face, age" + ("" if override else ", hair") + " and skin tone; for animated or nonhuman characters, retain the "
                  "species, silhouette, proportions, colors, materials and distinctive features. Do not humanize or "
                  "redesign animated or nonhuman characters. Each subject appears exactly once in a new pose; do not "
                  "copy a reference photo's pose, framing or background. Follow the scene's framing, lighting and "
@@ -790,11 +878,24 @@ def _vision_check(s, image_path, shot, bible, source="") -> dict:
         return _with_detector(result, image_path, shot, bible, source)
     who = []
     for c, ch in prompts.characters_in(shot, bible):
-        who.append(f"{c['name']} ({c.get('appearance', '')[:120]}) {ch.get('position', '')}")
+        wear = (c.get("outfits") or {}).get(ch.get("outfit") or c.get("default_outfit") or "default", "")
+        who.append(f"{c['name']} ({prompts.appearance_text(c, wear)[:220]}; wearing {wear[:160]}) "
+                   f"{ch.get('position', '')}")
     expected = shot.get("image_prompt_override") or shot.get("action") or ""
+    angle = prompts.angle_text(shot)
+    corrections = [x.replace("Director correction:", "").strip() for x in (shot.get("image_prompt_extra") or "").splitlines()
+                   if x.strip()]
     q = (f"This image is the first frame of a film shot. Expected: framing '{shot.get('framing')}'; "
+         f"camera: {shot.get('camera') or 'unspecified'}{(' (' + angle + ')') if angle else ''}; "
+         f"light: {prompts.shot_light(shot) or shot.get('time_of_day') or 'unspecified'}; "
          f"characters: {'; '.join(who) or 'none'}; action: {shot.get('action')}. "
          f"Authoritative opening-frame plan: {expected}\n"
+         + (f"Required corrections, each one must be visible: {' | '.join(corrections)[:600]}\n" if corrections else "")
+         + "Strict rules: if the camera angle (overhead/top-down, rear view, profile, low, high) or the body position "
+         "(lying, standing, sitting, flying) differs from the plan, matches is false. If hair colour or style, "
+         "clothing colour, glasses, or any added feature (wings, extra objects) differs from the descriptions, "
+         "matches is false. If the light or time of day differs (sunset instead of daylight, day instead of "
+         "dusk), matches is false. Name each difference as one issue.\n"
          "Check the opening instant, not later actions. Verify exact people count, no duplicated identities, "
          "inside/outside placement and barriers, depth, facing and gaze, props and holders, wardrobe and lighting. "
          "Offscreen characters must not appear. Any violation makes matches false. "
@@ -803,10 +904,286 @@ def _vision_check(s, image_path, shot, bible, source="") -> dict:
          "for a photo (set looks_at_camera)? A person looking into the lens is a failure unless the shot asks for it. "
          "Score 0-10 for how well it fits.")
     try:
-        return llm.chat(s, "vision", "You are a strict film continuity checker.",
-                             q, VISION_SCHEMA, images=[image_path], temperature=0.1, num_predict=512)
+        result = llm.chat(s, "vision", "You are a strict film continuity checker.",
+                          q, VISION_SCHEMA, images=[image_path], temperature=0.1, num_predict=512)
     except Exception as exc:
         return {"matches": None, "score": None, "issues": [f"check failed: {exc}"]}
+    return confirm_issues(s, image_path, result)
+
+
+CONFIRM_SCHEMA = {"type": "object", "properties": {"true": {"type": "boolean"}, "evidence": {"type": "string"}},
+                  "required": ["true", "evidence"]}
+MAX_CONFIRM = 5
+
+
+def confirm_issues(s, image_path, result: dict) -> dict:
+    """Ask about each failure on its own before it fails a frame. A small vision model asked to judge a whole plan
+    at once reports things that are not there (an ivory gown in blue dusk light read as a 'dark dress', twelve
+    correct frames rejected); one yes/no question about one visible fact is far more reliable."""
+    if result.get("matches") is not False:
+        return result
+    issues = [str(x) for x in result.get("issues") or [] if str(x).strip()]
+    kept, dropped = [], []
+    for issue in issues[:MAX_CONFIRM]:
+        try:
+            answer = llm.chat(s, "vision", "You verify one claim about a picture. Look carefully; light colour casts "
+                              "(blue dusk, golden sunset) tint white fabric but do not make it dark.",
+                              f"Claim about this image: \"{issue}\"\nIs the claim clearly true in the image? "
+                              "Answer true only if you can see it plainly; false if it is wrong, unclear, or about "
+                              "something the picture cannot show.", CONFIRM_SCHEMA, images=[image_path],
+                              temperature=0.0, num_predict=160)
+            (kept if answer.get("true") is True else dropped).append(issue)
+        except Exception:
+            kept.append(issue)                  # cannot verify: keep the finding
+    kept += issues[MAX_CONFIRM:]
+    out = {**result, "issues": kept, "unconfirmed": dropped}
+    if not kept:
+        out["matches"] = True
+        out["score"] = max(int(result.get("score") or 0), 7)
+    return out
+
+
+# ── Frame doctor: why a first frame failed and what changes the next attempt ──
+
+DIAGNOSIS_SCHEMA = {"type": "object", "properties": {
+    "cause": {"type": "string", "enum": ["prompt_missing", "prompt_conflict", "reference_image", "copied_master",
+                                          "location_plate", "model_limit"]},
+    "explanation": {"type": "string", "description": "one or two sentences: what in the inputs made the picture wrong"},
+    "prompt_fix": {"type": "string", "description": "positive, concrete sentences to add to the image prompt so the "
+                   "next frame shows the plan; describe what must be seen, not what was wrong"},
+    "remove_phrases": {"type": "array", "items": {"type": "string"},
+                       "description": "exact phrases of the sent prompt that pull the picture the wrong way"},
+    "new_start": {"type": "boolean", "description": "true when the frame must be composed fresh (not a copy or crop)"},
+    "camera": {"type": "string", "description": "a clearer camera description, or empty"},
+    "light": {"type": "string", "description": "a clearer light description, or empty"},
+    "action": {"type": "string", "description": "only when the shot's own action text contradicts the plan or the "
+               "Director corrections: the corrected opening-moment action; otherwise empty"},
+    "setting": {"type": "string", "description": "only when the location description in the prompt contradicts this "
+                "shot's plan or corrections: the setting to use for this shot instead; otherwise empty"},
+    "frame_source": {"type": "string", "enum": ["", "qwen_refs", "qwen_2511", "zimage"],
+                     "description": "qwen_refs when the photo-driven model keeps copying the reference portrait pose "
+                     "or angle (lying down, overhead, from behind): compose with Z-Image first, then correct the "
+                     "faces; otherwise empty"},
+    "solid_frame": {"type": "boolean", "description": "true when the shot must be a plain black frame (title card, "
+                    "cut to black)"},
+}, "required": ["cause", "explanation", "prompt_fix", "remove_phrases", "new_start", "camera", "light", "action",
+                "setting", "frame_source", "solid_frame"]}
+
+OBSERVE_SCHEMA = {"type": "object", "properties": {
+    "people": {"type": "array", "items": {"type": "object", "properties": {
+        "hair": {"type": "string"}, "clothing": {"type": "string"}, "body_position": {"type": "string"},
+        "facing": {"type": "string"}, "extras": {"type": "string", "description": "wings, glasses, props"}},
+        "required": ["hair", "clothing", "body_position", "facing", "extras"]}},
+    "camera_angle": {"type": "string", "description": "eye level, overhead/top-down, low, high, from behind, profile"},
+    "light": {"type": "string", "description": "time of day and light quality"},
+    "setting": {"type": "string"},
+    "text_in_image": {"type": "string", "description": "any visible words, or none"},
+}, "required": ["people", "camera_angle", "light", "setting", "text_in_image"]}
+
+
+WRONG_PLACE_WORDS = {
+    "palm": "no palm trees", "tropical": "nothing tropical", "beach": "not a beach", "ocean": "no ocean or sea",
+    "sea": "no ocean or sea", "sand": "no sand", "sandy": "no sand", "deck": "no deck", "pier": "no pier",
+    "railing": "no railing", "paved": "no paving", "path": "no paved path", "boardwalk": "no boardwalk",
+    "lantern": "no lantern", "street": "no street", "building": "no buildings",
+}
+
+
+def wrong_place_exclusions(shot: dict, issues, bible: dict | None = None) -> list[str]:
+    """Things the review saw in the picture that the shot's place does not have: a 'lakeshore at blue dusk' came
+    back as a palm beach on the ocean 16 times while the doctor only fixed left/right. Naming them as exclusions
+    is the fix the model can act on (Qwen 2511 runs at cfg 1, so a negative prompt does nothing)."""
+    loc = ((bible or {}).get("locations") or {}).get(shot.get("location_id") or "") or {}
+    place = " ".join(str(x or "") for x in (shot.get("setting_override"), shot.get("action"), loc.get("name"),
+                                            loc.get("description"))).lower()
+    seen = " ".join(str(x) for x in issues or []).lower()
+    out = []
+    for word, phrase in WRONG_PLACE_WORDS.items():
+        if re.search(rf"\b{word}s?\b", seen) and not re.search(rf"\b{word}", place) and phrase not in out:
+            out.append(phrase)
+    return out
+
+
+def frame_diagnosis_rules(shot: dict, cand: dict, bible: dict | None = None) -> dict:
+    """What can be known without a model: a copy/crop of the master, a camera angle the prompt never said, or a
+    place the review saw that the shot does not have."""
+    sent = cand.get("prompt") or ""
+    out = {}
+    exclude = wrong_place_exclusions(shot, (cand.get("check") or {}).get("issues"), bible)
+    if exclude:
+        out["cause"] = "prompt_weak"
+        out["explanation"] = "The picture shows a different place than the shot's setting."
+        out["prompt_fix"] = "Setting: " + "; ".join(exclude) + "."
+    if (cand.get("source") in ("reuse", "punch_in") or shot.get("start_mode") in ("reuse", "punch_in")):
+        out = {"cause": "copied_master", "new_start": True,
+               "explanation": "The frame was a copy or crop of the scene's master shot, so it could not show this "
+                              "shot's own angle, cast or action."}
+    if (cand.get("source") == "qwen_2511" and shot.get("characters")
+            and ({"overhead", "rear"} & prompts.camera_angles(shot)
+                 or re.search(r"\b(lie|lies|lying|sprawl|roll(s|ing)?|fly|flies|flying|airborne)\b",
+                              shot.get("action") or "", re.I))):
+        # Qwen 2511 draws people as in their portrait photos: upright, facing the lens.
+        out["frame_source"] = "qwen_refs"
+        out.setdefault("cause", "model_limit")
+        out["explanation"] = (out.get("explanation", "") + " The photo-driven model keeps the portrait pose; "
+                              "compose the shot with Z-Image first, then correct the faces.").strip()
+    seen = " ".join(str(x) for x in (cand.get("check") or {}).get("issues") or []).lower()
+    if (cand.get("source") == "qwen_2511" and (shot.get("framing") or "").lower() in ("wide", "extreme wide")
+            and len(shot.get("characters") or []) > 1
+            and re.search(r"\b(not (?:a )?wide|medium shot|standing beside|side by side|facing each other)\b", seen)):
+        # Qwen 2511 poses people from portrait photos as a medium two-shot; a staged wide shot needs the
+        # composition drawn first (Z-Image) and the faces corrected after.
+        out["frame_source"] = "qwen_refs"
+        out.setdefault("cause", "model_limit")
+        out["explanation"] = (out.get("explanation", "") + " The photo-driven model draws a medium two-shot; "
+                              "compose the wide staging first, then correct the faces.").strip()
+    angle = prompts.angle_text(shot)
+    if angle and sent and not any(w in sent.lower() for a in prompts.camera_angles(shot)
+                                  for w in prompts.CAMERA_ANGLES[a][0]):
+        out.setdefault("cause", "prompt_missing")
+        out["explanation"] = (out.get("explanation", "") + " The camera angle was never in the prompt.").strip()
+        out["prompt_fix"] = (angle + ". " + out.get("prompt_fix", "")).strip()
+    return out
+
+
+def diagnose_frame(s, image_path, shot, bible, cand) -> dict:
+    """Look at a failed first frame next to everything that produced it (plan, sent prompt, references, check
+    findings) and say what caused the failure and how to change the inputs. The fix is about the inputs, so the
+    next attempt is different, rather than the failure described again in the prompt."""
+    rules = frame_diagnosis_rules(shot, cand, bible)
+    check = cand.get("check") or {}
+    cast = []
+    for c, ch in prompts.characters_in(shot, bible):
+        wear = (c.get("outfits") or {}).get(ch.get("outfit") or c.get("default_outfit") or "default", "")
+        cast.append(f"{c['name']}: {prompts.appearance_text(c, wear)}; wearing {wear}")
+    refs = [os.path.basename(str(r)) for r in cand.get("refs") or []]
+    question = (
+        "A first frame for a film shot failed its review. Find the CAUSE in the inputs and give a fix.\n"
+        f"PLAN: framing {shot.get('framing')}; camera {shot.get('camera')}; light {prompts.shot_light(shot)}; "
+        f"time {shot.get('time_of_day')}; action: {shot.get('action')}\nCAST: {' | '.join(cast) or 'none'}\n"
+        f"SOURCE: {cand.get('source')} (start mode {shot.get('start_mode')}); reference images: {', '.join(refs) or 'n/a'}\n"
+        f"PROMPT SENT: {(cand.get('prompt') or '')[:3000]}\n"
+        f"REVIEW FINDINGS: {'; '.join(str(x) for x in (check.get('issues') or []))[:800]}\n"
+        "Look at the image. Typical causes: the prompt never states the camera angle or body position; the prompt "
+        "contradicts itself (sunset light words in a daylight shot, an outfit sentence from the photo caption); a "
+        "reference image carries the wrong feature (hair, wings, clothes) into the picture; the frame is a copy or "
+        "crop of another shot; the location plate has the wrong light. Write prompt_fix as short positive "
+        "statements of what must be visible.")
+    corrections = [x.strip() for x in (shot.get("image_prompt_extra") or "").splitlines() if x.strip()]
+    try:
+        # Step 1: the vision model only records what is in the picture (small local vision models describe well
+        # but reason badly). Step 2: the planner model compares that record with every input and finds the cause.
+        observed = llm.chat(s, "vision", "You are a visual evidence recorder. Describe only what is visible.",
+                            "Describe this film still: every person (hair colour and style, clothing and its colour, "
+                            "body position such as standing/lying/sitting/flying, which way they face, extras like "
+                            "wings or glasses), the camera angle, the light and time of day, the setting, and any "
+                            "visible text.", OBSERVE_SCHEMA, images=[image_path], temperature=0.1, num_predict=700)
+        question = question.replace("Look at the image.", "WHAT THE IMAGE SHOWS (recorded by a vision model): "
+                                    + json.dumps(observed, ensure_ascii=False)[:1500] + "\n"
+                                    + (f"DIRECTOR CORRECTIONS ON THIS SHOT: {' | '.join(corrections)[:800]}\n"
+                                       if corrections else "")
+                                    + "Compare the record with the plan, the corrections and the prompt sent. If the "
+                                    "shot's own action text contradicts the plan or a correction (for example it "
+                                    "asks for a title or a setting the correction forbids), cause is prompt_conflict "
+                                    "and give the corrected action. If the LOCATION description in the prompt "
+                                    "contradicts them (landmarks the shot must not show), give this shot's own "
+                                    "setting. Name the specific input to change, never a "
+                                    "generic 'ensure the frame matches'.")
+        result = llm.chat(s, "planner", "You are a film director's image supervisor. Diagnose inputs, not taste.",
+                          question, DIAGNOSIS_SCHEMA, temperature=0.1)
+        result["observed"] = observed
+    except Exception as exc:
+        result = {"cause": "model_limit", "explanation": f"diagnosis unavailable ({type(exc).__name__})",
+                  "prompt_fix": "; ".join(str(x) for x in (check.get("issues") or [])[:3]), "remove_phrases": [],
+                  "new_start": False, "camera": "", "light": "", "action": "", "setting": "",
+                  "frame_source": "", "solid_frame": False}
+    if rules.get("prompt_fix"):
+        result["prompt_fix"] = (rules["prompt_fix"] + " " + (result.get("prompt_fix") or "")).strip()
+    if rules.get("new_start"):
+        result["new_start"] = True
+        result["cause"] = rules["cause"]
+    if rules.get("frame_source") and not result.get("frame_source"):
+        result["frame_source"] = rules["frame_source"]
+    if rules.get("explanation"):
+        result["explanation"] = (rules["explanation"] + " " + (result.get("explanation") or "")).strip()
+    return result
+
+
+def apply_frame_diagnosis(shot: dict, diagnosis: dict) -> list[str]:
+    """Add the diagnosis as a prompt note ("Frame fix:"), replacing the previous one. The doctor never rewrites
+    the plan by itself: action, camera, light, setting, frame source and start mode stay exactly as the brief or
+    the user set them (rewriting them made the Director drift away from what was asked). Returns what changed."""
+    changed = []
+    lines = [x for x in (shot.get("image_prompt_extra") or "").splitlines() if x.strip()
+             and not x.startswith("Frame fix:")]
+    fix = (diagnosis.get("prompt_fix") or "").strip()
+    if fix:
+        lines.append("Frame fix: " + fix[:600])
+        changed.append("prompt")
+    shot["image_prompt_extra"] = "\n".join(lines)[:2400]
+    return changed
+
+
+FRAME_REVIEW_MODELS = ("qwen3.6:27b", "qwen3.5:27b", "qwen3:14b", "qwen3.5:9b")
+
+
+def frame_review_model(s) -> str:
+    """The model that reasons about a failed frame: settings['frame_review_model'], else the strongest installed
+    local text model from FRAME_REVIEW_MODELS (a 7B vision model restates the failure instead of finding its
+    cause). Empty keeps the configured planner."""
+    if s.get("frame_review_model"):
+        return s["frame_review_model"]
+    try:
+        installed = set(llm.installed(s["ollama_host"]))
+    except Exception:
+        return ""
+    return next((f"ollama:{m}" for m in FRAME_REVIEW_MODELS if m in installed), "")
+
+
+def job_frame_diagnosis(job, sid, eid, shot_ids):
+    """The Director's review of a failed frame: diagnose, fix the shot's inputs, and leave the failed candidates
+    behind so the next render is judged on its own."""
+    from . import movie_director
+    s, c = _ctx()
+    s = llm.with_choice(s, "vision", f"ollama:{s['vision_model']}" if s.get("vision_model") else "")
+    reasoner = frame_review_model(s)
+    if reasoner:
+        s = llm.with_choice(s, "planner", reasoner)
+        job.say(f"Reasoning about the failure with {reasoner} (the picture is described by {s.get('vision_model')}).")
+    c.free()
+    b = store.bible(sid)
+    for shot_id in shot_ids:
+        e = store.get_episode(sid, eid)
+        sh = store.find_shot(e, shot_id)
+        cands = (sh.get("frame") or {}).get("candidates") or []
+        if not cands:
+            continue
+        if (sh.get("frame") or {}).get("locked"):
+            job.say(f"{shot_id}: the frame is locked (accepted); not reviewing or changing it.")
+            continue
+        cand = max(cands, key=lambda x: ((x.get("check") or {}).get("score") or 0))
+        job.say(f"{shot_id}: diagnosing why the frame failed ({'; '.join((cand.get('check') or {}).get('issues') or [])[:200]})")
+        diagnosis = diagnose_frame(s, store.abs_media(cand["file"]), sh, b, cand)
+        job.say(f"  cause: {diagnosis.get('cause')} - {diagnosis.get('explanation')}")
+        result = {}
+
+        def apply(ep, i=shot_id, d=diagnosis):
+            shot = store.find_shot(ep, i)
+            result["changed"] = apply_frame_diagnosis(shot, d)
+            shot.setdefault("frame_diagnoses", []).append({**d, "candidate": cand.get("file"), "at": store.now()})
+            del shot["frame_diagnoses"][:-6]
+            state = ep.setdefault("movie_director", {})
+            state.setdefault("frame_review_from", {})[i] = len((shot.get("frame") or {}).get("candidates") or [])
+            retries = state.setdefault("auto_retries", {})
+            retries[f"frame:{i}"] = int(retries.get(f"frame:{i}") or 0) + 1
+        store.update_episode(sid, eid, apply)
+        job.say(f"  changed: {', '.join(result.get('changed') or []) or 'nothing'}; fix: {diagnosis.get('prompt_fix')}")
+        movie_director.chat_event(sid, eid,
+            f"Frame review {shot_id}: {diagnosis.get('explanation')} Fix: {diagnosis.get('prompt_fix') or 'see shot'}"
+            + (" I’m composing it fresh instead of copying the master." if diagnosis.get("new_start") else "")
+            + " Rendering a new frame now.",
+            artifacts=[{"type": "image", "file": cand["file"], "label": f"{shot_id} · failed frame"}])
+    llm.unload(s["ollama_host"], [llm.ollama_model(s, "vision")] + ([reasoner.split(":", 1)[1]] if reasoner else []))
 
 
 # ── Bible jobs ──────────────────────────────────────────────────────────
@@ -889,6 +1266,8 @@ def _qwen_character_sheet(job, s, c, sid, ch, out_dir, add_angles=False):
         res = c.run(wf, cancel=lambda: job.cancel_flag)
         for p in _save_outputs(c, res["images"], out_dir, f"{view}_"):
             entry = {"file": store.rel(p), "view": view, "seed": seed, "source": "qwen_edit", "from": photo, "from_photos": photos}
+            if prompts.brief_look(ch):
+                entry["brief_look"] = prompts.brief_look(ch)
             try:
                 sims = [f["sims"].get(ch["id"], 0) for f in detect.analyze(p, {ch["id"]: [store.abs_media(r) for r in photos]})["faces"]]
                 entry["likeness"] = round(max(sims), 3) if sims else None
@@ -911,9 +1290,16 @@ def _qwen_character_sheet(job, s, c, sid, ch, out_dir, add_angles=False):
         # but are not a pasted copy of the photo, as references, so the frames queued after this job use them.
         from . import detect
         have = {elements.ref_view(cur, r) for r in elements.character_refs(cur)}
+        look = prompts.brief_look(cur)
+        if look:
+            # Views of an older look (or the photo's own hair) must not be the angles used next to the new look.
+            old_views = {x["file"] for x in cur.get("sheet") or [] if x.get("brief_look") != look}
+            cur["refs"] = [r for r in cur.get("refs") or [] if r not in old_views]
+            have = {elements.ref_view(cur, r) for r in elements.character_refs(cur)} - {"front"}
+        wanted = ("front", "three_quarter", "profile") if look else ("three_quarter", "profile")
         for entry in new:
             likeness = entry.get("likeness")
-            if (entry["view"] in ("three_quarter", "profile") and entry["view"] not in have and likeness is not None
+            if (entry["view"] in wanted and entry["view"] not in have and likeness is not None
                     and detect.RESEMBLES <= likeness < detect.PASTED):
                 cur["refs"] = (cur.get("refs") or []) + [entry["file"]]
                 cur.setdefault("ref_views", {})[entry["file"]] = entry["view"]
@@ -1222,6 +1608,9 @@ def job_assistant_build(job, sid, eid, reference_files=None, model_ref="", video
         })
         job.say(f"Defined the project look and grade ({aspect}).")
 
+        looks = planner.brief_character_looks(s, planning_story, store.bible(sid), log=job.say)
+        for cid in planner.apply_brief_looks(sid, looks):
+            job.say(f"The brief sets {cid}'s look: {looks[cid]} (overrides the photo; the face stays the photo's).")
         job.say("Planning scenes and shots…")
         scenes, shots, check = planner.plan_episode(s, sid, planning_story, log=job.say,
                                                     reference_mode=bool(watched) and video_plan == "recreate")
@@ -1708,6 +2097,24 @@ def job_frames(job, sid, eid, shot_ids=None, force=False, source_override="", ch
         last_src = src
         sig = store.bible_signature(b, sh)
         out_dir = _ep_path(sid, eid, "frames", sh["id"])
+        if sh.get("solid_frame"):
+            # A black (or plain colour) card is made here, exactly; an image model asked for "nothing" draws the
+            # location anyway and paints the title into it.
+            colour = sh["solid_frame"] if re.fullmatch(r"#[0-9a-fA-F]{6}", str(sh["solid_frame"])) else "#000000"
+            os.makedirs(out_dir, exist_ok=True)
+            dst = os.path.join(out_dir, f"solid_{int(time.time())}.png")
+            Image.new("RGB", (int(s["image"]["width"]), int(s["image"]["height"])), colour).save(dst)
+            cand = {"file": store.rel(dst), "source": "solid", "seed": None, "sig": sig, "prompt": f"solid {colour}",
+                    "check": {"kind": "composition", "matches": True, "score": 10, "looks_at_camera": False,
+                              "issues": []}}
+
+            def add_solid(ep, i=sh["id"], cand_=cand):
+                frame = store.find_shot(ep, i)["frame"]
+                frame.setdefault("candidates", []).append(cand_)
+            store.update_episode(sid, eid, add_solid)
+            job.say(f"{sh['id']}: plain {colour} frame (no image model).")
+            job.progress = [i + 1, len(plan)]
+            continue
         if src == "punch_in":
             # A punch-in is a crop of the master: only usable when the face is big enough to crop without inventing
             # detail. Otherwise render the shot fresh from the references, locally (never on a paid model).
@@ -1961,6 +2368,9 @@ def job_vision(job, sid, eid, shot_ids, comfy=None, model="", force=False):
     for sh in e["shots"]:
         if sh["id"] not in shot_ids:
             continue
+        if sh["frame"].get("locked") and not force:
+            job.say(f"{sh['id']}: the frame is locked (accepted); not re-checking it.")
+            continue
         for k, cand in enumerate(sh["frame"]["candidates"]):
             job.check()
             source = cand.get("source")
@@ -1968,9 +2378,12 @@ def job_vision(job, sid, eid, shot_ids, comfy=None, model="", force=False):
             # frames. Skipping them leaves check=None, so the movie workflow queues this same
             # vision job forever. Preserve the old no-check behavior for series episodes.
             skip_source_check = source == "chain" or (source in {"upload", "reuse"} and not movie_project)
-            if (cand.get("check") is not None and not force) or skip_source_check:
+            if (cand.get("check") is not None and not identity_only(cand.get("check")) and not force) or skip_source_check:
                 continue
             res = _vision_check(s, store.abs_media(cand["file"]), sh, b, cand.get("source") or "")
+            res = merge_identity(res, cand.get("check"))
+            if movie_project:
+                res = movie_likeness(res, store.abs_media(cand["file"]), sh, b)
 
             def apply(ep, sid_=sh["id"], k_=k, res_=res):
                 store.find_shot(ep, sid_)["frame"]["candidates"][k_]["check"] = res_
@@ -2199,6 +2612,16 @@ DRIFT_DROP = 0.25      # a face this much less like its references than at the s
 def has_motion_source(sh) -> bool:
     return bool(sh.get("motion_ref") or (sh.get("motion_preset") and motion_library.get(sh["motion_preset"]))
                 or (sh.get("reference") or {}).get("start_s") is not None)
+
+
+def motion_used(sh) -> str:
+    """The shot's current motion choice as stored on a take: 'upload:<file>', 'preset:<id>' or 'source' (the
+    reconstructed episode's own window), in the order motion_driver picks them."""
+    if sh.get("motion_ref") and os.path.exists(store.abs_media(sh["motion_ref"])):
+        return f"upload:{sh['motion_ref']}"
+    if sh.get("motion_preset") and motion_library.get(sh["motion_preset"]):
+        return f"preset:{sh['motion_preset']}"
+    return "source" if (sh.get("reference") or {}).get("start_s") is not None else ""
 
 
 def motion_driver(s, sid, eid, e, sh, seconds, out_dir) -> str | None:
@@ -2479,6 +2902,24 @@ def likeness_drift(likeness: dict, b: dict) -> list[str]:
         if worst < detect.RESEMBLES or worst < start - DRIFT_DROP:
             c = store.find_character(b["characters"], cid) or {}
             flags.append(f"identity drift: {c.get('name') or cid} {start:.2f} at the start, {worst:.2f} later")
+    return flags
+
+
+IDENTITY_MISSING = "identity missing"
+
+
+def likeness_missing(likeness: dict, b: dict) -> list[str]:
+    """Flags for characters whose face never reads as them in the whole take: the first frame already shows
+    someone else (an Adam close-up that shows Lilith). Not drift, so a re-roll from the same frame cannot fix it;
+    the Director redraws the first frame instead."""
+    from . import detect
+    flags = []
+    for cid, values in (likeness or {}).items():
+        measured = [v for v in values if v is not None]
+        if measured and max(measured) < detect.RESEMBLES:
+            c = store.find_character(b["characters"], cid) or {}
+            flags.append(f"{IDENTITY_MISSING}: {c.get('name') or cid} never resembles the reference "
+                         f"(best {max(measured):.2f})")
     return flags
 
 
@@ -2881,10 +3322,14 @@ def job_takes(job, sid, eid, shot_ids=None, takes=None, force=False, engine_over
                     "flags": flags, "first_frame": store.rel(first),
                     "sig": store.bible_signature(b, sh), "created": store.now(),
                     "comfy_runs": _runs(c)[runs_mark:]}
+            if engine == "wan_animate":
+                # Which move drove this take, so the Takes page can tell a take made with an older choice apart.
+                item["motion"] = motion_used(sh)
             if raw_take:
                 item["raw"] = store.rel(raw_take); item["model"] += " + LatentSync"
             if engine in LIKENESS_ENGINES:
                 item["likeness"] = take_likeness(s, path, sh, b, info["duration"])
+                item["flags"] = item["flags"] + likeness_missing(item["likeness"], b)
                 drift = likeness_drift(item["likeness"], b)
                 if engine in ("wan", "wan_animate"):
                     haze = washed_out(s, path)
@@ -3325,6 +3770,88 @@ def job_frame_correction(job, sid, eid, shot_id, source_file):
     job.say("Qwen-corrected frame added for review. Original retained.")
 
 
+def job_frames_once(job, sid, eid, shot_ids, source, openart_approval=None):
+    """One image per shot, no retries: draw every listed shot once, then lock each shot's new image whatever its
+    check says (failures are reported, never redrawn). A one-off batch; the Director is not involved."""
+    job_frames(job, sid, eid, shot_ids=shot_ids, force=True, source_override=source,
+               openart_approval=openart_approval)
+    report = []
+
+    def apply(ep):
+        b = store.bible(sid)
+        for sh in ep["shots"]:
+            if sh["id"] not in shot_ids:
+                continue
+            cands = (sh.get("frame") or {}).get("candidates") or []
+            if not cands:
+                report.append(f"{sh['id']}: no image")
+                continue
+            i = len(cands) - 1
+            check = cands[i].get("check") or {}
+            sh["frame"].update({"selected": i, "locked": True, "bible_sig": store.bible_signature(b, sh)})
+            report.append(f"{sh['id']}: {'OK' if check.get('matches') else 'CHECK FAILED'} "
+                          f"score {check.get('score')} {check.get('identity_similarity') or ''}")
+    store.update_episode(sid, eid, apply)
+    for line in report:
+        job.say(line)
+
+
+def face_detail_people(sh, b) -> list[dict]:
+    """The shot's visible characters with a front portrait each, for the face detailer."""
+    people = []
+    for c, ch in prompts.characters_in(sh, b):
+        subject = blocking.subject_for(sh, c["id"]) if sh.get("first_frame") is not None else None
+        if subject and subject["visibility"] in ("offscreen", *blocking.FACELESS):
+            continue
+        views = _character_views(c, ch, True)
+        if not views:
+            continue
+        position = (subject or {}).get("position") or (ch or {}).get("position") or ""
+        people.append({"id": c["id"], "name": c.get("name") or c["id"], "position": position,
+                       "ref": store.abs_media(views[0]), "look": (c.get("appearance") or "")[:300]})
+    return people
+
+
+def job_face_detail(job, sid, eid, shot_id, source_file):
+    """Face detailer on one frame candidate: each character's face redrawn at crop size from their portrait.
+    Adds a new candidate; the original stays."""
+    from . import face_detail
+    s, c = _ctx()
+    e = store.get_episode(sid, eid)
+    s = settings_mod.for_episode(s, e)
+    sh = store.find_shot(e, shot_id)
+    b = _episode_bible(sid, e)
+    if not any(x["file"] == source_file for x in sh["frame"]["candidates"]):
+        raise ValueError("Source frame was removed")
+    people = face_detail_people(sh, b)
+    if not people:
+        raise ValueError("No visible character with a portrait in this shot")
+    _gpu_prepare(job, s, c)
+    destination = _next_name(_ep_path(sid, eid, "frames", shot_id), "c")
+    report = face_detail.detail(job, s, c, store.abs_media(source_file), people, destination)
+    job.check()
+    for f in report["faces"]:
+        job.say(f"{f['id']}: {f['face_px']} px face, likeness {f['before']} -> {f['after']} "
+                f"({'kept' if f['kept'] else 'not better, original face kept'})")
+    if not report["faces"]:
+        job.say("No faces found to correct.")
+    check = None
+    try:
+        check = _identity_check(destination, sh, b)
+        check["kind"] = "identity"
+    except Exception as exc:                                   # the candidate is still useful without a score
+        job.say(f"Identity check skipped: {exc}")
+
+    def apply(ep):
+        shot = store.find_shot(ep, shot_id)
+        shot["frame"]["candidates"].append({"file": store.rel(destination), "source": "face_detail",
+            "source_frame": source_file, "face_detail": report["faces"],
+            "sig": store.bible_signature(store.bible(sid), shot), "check": check})
+        ep["gates"]["frames"] = False
+    store.update_episode(sid, eid, apply)
+    job.say("Face-detailed frame added for review. Original retained.")
+
+
 def job_frame_expression(job, sid, eid, shot_id, source_file):
     """Force the shot's chosen facial expressions onto a frame: a Qwen edit that changes only the faces' expression
     (concrete brows, eyes, mouth, tears) and keeps identity, pose, clothes and light. Adds a new candidate."""
@@ -3441,10 +3968,12 @@ def job_sfx(job, sid, eid, shot_ids=None):
     job.say(f"Done: {len(shots)} sound-effect beds in sfx/. Build the cut to place them under the picture.")
 
 
-def job_dialogue_elevenlabs(job, sid, eid, shot_ids=None, model_id="eleven_v4"):
-    """Generate ElevenLabs lines, cache by voice/model, and add lip-sync clips to the existing Cut."""
+def job_dialogue_elevenlabs(job, sid, eid, shot_ids=None, model_id="eleven_v4", voiceover_only=False):
+    """Generate ElevenLabs lines, cache by voice/model, and add lip-sync clips to the existing Cut.
+    voiceover_only: voice just the narration / inner-voice lines and lay them over the cut (the lip-sync takes
+    already carry their own dialogue), then continue the Director's workflow."""
     import hashlib
-    from . import dialogue, elevenlabs, timeline
+    from . import dialogue, elevenlabs, providers, timeline
     s, _ = _ctx()
     s = settings_mod.for_episode(s, store.get_episode(sid, eid))
     bible, episode = store.bible(sid), store.get_episode(sid, eid)
@@ -3454,6 +3983,8 @@ def job_dialogue_elevenlabs(job, sid, eid, shot_ids=None, model_id="eleven_v4"):
             continue
         for line in shot.get("dialogue") or []:
             if not (line.get("line") or "").strip():
+                continue
+            if voiceover_only and not providers.is_voiceover(shot, line):
                 continue
             cid = store.resolve_character_id(bible["characters"], line.get("speaker"))
             character = bible["characters"].get(cid) if cid else None
@@ -3515,21 +4046,38 @@ def job_dialogue_elevenlabs(job, sid, eid, shot_ids=None, model_id="eleven_v4"):
     store.update_episode(sid, eid, save_cache)
     episode = store.get_episode(sid, eid)
     edit = episode.get("timeline") or timeline.default_edit(episode, s)
-    clips, warnings = dialogue.plan_placement(edit, edit["fps"], voiced)
-    selected_ids = {shot_id for shot_id, _, _ in voiced}
-    keep = [track for track in edit.get("audio") or []
-            if not str(track.get("id", "")).startswith("dlg_") or
-            (shot_ids and not any(str(track.get("id", "")).endswith("_" + shot_id) for shot_id in selected_ids))]
-    lanes = [int(track.get("lane", 0)) for track in keep]
-    shift = max(lanes) + 1 if lanes else 0
-    for clip in clips:
-        clip["lane"] += shift
-    timeline.save(sid, eid, {**edit, "audio": keep + clips,
-                             "revision": (episode.get("timeline") or {}).get("revision", 0)}, s)
-    for warning in warnings:
+    if voiceover_only:
+        edit, missing, warnings = dialogue.with_voiceover(episode, bible, edit, elevenlabs_only=True)
+        timeline.save(sid, eid, {**edit, "revision": (episode.get("timeline") or {}).get("revision", 0)}, s)
+        for warning in warnings:
+            job.say("⚠ " + warning)
+        job.say(f"Done: {len(voiced)} narration line(s) voiced with ElevenLabs and laid over the cut"
+                + (f"; {len(missing)} still missing" if missing else "") + ".")
+        return
+    # On-screen lines go where the old voice speaks in each take (fitted to its length) and the take's own audio
+    # is muted; narration is laid over the cut. The picture, its takes and timing stay exactly as they are.
+    shots_by_id = {sh["id"]: sh for sh in episode.get("shots") or []}
+    onscreen = [(shot_id, cid, take, line) for (shot_id, cid, _c, line), (_s, _c2, take) in zip(lines, voiced)
+                if not providers.is_voiceover(shots_by_id.get(shot_id) or {}, line)]
+    clips, mute, warnings = dialogue.plan_revoice(edit, edit["fps"], onscreen, s["ffmpeg"], out)
+    if shot_ids:
+        # Re-voicing some shots keeps the other shots' re-voiced lines and their muting.
+        redone = {row[0] for row in onscreen}
+        kept = [a for a in edit.get("audio") or [] if str(a.get("id", "")).startswith((dialogue.ONSCREEN_PREFIX, "dlg_"))
+                and not any(str(a.get("id", "")).endswith("_" + x) for x in redone)]
+        mute |= {c["shot_id"] for c in edit["clips"] if c.get("muted") and c["shot_id"] not in redone}
+    else:
+        kept = []
+    edit = dialogue.with_revoice(edit, clips, mute)
+    edit["audio"] = edit["audio"] + [{**a, "lane": a.get("lane", 0)} for a in kept]
+    edit, missing_vo, vo_warnings = dialogue.with_voiceover(store.get_episode(sid, eid), bible, edit, elevenlabs_only=True)
+    timeline.save(sid, eid, {**edit, "revision": (episode.get("timeline") or {}).get("revision", 0)}, s)
+    for warning in warnings + vo_warnings:
         job.say("⚠ " + warning)
-    job.say(f"Done: {len(clips)} ElevenLabs dialogue lines on {len({cid for _, cid, _ in voiced})} speaker lane(s) in Cut. "
-            "Export Cut to mix these voices into the movie.")
+    job.say(f"Done: {len(clips)} on-screen line(s) re-voiced with ElevenLabs at their spoken positions "
+            f"({len(mute)} shot(s) with the old voice muted) and "
+            f"{sum(1 for a in edit['audio'] if str(a.get('id', '')).startswith(dialogue.VO_PREFIX))} narration line(s) "
+            "over the cut. No frames or takes were regenerated. Export Cut to mix these voices into the movie.")
 
 
 def job_movie_elevenlabs_revoice_and_export(job, sid, eid, model_id="eleven_v4"):

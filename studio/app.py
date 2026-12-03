@@ -275,6 +275,26 @@ def status():
     return out
 
 
+@app.post("/api/admin/restart")
+def admin_restart(request: Request, body: dict = Body(default={})):
+    """Reload the studio's code in place (same process id, so systemd keeps tracking it): the process re-executes
+    itself a moment after answering. Local callers only; refused while a job runs unless force is set."""
+    import sys
+    host = (request.client.host if request.client else "") or ""
+    if host not in ("127.0.0.1", "::1", "localhost"):
+        raise HTTPException(403, "Restart is only allowed from this computer.")
+    with jobs.QUEUE.cv:
+        busy = [j.title for j in jobs.QUEUE.jobs.values() if j.status in ("queued", "running")]
+    if busy and not (body or {}).get("force"):
+        raise HTTPException(409, "Jobs are running: " + ", ".join(busy[:5]))
+
+    def reexec():
+        time.sleep(1.0)
+        os.execv(sys.executable, [sys.executable, *sys.argv])
+    threading.Thread(target=reexec, daemon=True).start()
+    return {"restarting": True, "pid": os.getpid(), "argv": sys.argv}
+
+
 @app.get("/api/settings")
 def get_settings():
     return {"effective": cloud.mask_keys(_s()), "user": cloud.mask_keys(settings_mod.raw_user())}
@@ -1457,9 +1477,20 @@ def _movie_expand_dependencies(sid: str, eid: str, shot_ids: set[str]) -> set[st
     return affected
 
 
-def _apply_movie_actions(sid: str, eid: str, actions: list[dict]) -> list[str]:
-    """Apply only the validated, stored Director proposals, then reopen affected production outputs."""
-    applied, affected, source_changed = [], set(), set()
+MOTION_FIELDS = ("action", "camera", "motion_prompt_extra", "motion_prompt_override")
+
+TAKE_ONLY_FIELDS = {"motion_preset", "motion_prompt_extra", "engine", "video_model", "video_mode", "duration_s",
+                    "sound", "voiceover", "sings", "notes"}
+
+
+TAKE_REQUEST = re.compile(r"^\s*For movie shot (\S+?), the video take needs this change:", re.I)
+
+
+def _apply_movie_actions(sid: str, eid: str, actions: list[dict], take_only: str | None = None) -> list[str]:
+    """Apply only the validated, stored Director proposals, then reopen exactly what they change: a motion or
+    video change reopens only the take (the locked frame stays); a picture change reopens the frame and take
+    and drops the Director's older automatic notes so they cannot contradict the request."""
+    applied, affected, source_changed, frame_changed = [], set(), set(), set()
 
     def replan(scene_id):
         _ensure_idle(sid, eid)
@@ -1470,13 +1501,21 @@ def _apply_movie_actions(sid: str, eid: str, actions: list[dict]) -> list[str]:
         if item.get("status") != "proposed":
             continue
         action_shots = set(_movie_action_shots(sid, eid, item))
+        if take_only and (item.get("type") != "edit_shot" or action_shots != {take_only}):
+            # Asked from one take's card: only that shot's own fields change; nothing else is re-planned.
+            item["status"] = "skipped"
+            continue
         affected.update(action_shots)
         if item.get("type") == "edit_shot" and item.get("field") == "frame_source":
             source_changed.update(action_shots)
+        if not take_only and not (item.get("type") == "edit_shot" and str(item.get("field") or "") in TAKE_ONLY_FIELDS):
+            # (a take request keeps the approved first frame: only the video take is rendered again)
+            frame_changed.update(action_shots)
         director.apply(sid, eid, str(item.get("id") or ""), submit_replan=replan)
         applied.append(str(item.get("id") or ""))
     if affected:
-        affected = _movie_expand_dependencies(sid, eid, affected)
+        frame_changed = _movie_expand_dependencies(sid, eid, frame_changed) if frame_changed else set()
+        affected = affected | frame_changed
         def resume(ep):
             state = ep.setdefault("movie_director", movie_director._initial(ep))
             movie_director.dismiss_pending(ep)
@@ -1484,12 +1523,28 @@ def _apply_movie_actions(sid: str, eid: str, actions: list[dict]) -> list[str]:
             state.update({"mode": "run", "paused": False, "pending_question": None, "recovery": None,
                           "updated_at": store.now()})
             if affected:
-                movie_director.invalidate_plan(ep, sorted(affected))
+                for shot_id in affected:
+                    shot = store.find_shot(ep, shot_id)
+                    if shot:
+                        movie_director.drop_auto_notes(shot, ("image_prompt_extra", "motion_prompt_extra")
+                                                       if shot_id in frame_changed else ("motion_prompt_extra",))
+                        # The old takes answer the old request: set them aside so a new take is rendered,
+                        # instead of the review re-approving the clip the user asked to change.
+                        takes = shot.setdefault("takes", {})
+                        if takes.get("items"):
+                            takes.setdefault("items_archived", []).extend(takes["items"])
+                        takes.update({"items": [], "selected": None, "locked": False})
+                        state.setdefault("auto_retry_pending", {}).pop(shot_id, None)
+                movie_director.invalidate_plan(ep, sorted(affected), sorted(frame_changed))
                 state = ep["movie_director"]
                 state.update({"mode": "run", "paused": False})
-            if source_changed:
+            if frame_changed or source_changed:
+                # New frames for the changed shots: never fall back to a candidate drawn for the old request.
                 cursors = state.setdefault("frame_review_from", {})
-                for shot_id in source_changed:
+                retries = state.setdefault("auto_retries", {})
+                for shot_id in frame_changed | source_changed:
+                    retries.pop(f"frame:{shot_id}", None)
+                    retries.pop(f"take:{shot_id}", None)
                     shot = store.find_shot(ep, shot_id)
                     cursors[shot_id] = len((shot.get("frame") or {}).get("candidates") or [])
         store.update_episode(sid, eid, resume)
@@ -1622,6 +1677,10 @@ def director_chat(sid: str, eid: str, request: Request, body: dict = Body(...)):
                         movie_director.chat_event(sid, eid, turn["content"],
                             event_id=f"movie-audio-repair-needs-setup-{turn_at}")
                         return turn
+                    if use_elevenlabs:
+                        # Named in chat: later rebuilds of this film keep using the assigned ElevenLabs voices.
+                        store.update_episode(sid, eid, lambda ep: ep.setdefault("movie_director", {}).update(
+                            {"elevenlabs_voices": True}))
                     repair_fn = jobs.job_movie_elevenlabs_revoice_and_export if use_elevenlabs else dialogue.job_movie_audio_repair
                     params = ({"model_id": model_id} if use_elevenlabs else {"voice_descriptions": voice_descriptions})
                     job = _submit("dialogue", f"Director voice repair {eid}", repair_fn,
@@ -1630,7 +1689,14 @@ def director_chat(sid: str, eid: str, request: Request, body: dict = Body(...)):
                         event_id=f"movie-audio-repair-start-{job['id']}")
                     return turn
                 proposed_actions = turn.get("actions") or []
-                applied = _apply_movie_actions(sid, eid, proposed_actions)
+                take_request = TAKE_REQUEST.match(message)
+                take_shot = take_request.group(1) if take_request else None
+                applied = _apply_movie_actions(sid, eid, proposed_actions, take_only=take_shot)
+                if take_shot:
+                    turn["actions"] = [{**action, "status": "applied" if action.get("id") in applied else
+                                        ("skipped" if action.get("status") == "skipped" else action.get("status"))}
+                                       for action in proposed_actions]
+                    return _movie_take_only_render(sid, eid, take_shot, turn, applied)
                 if applied:
                     visual_changes = any(action.get("id") in applied and _movie_action_shots(sid, eid, action)
                                          for action in proposed_actions)
@@ -1779,6 +1845,37 @@ def ep_clone(sid: str, eid: str, body: dict = Body(default={})):
         _404("episode")
 
 
+def _motion_preview(sh: dict, b: dict, s: dict, engine: str) -> str:
+    """The motion prompt exactly as the render sends it. A Wan shot longer than one clip is rendered from chained
+    segments, each with its own part of the action: the preview showed the whole action as one prompt, so an edit
+    seemed not to reach the render."""
+    if engine == "wan" and not sh.get("motion_prompt_override"):
+        n = prompts.wan_segment_count(sh, s)
+        if n > 1:
+            return "\n\n".join(f"Segment {i + 1}/{n}: " + prompts.motion_prompt(sh, b, "wan", segment=(i, n))
+                                for i in range(n))
+    text = prompts.motion_prompt(sh, b, engine)
+    if engine in ("openart", "openart_mcp"):
+        text = prompts.openart_mentions(text, sh, b)
+    return text
+
+
+@app.post("/api/s/{sid}/e/{eid}/shots/preview")
+def shot_prompt_preview(sid: str, eid: str, body: dict = Body(...)):
+    """The motion prompt of an edited, unsaved shot, so the Shots page preview follows typing."""
+    e = _ep(sid, eid)
+    s = settings_mod.for_episode(_s(), e)
+    b = store.bible(sid)
+    current = store.find_shot(e, str(body.get("id") or "")) or {}
+    sh = {**current, **{k: v for k, v in body.items() if k in EDITABLE_SHOT_FIELDS}}
+    sh.setdefault("frame", {})
+    engine = sh.get("engine") or b["style"].get("default_engine") or "ltx"
+    try:
+        return {"motion_prompt": _motion_preview(sh, b, s, engine), "engine": engine}
+    except Exception as exc:
+        raise HTTPException(400, f"Could not build the prompt: {exc}") from exc
+
+
 def _decorate(sid: str, e: dict) -> dict:
     s = settings_mod.for_episode(_s(), e)
     b = store.bible(sid)
@@ -1797,9 +1894,7 @@ def _decorate(sid: str, e: dict) -> dict:
             prompts.image_prompt(sh, b, composition=src == "qwen_refs")
         if openart_images.is_source(src):
             sh["_image_prompt"] = prompts.openart_mentions(sh["_image_prompt"], sh, b)
-        sh["_motion_prompt"] = prompts.motion_prompt(sh, b, engine)
-        if engine in ("openart", "openart_mcp"):
-            sh["_motion_prompt"] = prompts.openart_mentions(sh["_motion_prompt"], sh, b)
+        sh["_motion_prompt"] = _motion_preview(sh, b, s, engine)
         sig = store.bible_signature(b, sh)
         sh["_stale"] = bool(sh["frame"].get("candidates")) and sh["frame"].get("bible_sig") not in ("", sig)
         sh["_loras"] = prompts.image_loras(sh, b, float(s["flux"]["second_lora_scale"]))
@@ -1832,6 +1927,14 @@ def _movie_retry_count(sid: str, eid: str, asset: str, shot_id: str) -> int:
     return int(retries.get(f"{asset}:{shot_id}") or 0)
 
 
+MOVIE_MANUAL_RETRIES = 1
+MOVIE_AUTOPILOT_RETRIES = 3      # local re-rolls are free; Autopilot must not settle for a failed check after one
+
+
+def _movie_retry_limit(state: dict | None) -> int:
+    return MOVIE_AUTOPILOT_RETRIES if (state or {}).get("autopilot_enabled") else MOVIE_MANUAL_RETRIES
+
+
 def _movie_clear_frame_review_cursor(sid: str, eid: str, shot_id: str) -> None:
     def clear(ep):
         state = ep.get("movie_director") or {}
@@ -1845,7 +1948,7 @@ def _movie_note_retry(sid: str, eid: str, asset: str, shot_id: str, field: str, 
         shot = store.find_shot(ep, shot_id)
         current = str(shot.get(field) or "").strip()
         marker = f"Director correction: {note}"
-        if marker not in current:
+        if marker not in current and not (field == "motion_prompt_extra" and shot.get("motion_manual")):
             shot[field] = (current + "\n" + marker).strip()[:2400]
         state = ep.setdefault("movie_director", movie_director._initial(ep))
         counts = state.setdefault("auto_retries", {})
@@ -1929,7 +2032,21 @@ def _movie_prepare_assets(sid: str, eid: str, episode: dict) -> dict | None:
                  {"id": "pause", "label": "I’ll upload a photo"}],
                 kind="missing_character_reference", payload={"character_id": cid})
             return movie_director.refresh(sid, eid)
-        if not character.get("sheet"):
+        look = prompts.brief_look(character)
+        needs_look_sheet = bool(look) and not jobs.brief_look_refs(character) and \
+            _movie_retry_count(sid, eid, "sheet", cid) < 2
+        if not character.get("sheet") or needs_look_sheet:
+            if needs_look_sheet:
+                # The script states a look the photo does not have (dark hair, not blonde): draw the sheet in that
+                # look, so every frame takes its hair from the sheet and its face from the photo.
+                def count(ep, c=cid):
+                    retries = ep.setdefault("movie_director", {}).setdefault("auto_retries", {})
+                    retries[f"sheet:{c}"] = int(retries.get(f"sheet:{c}") or 0) + 1
+                store.update_episode(sid, eid, count)
+                movie_director.chat_event(sid, eid,
+                    f"The brief describes {character.get('name') or cid} as: {look}. I’m drawing a new character "
+                    "sheet in that look from the photo; the face stays the photo’s.",
+                    event_id=f"brief-look-sheet-{cid}-{_movie_retry_count(sid, eid, 'sheet', cid)}")
             job = _submit("sheet", f"Director character sheet: {character.get('name') or cid}",
                           jobs.job_character_sheet, sid=sid, cid=cid, source="qwen_refs", add_angles=True,
                           _track_eid=eid)
@@ -2011,7 +2128,19 @@ def _movie_prepare_assets(sid: str, eid: str, episode: dict) -> dict | None:
     # Older frames were rendered before these references existed. Keep them in the library for comparison,
     # but reopen every shot so the actual production uses the checked cast sheets and location plates.
     revision = int(state.get("plan_revision") or 1)
-    if progress.get("prepared_revision") != revision:
+    new_assets = (set(progress.get("sheets") or []) != done_sheets
+                  or set(progress.get("plates") or []) != done_plates)
+    if progress.get("prepared_revision") is not None and progress.get("prepared_revision") != revision \
+            and not new_assets:
+        # A plan edit (one shot changed in chat, a repair) raises the plan revision, but the cast sheets and
+        # location plates are the same ones the frames were drawn with: reopening every shot then redrew the
+        # whole accepted film. The edited shots were already reopened by invalidate_plan; just record it.
+        def mark_prepared(ep):
+            workflow = ep.setdefault("movie_director", movie_director._initial(ep))
+            workflow.setdefault("production_assets", {"sheets": [], "plates": []})["prepared_revision"] = revision
+            workflow["updated_at"] = store.now()
+        store.update_episode(sid, eid, mark_prepared)
+    elif progress.get("prepared_revision") != revision:
         def reopen_frames(ep):
             workflow = ep.setdefault("movie_director", movie_director._initial(ep))
             assets = workflow.setdefault("production_assets", {"sheets": [], "plates": []})
@@ -2036,6 +2165,43 @@ def _movie_prepare_assets(sid: str, eid: str, episode: dict) -> dict | None:
 def _movie_lock(sid: str, eid: str):
     with _MOVIE_LOCKS_GUARD:
         return _MOVIE_LOCKS.setdefault((sid, eid), threading.RLock())
+
+
+def _movie_take_only_render(sid: str, eid: str, shot_id: str, turn: dict, applied: list[str]) -> dict:
+    """Finish a Director request made from one take's card: render only that shot's take again from its approved
+    frame, with the workflow paused so nothing else (frames, other shots, the cut) is started. A paid video engine is
+    not started here: the user renders it from the Takes page, where the cost is approved."""
+    def pause(ep):
+        state = ep.setdefault("movie_director", movie_director._initial(ep))
+        state.update({"paused": True, "updated_at": store.now()})
+    store.update_episode(sid, eid, pause)
+    note = ""
+    if not applied:
+        note = " I changed nothing: none of my proposals stayed within this take."
+    else:
+        e = _ep(sid, eid)
+        shot = store.find_shot(e, shot_id)
+        engine = shot.get("engine") or store.bible(sid)["style"].get("default_engine") or "ltx"
+        if engine in jobs.CLOUD_ENGINES or engine.startswith("openart") or engine.startswith("higgsfield"):
+            note = f" Only {shot_id} changed. Render it from the Takes page when ready (its engine uses credits)."
+        else:
+            try:
+                _ensure_idle(sid, eid)
+                _submit("takes", f"Takes {eid}", jobs.job_takes, sid=sid, eid=eid, shot_ids=[shot_id], takes=1,
+                        force=True, engine_override="", model_override="", openart_approval=None)
+                note = f" Only {shot_id} changed; I’m rendering a new take of it from its approved frame. Nothing else runs."
+            except HTTPException:
+                note = f" Only {shot_id} changed. Another job of this film is running; render {shot_id} again when it ends."
+    turn["content"] = (turn.get("content") or "") + note
+    turn_at, actions = turn.get("at"), turn.get("actions") or []
+
+    def record(ep):
+        for saved in reversed((ep.get("director") or {}).get("messages") or []):
+            if saved.get("role") == "assistant" and saved.get("at") == turn_at:
+                saved.update(content=turn["content"], actions=actions)
+                break
+    store.update_episode(sid, eid, record)
+    return turn
 
 
 def advance_movie_workflow(sid: str, eid: str) -> dict | None:
@@ -2203,6 +2369,7 @@ def _advance_movie_workflow(sid: str, eid: str) -> dict | None:
             return asset_state
 
     # Advance clean frames one at a time. Failed or uncertain checks become a chat question.
+    approved_now: set[str] = set()
     for _ in range(max(1, len(episode.get("shots") or []) * 2 + 4)):
         episode = store.get_episode(sid, eid) or {}
         state = movie_director.refresh(sid, eid) or state
@@ -2211,17 +2378,32 @@ def _advance_movie_workflow(sid: str, eid: str) -> dict | None:
         if state.get("recovery"):
             return advance_movie_workflow(sid, eid)
         frame = _movie_frame_pending(sid, eid, episode) if not episode.get("gates", {}).get("frames") else None
+        if frame and frame["id"] in approved_now:
+            # Never approve the same shot twice in one step: something keeps it pending (a stale fingerprint).
+            # Stop and say so instead of looping while holding the Director lock.
+            movie_director.chat_event(sid, eid,
+                f"{frame['id']} is still pending right after its frame was approved; I stopped to avoid a loop. "
+                "Re-approve it or edit the shot to continue.", event_id=f"frame-loop-{frame['id']}")
+            def pause(ep):
+                ep.setdefault("movie_director", {})["paused"] = True
+            store.update_episode(sid, eid, pause)
+            return movie_director.refresh(sid, eid)
         if frame:
             shot_id = frame["id"]
             source = jobs._resolve_source(frame, store.bible(sid))
             if state.get("autopilot_enabled") and (openart_images.is_source(source) or cloud.is_image_source(source)):
                 source = _movie_local_frame_source(frame, store.bible(sid))
+            if source in ("zimage", "flux_lora") and jobs._character_refs(frame, store.bible(sid)) \
+                    and not prompts.image_loras(frame, store.bible(sid), 1.0):
+                # Cast with photos: a text-only model invents their faces. Draw from the photos.
+                source = "qwen_2511"
             candidates_all = (frame.get("frame") or {}).get("candidates") or []
             cursor = (state.get("frame_review_from") or {}).get(shot_id, 0)
             cursor = max(0, min(cursor if isinstance(cursor, int) else 0, len(candidates_all)))
             candidates = candidates_all[cursor:]
             if candidates:
-                if any(candidate.get("check") is None for candidate in candidates):
+                if any(candidate.get("check") is None or jobs.identity_only(candidate.get("check"))
+                       for candidate in candidates):
                     _submit("vision", f"Director frame check {shot_id}", jobs.job_vision,
                             sid=sid, eid=eid, shot_ids=[shot_id], model="")
                     return movie_director.refresh(sid, eid)
@@ -2231,22 +2413,20 @@ def _advance_movie_workflow(sid: str, eid: str) -> dict | None:
                     chosen = candidates_all[best]
                     shot_frame(sid, eid, shot_id, {"select": best})
                     shot_frame(sid, eid, shot_id, {"lock": True})
+                    approved_now.add(shot_id)
                     _movie_clear_frame_review_cursor(sid, eid, shot_id)
                     movie_director.chat_event(sid, eid, f"The first-frame check passed for {shot_id}; I’m continuing to the next shot.",
                                               artifacts=[{"type": "image", "file": chosen["file"], "label": shot_id}],
                                               event_id=f"frame-approved-{shot_id}-{chosen.get('file')}" )
                     continue
                 if (source not in {"upload", "openart", "openart_mcp", "higgsfield", "higgsfield_claude"}
-                        and not cloud.is_image_source(source) and _movie_retry_count(sid, eid, "frame", shot_id) < 1):
-                    ranked = max(candidates, key=lambda item: (item.get("check") or {}).get("score") or 0)
-                    findings = (ranked.get("check") or {}).get("issues") or []
-                    correction = "; ".join(str(item) for item in findings[:3])[:500]
-                    correction = correction or "Follow the planned shot composition, cast, and continuity more closely."
-                    _movie_note_retry(sid, eid, "frame", shot_id, "image_prompt_extra", correction)
-                    movie_director.chat_event(sid, eid,
-                        f"The frame check found a mismatch for {shot_id}. I’m applying a targeted prompt correction and checking one more local attempt.",
-                        event_id=f"frame-retry-{shot_id}-{_movie_retry_count(sid, eid, 'frame', shot_id)}")
-                    ep_frames(sid, eid, {"shot_ids": [shot_id], "source": source, "force": True})
+                        and not cloud.is_image_source(source)
+                        and _movie_retry_count(sid, eid, "frame", shot_id) < _movie_retry_limit(state)):
+                    # Review the failure before trying again: the frame doctor compares the picture with the plan,
+                    # the prompt that was sent and the references, fixes the cause in the shot's inputs, and moves
+                    # the review cursor past this batch. The next pass of this loop then renders a fresh frame.
+                    _submit("vision", f"Director frame review {shot_id}", jobs.job_frame_diagnosis,
+                            sid=sid, eid=eid, shot_ids=[shot_id])
                     return movie_director.refresh(sid, eid)
                 artifacts = [{"type": "image", "file": item["file"], "label": f"{shot_id} · option {index + 1}"}
                              for index, item in enumerate(candidates)]
@@ -2305,11 +2485,28 @@ def _advance_movie_workflow(sid: str, eid: str) -> dict | None:
                 selected = selected if isinstance(selected, int) and 0 <= selected < len(items) else 0
                 item = items[selected]
                 flags = item.get("flags") or []
-                identity_unchecked = bool(jobs._character_refs(take_shot, store.bible(sid))) and item.get("identity") is None
+                # Local engines measure likeness on every take (item["likeness"]); that is the identity check for
+                # them. Treating it as missing sent every local take to a question that Autopilot always answered
+                # "use this take", so drifted faces and wrong people went straight into the cut.
+                identity_unchecked = (bool(jobs._character_refs(take_shot, store.bible(sid)))
+                                      and item.get("identity") is None and not item.get("likeness"))
+                engine = take_shot.get("engine") or (store.bible(sid).get("style") or {}).get("default_engine") or "ltx"
+                local_engine = engine not in jobs.CLOUD_ENGINES and engine not in {"openart", "openart_mcp", "higgsfield", "higgsfield_claude"}
+                if (flags or identity_unchecked) and local_engine and state.get("autopilot_enabled") \
+                        and _movie_retry_count(sid, eid, "take", shot_id) >= _movie_retry_limit(state):
+                    # Out of retries: keep the take that holds the faces best, not simply the latest one.
+                    best = max(range(len(items)), key=lambda k: (not (items[k].get("flags") or []),
+                                                                  jobs.likeness_score(items[k]), k))
+                    if best != selected:
+                        shot_take(sid, eid, shot_id, {"select": best})
+                        selected, item = best, items[best]
+                        flags = item.get("flags") or []
+                # A take that never shows the planned person is retried like any flagged take, from the same
+                # approved frame. The Director does not redraw an accepted frame or switch a shot away from its
+                # planned start (punch-in, reuse) by itself; that only happens when the user asks.
                 if flags or identity_unchecked:
-                    engine = take_shot.get("engine") or (store.bible(sid).get("style") or {}).get("default_engine") or "ltx"
-                    if (flags and engine not in jobs.CLOUD_ENGINES and engine not in {"openart", "openart_mcp", "higgsfield", "higgsfield_claude"}
-                            and _movie_retry_count(sid, eid, "take", shot_id) < 1):
+                    if (flags and local_engine
+                            and _movie_retry_count(sid, eid, "take", shot_id) < _movie_retry_limit(state)):
                         _movie_note_retry(sid, eid, "take", shot_id, "motion_prompt_extra", "; ".join(flags[:3])[:500])
                         movie_director.chat_event(sid, eid,
                             f"The video check found a problem in {shot_id}. I’m applying a targeted motion correction and checking one more local take.",
@@ -2379,8 +2576,83 @@ def _advance_movie_workflow(sid: str, eid: str) -> dict | None:
             return movie_director.refresh(sid, eid)
         if not timeline_clips or decision == "rebuild":
             ep_movie_director_assemble(sid, eid, {"replace_existing": bool(timeline_clips)})
+        narration = _movie_ensure_voiceover(sid, eid, state)
+        if narration:
+            return narration
         return _timeline_export(sid, eid)
     return movie_director.refresh(sid, eid)
+
+
+def _movie_ensure_voiceover(sid: str, eid: str, state: dict) -> dict | None:
+    """Before the export: every narration line voiced and on the cut. Lines without a recording are voiced with
+    the narrator's assigned ElevenLabs voice (once per plan revision); recorded lines missing from the cut are
+    laid over it. Returns the Director state when a voicing job was started, else None (export may proceed)."""
+    episode = store.get_episode(sid, eid) or {}
+    bible = store.bible(sid)
+    edit = episode.get("timeline")
+    if not edit or not edit.get("clips"):
+        return None
+    revision = int(state.get("plan_revision") or 1)
+    # Assigned ElevenLabs voices win over older local recordings; after one voicing attempt per plan revision,
+    # fall back to whatever recording exists so a failed request cannot silence the film.
+    # ElevenLabs is billed: Autopilot uses it only when the user turned it on for this film (repair body
+    # "elevenlabs_voices": true, or by naming ElevenLabs in Director chat).
+    try_eleven = (bool(state.get("elevenlabs_voices")) and elevenlabs.status()["ready"]
+                  and state.get("voiceover_voiced_rev") != revision)
+    updated, missing, warnings = dialogue.with_voiceover(episode, bible, edit, elevenlabs_only=try_eleven)
+    if missing and try_eleven:
+        speakers = {cid for _shot, cid, _line in missing}
+        if not all(((bible["characters"].get(cid) or {}).get("voice") or {}).get("elevenlabs_voice_id")
+                   for cid in speakers):
+            try_eleven = False
+            updated, missing, warnings = dialogue.with_voiceover(episode, bible, edit)
+    # On-screen lines of speakers with an assigned ElevenLabs voice are re-voiced over the existing lip-sync takes
+    # (old voice muted, new line where the old one was spoken); no frames or takes are regenerated.
+    revoiced = {str(a.get("id", "")) for a in edit.get("audio") or []
+                if str(a.get("id", "")).startswith(dialogue.ONSCREEN_PREFIX)}
+    onscreen_pending = []
+    for shot in episode.get("shots") or []:
+        for line in shot.get("dialogue") or []:
+            if not (line.get("line") or "").strip() or providers.is_voiceover(shot, line):
+                continue
+            cid = store.resolve_character_id(bible["characters"], line.get("speaker"))
+            if (cid and ((bible["characters"].get(cid) or {}).get("voice") or {}).get("elevenlabs_voice_id")
+                    and not any(x.endswith("_" + shot["id"]) for x in revoiced)):
+                onscreen_pending.append(shot["id"])
+    if try_eleven and onscreen_pending:
+        store.update_episode(sid, eid, lambda ep: ep.setdefault("movie_director", {}).update(
+            {"voiceover_voiced_rev": revision, "updated_at": store.now()}))
+        movie_director.chat_event(sid, eid,
+            f"Re-voicing {len(set(onscreen_pending))} dialogue shot(s) with the characters’ ElevenLabs voices at the "
+            "moments they speak (old voices muted) and voicing the narration, before the export. No shots are "
+            "regenerated.", event_id=f"revoice-{revision}")
+        _submit("dialogue", f"Director ElevenLabs voices {eid}", jobs.job_dialogue_elevenlabs, sid=sid, eid=eid)
+        return movie_director.refresh(sid, eid)
+    if missing:
+        speakers = {cid for _shot, cid, _line in missing}
+        eleven = all(((bible["characters"].get(cid) or {}).get("voice") or {}).get("elevenlabs_voice_id")
+                     for cid in speakers)
+        if eleven and try_eleven:
+            store.update_episode(sid, eid, lambda ep: ep.setdefault("movie_director", {}).update(
+                {"voiceover_voiced_rev": revision, "updated_at": store.now()}))
+            movie_director.chat_event(sid, eid,
+                f"{len(missing)} narration line(s) have no recording yet. I’m voicing them with the narrator’s "
+                "ElevenLabs voice and laying them over the cut before the export.",
+                event_id=f"voiceover-voice-{revision}")
+            _submit("dialogue", f"Director narration {eid}", jobs.job_dialogue_elevenlabs, sid=sid, eid=eid,
+                    shot_ids=sorted({shot_id for shot_id, _cid, _line in missing}), voiceover_only=True)
+            return movie_director.refresh(sid, eid)
+        movie_director.chat_event(sid, eid,
+            f"⚠ {len(missing)} narration line(s) have no recording and no ElevenLabs voice to make one; "
+            "the export will play without them.", event_id=f"voiceover-missing-{revision}")
+    if [a.get("id") for a in updated.get("audio") or []] != [a.get("id") for a in edit.get("audio") or []]:
+        cfg = settings_mod.for_episode(_s(), episode)
+        timeline.save(sid, eid, {**updated, "revision": int(edit.get("revision") or 0)}, cfg)
+        movie_director.chat_event(sid, eid,
+            f"Laid {sum(1 for a in updated['audio'] if str(a.get('id', '')).startswith(dialogue.VO_PREFIX))} "
+            "narration line(s) over the cut." + ("".join(f" ⚠ {w}." for w in warnings[:3])),
+            event_id=f"voiceover-laid-{revision}-{len(updated.get('audio') or [])}")
+    return None
 
 
 def _answer_movie_director(sid: str, eid: str, body: dict) -> dict:
@@ -2455,6 +2727,7 @@ def _answer_movie_director_locked(sid: str, eid: str, body: dict, *, continue_wo
                     (shot.setdefault("takes", {}))["locked"] = False
                     ep["outputs"] = {}
                 frame["selected"], frame["locked"] = index, True
+                frame["bible_sig"] = store.bible_signature(store.bible(sid), shot)
                 workflow = ep.setdefault("movie_director", movie_director._initial(ep))
                 workflow.setdefault("frame_review_from", {}).pop(shot_id, None)
             store.update_episode(sid, eid, approve_frame)
@@ -2576,6 +2849,134 @@ def ep_movie_director_control(sid: str, eid: str, body: dict = Body(...)):
         raise HTTPException(400, str(exc)) from exc
 
 
+@app.post("/api/s/{sid}/e/{eid}/movie-director/repair")
+def ep_movie_director_repair(sid: str, eid: str, body: dict = Body(default={})):
+    """Re-fit a feature film to its brief and let Autopilot regenerate only the shots that are wrong."""
+    episode = _ep(sid, eid)
+    cfg = settings_mod.for_episode(_s(), episode)
+    if (movie_director.refresh(sid, eid) or {}).get("active_job"):
+        raise HTTPException(409, "A Director job is running. Wait for it or cancel it before repairing.")
+    body = dict(body or {})
+    # The brief's stated looks (dark hair, no glasses) beat what a reference photo shows.
+    looks = planner.brief_character_looks(cfg, episode.get("story") or "", store.bible(sid))
+    changed = planner.apply_brief_looks(sid, looks)
+    body["redraw_characters"] = sorted(set(body.get("redraw_characters") or []) | set(changed))
+    try:
+        with _movie_lock(sid, eid):
+            report = movie_director.repair_from_brief(sid, eid, body, float(cfg["ltx"]["max_seconds"]))
+            report["brief_looks"] = looks
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    state = advance_movie_workflow(sid, eid)
+    return {"report": report, "movie_director": state}
+
+
+@app.post("/api/s/{sid}/e/{eid}/movie-director/clear-frames")
+def ep_movie_director_clear_frames(sid: str, eid: str, body: dict = Body(default={})):
+    """Keep the plan; archive every first frame and take, undo frame-doctor edits, leave the Director paused."""
+    _ep(sid, eid)
+    if (movie_director.refresh(sid, eid) or {}).get("active_job"):
+        raise HTTPException(409, "A Director job is running. Cancel it before clearing frames.")
+    try:
+        with _movie_lock(sid, eid):
+            report = movie_director.clear_frames(sid, eid, bool((body or {}).get("undo_doctor", True)))
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    movie_director.chat_event(sid, eid, f"Cleared {report['archived_candidates']} generated frames (archived); "
+                              f"the plan is kept. Paused until you resume.")
+    return {"report": report, "movie_director": movie_director.refresh(sid, eid)}
+
+
+@app.post("/api/s/{sid}/e/{eid}/movie-director/purge-frames")
+def ep_movie_director_purge_frames(sid: str, eid: str, body: dict = Body(default={})):
+    """Delete (not archive) the first-frame images of every shot except body.keep."""
+    _ep(sid, eid)
+    if (movie_director.refresh(sid, eid) or {}).get("active_job"):
+        raise HTTPException(409, "A Director job is running. Cancel it first.")
+    keep = [str(x) for x in (body or {}).get("keep") or []]
+    with _movie_lock(sid, eid):
+        return movie_director.purge_frames(sid, eid, keep)
+
+
+@app.post("/api/s/{sid}/e/{eid}/movie-director/accept-frames")
+def ep_movie_director_accept_frames(sid: str, eid: str):
+    """Lock every shot's newest frame and keep the Director from reopening them for redraw."""
+    _ep(sid, eid)
+    if (movie_director.refresh(sid, eid) or {}).get("active_job"):
+        raise HTTPException(409, "A Director job is running. Cancel it first.")
+    with _movie_lock(sid, eid):
+        return movie_director.accept_current_frames(sid, eid)
+
+
+@app.post("/api/s/{sid}/e/{eid}/movie-director/restore-cut")
+def ep_movie_director_restore_cut(sid: str, eid: str, body: dict = Body(default={})):
+    """Re-lock the frames and takes a finished cut used (body.timeline: its out/ folder name); leaves paused."""
+    _ep(sid, eid)
+    name = os.path.basename(str((body or {}).get("timeline") or ""))
+    path = os.path.join(store.ep_dir(sid, eid), "out", name, "edit.json")
+    if not name or not os.path.exists(path):
+        raise HTTPException(404, "That cut was not found.")
+    for j in list(jobs.QUEUE.jobs.values()):
+        if j.status in ("queued", "running") and (j.params or {}).get("eid") == eid:
+            jobs.QUEUE.cancel(j.id)
+    with _movie_lock(sid, eid):
+        return movie_director.restore_from_cut(sid, eid, path, [str(x) for x in body.get("newest_take_for") or []])
+
+
+@app.post("/api/s/{sid}/e/{eid}/frames/once")
+def ep_frames_once(sid: str, eid: str, body: dict = Body(default={})):
+    """One-off batch: one OpenArt image for each listed shot, no retries, each locked as drawn. Without quote_id
+    returns the quote; with it, runs. Bypasses the one-shot-at-a-time Director rule for this batch only."""
+    source = _image_choice(body.get("source"))
+    ids = body.get("shot_ids") or []
+    try:
+        lines, count = _openart_frame_lines(sid, eid, {**body, "source": source, "force": True})
+        if not lines:              # only copies/crops of locked masters: nothing to pay, run directly
+            return _submit("frames", f"One-time frames {eid}", jobs.job_frames_once, sid=sid, eid=eid,
+                           shot_ids=ids, source=source, openart_approval=None)
+        if not body.get("quote_id"):
+            budget = _s().get("openart_budget") or settings_mod.DEFAULTS["openart_budget"]
+            quote = openart.create_quote(sid, eid, lines, 1, budget)
+            return {**quote, "shots": len(lines)}
+        approval = openart.consume_quote(str(body["quote_id"]), sid, eid, lines, 1)
+    except (ValueError, TypeError, openart.OpenArtError, openart_mcp.OpenArtMCPError) as exc:
+        raise HTTPException(400, str(exc)) from exc
+    return _submit("frames", f"One-time frames {eid}", jobs.job_frames_once, sid=sid, eid=eid, shot_ids=ids,
+                   source=source, openart_approval=approval)
+
+
+@app.post("/api/s/{sid}/e/{eid}/movie-director/replan")
+def ep_movie_director_replan(sid: str, eid: str, body: dict = Body(default={})):
+    """Stop the film's running work, archive its plan, frames and takes, and plan it again from the brief."""
+    episode = _ep(sid, eid)
+    if not movie_director.is_movie(sid):
+        raise HTTPException(400, "This project is not a feature film.")
+    previous = episode.get("movie_director") or {}
+    for row in jobs.QUEUE.list():
+        params = row.get("params") or {}
+        if row.get("status") in ("queued", "running") and params.get("sid") == sid and (
+                params.get("eid") == eid or row.get("director_eid") == eid):
+            jobs.QUEUE.cancel(row["id"])
+    assistant_state = episode.get("assistant") or {}
+    with _movie_lock(sid, eid):
+        summary = movie_director.archive_for_replan(
+            sid, eid, autopilot=bool(body.get("autopilot", True)),
+            elevenlabs_voices=bool(body.get("elevenlabs_voices", previous.get("elevenlabs_voices", False))),
+            keep_character_refs=bool(body.get("keep_character_refs", True)))
+    engine = body.get("video_engine") or assistant_state.get("video_engine") or "wan"
+    # Remember the engine on the episode too: Autopilot's plan retry reads it from there.
+    store.update_episode(sid, eid, lambda ep: ep.setdefault("assistant", {}).update(video_engine=engine))
+    model_ref = body.get("model_ref") or assistant_state.get("model_ref") or ""
+    job = jobs.QUEUE.submit("assistant", f"Re-plan feature film {eid}", jobs.job_assistant_build,
+                            sid=sid, eid=eid, model_ref=model_ref, video_engine=engine,
+                            generate_frames=False, generate_sheets=False)
+    movie_director.track_job(sid, eid, job, "planning", None)
+    movie_director.chat_event(sid, eid,
+        f"Starting over from the brief: the previous {summary.get('shots', 0)} shots, their frames and takes are "
+        "archived (files kept). Character sheets, location plates and recorded voices are reused. Planning now.")
+    return {"archived": summary, "job": job.public(), "movie_director": movie_director.refresh(sid, eid)}
+
+
 @app.post("/api/s/{sid}/e/{eid}/movie-director/assemble")
 def ep_movie_director_assemble(sid: str, eid: str, body: dict = Body(default={})):
     """Seed the existing Takes timeline from the approved feature-film takes."""
@@ -2594,6 +2995,10 @@ def ep_movie_director_assemble(sid: str, eid: str, body: dict = Body(default={})
     edit = timeline.default_edit(episode, cfg, selected_takes=True)
     if len(edit.get("clips") or []) != len(episode.get("shots") or []):
         raise HTTPException(409, "Some approved takes are unavailable. Review the take library before assembling.")
+    # default_edit has no audio lanes: lay the recorded narration over the new cut, or the film plays silent
+    # wherever nobody speaks on screen.
+    edit, _missing_vo, _warnings = dialogue.with_voiceover(episode, store.bible(sid), edit)
+    edit = timeline.apply_shot_titles(episode, edit)
     edit["revision"] = int(existing.get("revision") or 0)
     try:
         saved = timeline.save(sid, eid, edit, cfg)
@@ -2833,9 +3238,17 @@ def ep_shots(sid: str, eid: str, body: list = Body(...)):
             if inc.get("_copy_of") and inc["_copy_of"] in old and not inc.get("id"):
                 base = planner.new_shot(**{k: json.loads(json.dumps(v)) for k, v in old[inc["_copy_of"]].items()
                                            if k in EDITABLE_SHOT_FIELDS})
+            motion_before = {k: base.get(k) for k in MOTION_FIELDS}
             for k in EDITABLE_SHOT_FIELDS:
                 if k in inc:
                     base[k] = inc[k]
+            if any(base.get(k) != v for k, v in motion_before.items()):
+                # The user wrote the motion: it is theirs from now on. The Director's automatic notes go and it
+                # adds no new ones (Director.motion_is_manual), so the preview shows exactly what they typed.
+                base["motion_manual"] = True
+                movie_director.drop_auto_notes(base, ("motion_prompt_extra",))
+            if inc.get("motion_manual") is False:
+                base.pop("motion_manual", None)
             store.normalize_cast(b["characters"], base)
             if not inc.get("duration_locked"):
                 eng = base.get("engine") or b["style"].get("default_engine") or "ltx"
@@ -3339,6 +3752,10 @@ def shot_frame(sid: str, eid: str, shot_id: str, body: dict = Body(...)):
                 ep["outputs"] = {}
         if "lock" in body:
             sh["frame"]["locked"] = bool(body["lock"])
+            if body["lock"] and movie_project:
+                # Approving a frame approves it for the shot as it is now. Without this, a note edited after the
+                # frame was drawn left it 'stale', so the Director picked the same shot again forever.
+                sh["frame"]["bible_sig"] = store.bible_signature(store.bible(sid), sh)
         if body.get("clear_end"):
             sh["end_frame"] = ""
         if "remove" in body:
@@ -3413,6 +3830,18 @@ def frame_correction(sid: str, eid: str, shot_id: str, body: dict = Body(default
     return _submit("frame_correction", f"Qwen face correction: {shot_id}", jobs.job_frame_correction,
                    sid=sid, eid=eid, shot_id=shot_id,
                    source_file=sh["frame"]["candidates"][index]["file"])
+
+
+@app.post("/api/s/{sid}/e/{eid}/shots/{shot_id}/face_detail")
+def frame_face_detail(sid: str, eid: str, shot_id: str, body: dict = Body(default={})):
+    """Run the local face detailer on one frame candidate (index): adds a corrected candidate, keeps the original."""
+    sh = store.find_shot(_ep(sid, eid), shot_id) or _404("shot")
+    index = body.get("index", sh["frame"].get("selected"))
+    if type(index) is not int or not 0 <= index < len(sh["frame"]["candidates"]):
+        raise HTTPException(400, "Choose an existing frame first")
+    _guard_no_movie_job(sid, eid, shot_id, {"frames", "face_detail"}, "frame")
+    return _submit("face_detail", f"Face detailer: {shot_id}", jobs.job_face_detail,
+                   sid=sid, eid=eid, shot_id=shot_id, source_file=sh["frame"]["candidates"][index]["file"])
 
 
 def _correction_character(sid, sh):

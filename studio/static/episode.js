@@ -401,7 +401,8 @@ async function viewEpisode(view, sid, eid, tab) {
       // assets into the live shots without replacing those edits, so candidates appear
       // automatically and the composer stays intact.
       if (App.dirty) {
-        const assetFields = ["frame", "takes", "end_frame"];
+        // Fields the Frames/Takes buttons save at once (not the shot editor): a Motion pick must show without a reload.
+        const assetFields = ["frame", "takes", "end_frame", "motion_preset", "motion_ref", "motion_ref_start", "_motion_prompt"];
         const changed = [];
         fresh.shots.forEach((serverShot, i) => {
           const localShot = old.shots[i];
@@ -483,7 +484,13 @@ function repaintCards(root, ctx, ids, make) {
   if (!root) return;
   for (const id of ids) {
     const shot = ctx.e.shots.find((s) => s.id === id), card = $(`[data-card="${CSS.escape(id)}"]`, root);
-    if (shot && card) card.outerHTML = make(ctx, shot);
+    if (!(shot && card)) continue;
+    // Keep the panels the user opened (Shot settings, motion prompt): a redraw after picking a Motion folded
+    // them shut, so the new choice was out of sight and looked like it had not been applied.
+    const open = [...card.querySelectorAll("details")].map((d) => d.open);
+    card.outerHTML = make(ctx, shot);
+    const fresh = $(`[data-card="${CSS.escape(id)}"]`, root);
+    if (fresh) [...fresh.querySelectorAll("details")].forEach((d, i) => { if (open[i]) d.open = true; });
   }
 }
 
@@ -835,8 +842,8 @@ async function tabShots(el, ctx) {
           <details class="sr-prompts"><summary>Prompts${sh.image_prompt_override || sh.motion_prompt_override ? " (overridden)" : ""}</summary>
             <label>Image prompt (auto)</label><pre class="prompt">${esc(sh._image_prompt)}</pre>
             <label>Extra for image${sh.first_frame ? " · edit the blocking plan instead" : ""}</label><input data-i="${i}" data-f="image_prompt_extra" value="${esc(sh.image_prompt_extra)}" ${sh.first_frame ? "disabled" : ""}>
-            <label>Motion prompt (auto, ${esc(sh._engine)})</label><pre class="prompt">${esc(sh._motion_prompt)}</pre>
-            <label>Extra for motion</label><input data-i="${i}" data-f="motion_prompt_extra" value="${esc(sh.motion_prompt_extra)}">
+            <label>Motion prompt sent to ${esc(sh._engine)}${sh.motion_manual ? " · written by you, the Director leaves it alone" : ""}</label><pre class="prompt" data-motion-preview="${i}">${esc(sh._motion_prompt)}</pre>
+            <label>Extra for motion</label><textarea rows="2" data-i="${i}" data-f="motion_prompt_extra">${esc(sh.motion_prompt_extra)}</textarea>
             <label>Full image prompt override${sh.first_frame ? " · controlled by blocking" : " (replaces auto)"}</label><textarea data-i="${i}" data-f="image_prompt_override" ${sh.first_frame ? "disabled" : ""}>${esc(sh.image_prompt_override)}</textarea>
             <label>Full motion prompt override</label><textarea data-i="${i}" data-f="motion_prompt_override">${esc(sh.motion_prompt_override)}</textarea>
           </details></div></article>`;
@@ -917,6 +924,21 @@ async function tabShots(el, ctx) {
     else if (f === "duration_s") { sh.duration_s = parseFloat(t.value) || 0; sh.duration_locked = true; }
     else sh[f] = t.value;
     App.dirty = true;
+    if (["action", "camera", "camera_text", "motion_prompt_extra", "motion_prompt_override", "duration_s", "engine"].includes(f)) previewMotion(+i);
+  };
+  // The motion prompt preview follows typing (it used to change only after saving, so edits looked ignored).
+  const previewTimers = {};
+  const previewMotion = (i) => {
+    clearTimeout(previewTimers[i]);
+    previewTimers[i] = setTimeout(async () => {
+      const box = el.querySelector(`[data-motion-preview="${i}"]`), sh = shots[i];
+      if (!box || !sh) return;
+      try {
+        const out = await POST(`${ctx.base}/shots/preview`, payload()[i]);
+        box.textContent = out.motion_prompt;
+        sh._motion_prompt = out.motion_prompt;
+      } catch (err) { box.textContent = `(preview unavailable: ${err.message || err})`; }
+    }, 500);
   };
   saveShortcut(() => $("#save", el)?.click());
   el.onchange = (ev) => {
@@ -1781,14 +1803,30 @@ async function tabTakes(el, ctx) {
     const preset = ev.target.dataset.motionPreset;
     if (preset) {
       const fd = new FormData(); fd.append("preset", ev.target.value);
-      try { await FORM(`${ctx.base}/shots/${preset}/motion_ref`, fd); toast(ev.target.value ? "Motion set: this shot renders with Wan 2.2 Animate." : "Motion removed."); reload(); }
+      try {
+        const fresh = await FORM(`${ctx.base}/shots/${preset}/motion_ref`, fd);
+        const local = ctx.e.shots.find((s) => s.id === preset), saved = (fresh.shots || []).find((s) => s.id === preset);
+        if (local && saved) {
+          for (const k of ["motion_preset", "motion_ref", "motion_ref_start", "_motion_prompt"]) local[k] = saved[k];
+          if (ctx.repaint) ctx.repaint([preset]);
+        }
+        toast(ev.target.value ? "Motion set: this shot renders with Wan 2.2 Animate." : "Motion removed."); reload();
+      }
       catch (err) { toast(String(err.message || err), true); }
       return;
     }
     const up = ev.target.dataset.upmotion;
     if (up && ev.target.files[0]) {
       const fd = new FormData(); fd.append("file", ev.target.files[0]);
-      try { await FORM(`${ctx.base}/shots/${up}/motion_ref`, fd); toast("Motion reference set. Render this shot with Wan 2.2 Animate."); reload(); }
+      try {
+        const fresh = await FORM(`${ctx.base}/shots/${up}/motion_ref`, fd);
+        const local = ctx.e.shots.find((s) => s.id === up), saved = (fresh.shots || []).find((s) => s.id === up);
+        if (local && saved) {
+          for (const k of ["motion_preset", "motion_ref", "motion_ref_start", "_motion_prompt"]) local[k] = saved[k];
+          if (ctx.repaint) ctx.repaint([up]);
+        }
+        toast("Motion reference set. Render this shot with Wan 2.2 Animate."); reload();
+      }
       catch (err) { toast(String(err.message || err), true); }
       ev.target.value = "";
     }
@@ -2001,7 +2039,13 @@ async function tabTakes(el, ctx) {
         toast("Saved to the motion library."); reload();
       }
     }
-    if (ds.motionClear) { const fd = new FormData(); fd.append("clear", "1"); await FORM(`${ctx.base}/shots/${ds.motionClear}/motion_ref`, fd); toast("Motion reference removed."); reload(); }
+    if (ds.motionClear) {
+      const fd = new FormData(); fd.append("clear", "1");
+      const fresh = await FORM(`${ctx.base}/shots/${ds.motionClear}/motion_ref`, fd);
+      const local = ctx.e.shots.find((s) => s.id === ds.motionClear), saved = (fresh.shots || []).find((s) => s.id === ds.motionClear);
+      if (local && saved) { for (const k of ["motion_preset", "motion_ref", "motion_ref_start", "_motion_prompt"]) local[k] = saved[k]; if (ctx.repaint) ctx.repaint([ds.motionClear]); }
+      toast("Motion reference removed."); reload();
+    }
     if (ds.trim && ds.shot) { await POST(`${ctx.base}/shots/${ds.shot}/take`, { trim_in: parseFloat($(`#ti-${ds.shot}`).value) || 0, trim_out: parseFloat($(`#to-${ds.shot}`).value) || 0 }); App.dirty = false; toast("Trim saved."); }
   };
   // Takes queued for Claude chat finish outside any Studio job, so poll while some are waiting. Poll quickly
@@ -2054,6 +2098,23 @@ function claudeOverall(e) {
 // The episode's song (music videos): uploaded with the episode, or placed on the Cut timeline.
 const songFile = (e) => (e.music && e.music.file) || (e.timeline && e.timeline.music && e.timeline.music.file) || "";
 
+// The move a Wan Animate take followed, and a warning when the shot's Motion choice changed after it was rendered:
+// changing the dropdown does not re-render, so the old take kept playing the old move.
+const motionNow = (sh) => sh.motion_ref ? `upload:${sh.motion_ref}` : sh.motion_preset ? `preset:${sh.motion_preset}` : "";
+const motionLabel = (ctx, m) => {
+  if (!m) return "no motion";
+  if (m === "source") return "source video";
+  if (m.startsWith("upload:")) return "uploaded " + m.slice(7).split("/").pop();
+  const id = m.slice(7);
+  return ((ctx.motionLib || []).find((x) => x.id === id) || {}).name || id;
+};
+function motionChip(ctx, sh, t) {
+  if (!t.motion) return "";
+  const now = motionNow(sh);
+  if (t.motion === now || (t.motion === "source" && !now)) return `<span class="chip">move: ${esc(motionLabel(ctx, t.motion))}</span>`;
+  return `<span class="chip warn" title="Render the shot again to use the new move">made with ${esc(motionLabel(ctx, t.motion))}, shot now uses ${esc(motionLabel(ctx, now))}</span>`;
+}
+
 function takeCard(ctx, sh) {
   const f = selFrame(sh);
   const items = sh.takes.items || [];
@@ -2083,7 +2144,7 @@ function takeCard(ctx, sh) {
     <div class="take-body">
     <div class="cands take-cands ${portrait ? "portrait" : ""}" style="--ar:${vw} / ${vh}"><div class="cands-in">${items.map((t, k) => `<div class="cand ${picked === k ? "sel" : ""}">
       <div class="frame"><video playsinline preload="none" controls ${t.first_frame || f?.file ? `poster="${media(t.first_frame || f.file)}"` : ''} src="${media(t.file)}"></video></div>
-      <div class="meta"><span class="code">${esc(sh.id)}/T${k + 1}</span>${picked === k ? `<span class="pick">picked</span>` : ""}<span>${esc(t.model || t.engine)}${t.face_correction ? " · " + esc(t.face_correction) + " corrected" : ""}, ${t.seconds}s, ${t.render_s}s render</span> ${(t.flags || []).map((x) => `<span class="chip warn">${esc(x)}</span>`).join(" ")}</div>
+      <div class="meta"><span class="code">${esc(sh.id)}/T${k + 1}</span>${picked === k ? `<span class="pick">picked</span>` : ""}<span>${esc(t.model || t.engine)}${t.face_correction ? " · " + esc(t.face_correction) + " corrected" : ""}, ${t.seconds}s, ${t.render_s}s render</span> ${motionChip(ctx, sh, t)} ${(t.flags || []).map((x) => `<span class="chip warn">${esc(x)}</span>`).join(" ")}</div>
       <div class="acts">${picked === k ? "" : `<button data-pick="${k}" data-shot="${sh.id}">Pick this</button>`}
         <button data-timeline-add="${k}" data-shot="${sh.id}">Add to timeline</button>
         <details class="cand-more"><summary aria-label="More actions for ${esc(sh.id)}/T${k + 1}">More</summary><div class="cand-pop">

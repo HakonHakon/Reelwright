@@ -168,12 +168,38 @@ def listed_shots(story: str) -> list[str]:
     return _LISTED_SHOT.findall(story or "")
 
 
+_TOTAL_WORDS = re.compile(r"\b(total|overall|in all|altogether|runtime|run time|full length)\b", re.I)
+_SECONDS_LIST = re.compile(r"((?:\d+(?:[.,]\d+)?\s*(?:,|and|\+|&)\s*)+\d+(?:[.,]\d+)?)\s*[- ]?(?:seconds?|secs?|sec|s)\b",
+                           re.I)
+
+
+def _stated_total_seconds(lines: list[str]) -> float:
+    """The film's total length when the brief states it as a total ('Total runtime: 89.8 seconds') or as a list
+    of part lengths ('clips of 20.5, 25.1, 16.3 and 27.9 seconds' → 89.8). Only the last number of such a list is
+    next to the word 'seconds', so reading the first match alone took one clip's length as the whole film."""
+    for line in lines:
+        if _TOTAL_WORDS.search(line):
+            m = _MINUTES.search(line)
+            if m and 0 < _num(m.group(1)) <= 30 and not _SECONDS.search(line):
+                return _num(m.group(1)) * 60
+            matches = [_num(x) for x in _SECONDS.findall(line)]
+            if matches and 3 <= matches[-1] <= 1800:
+                return matches[-1] if len(matches) == 1 else max(matches)
+    for line in lines:
+        m = _SECONDS_LIST.search(line)
+        if m:
+            parts = [_num(x) for x in re.findall(r"\d+(?:[.,]\d+)?", m.group(1))]
+            if len(parts) >= 2 and 3 <= sum(parts) <= 1800:
+                return round(sum(parts), 1)
+    return 0.0
+
+
 def brief_budget(story: str) -> dict:
     """Runtime and shot count the brief states about the film itself (e.g. '30-second, 16-shot montage', 'a 2 min
     film'). Only the head of the brief is read, and only lines that talk about the film's format, so 'she waits
     5 seconds' or 'three shots ring out' inside the story are not taken as the film's length."""
     lines = [line for line in (story or "")[:800].splitlines() if _FORMAT_WORDS.search(line)]
-    seconds, shots = 0.0, 0
+    seconds, shots = _stated_total_seconds(lines), 0
     for line in lines:
         m = _MINUTES.search(line)
         if not seconds and m and 0 < _num(m.group(1)) <= 30:
@@ -250,6 +276,8 @@ def fit_durations(shots: list[dict], scenes: list[dict], b: dict, max_seconds: f
         if not free:
             continue
         fixed = sum(float(sh.get("duration_s") or 0) for sh in group if sh.get("duration_locked"))
+        for sh in free:
+            sh["vo_over_cut"] = True
         speech = sum(speech_seconds(sh, b) + 0.5 for sh in free)
         old_action = sum(float(sh.get("action_seconds") or 0) for sh in free)
         room = max(target - fixed - speech, 0.0)
@@ -700,8 +728,14 @@ BUDGET_MIN_SHOT_SECONDS = 1.0      # a brief that times its cuts (1.2 s close-up
 
 
 def speech_seconds(shot: dict, b: dict) -> float:
+    """Seconds of screen time the shot's lines need. Voice-over in a film whose brief sets the runtime is laid over
+    the cut and may run across the next shots ('narrator across the opening cuts'), so it owns no screen time of
+    its own there (shot['vo_over_cut']); otherwise one narration line stretched a 3 s close-up to 8 s."""
+    from . import providers
     speech = 0.0
     for d in shot.get("dialogue", []) or []:
+        if shot.get("vo_over_cut") and providers.is_voiceover(shot, d):
+            continue
         c = store.find_character(b["characters"], d.get("speaker"))
         wpm = float(((c or {}).get("voice") or {}).get("wpm") or 140)
         words = len(re.findall(r"\w+", d.get("line", "")))
@@ -941,13 +975,41 @@ def assign_continuity(shots: list[dict]) -> list[dict]:
             sh["start_mode"] = "new"
         if not has_chars:
             sh["start_mode"] = "new"            # inserts / cutaways
-        elif framing in WIDE_FRAMINGS:
+        elif framing in WIDE_FRAMINGS and can_reuse_master(master, sh):
             sh["start_mode"] = "reuse"          # back to the master angle
-        elif framing in PUNCH_FRAMINGS:
+        elif framing in PUNCH_FRAMINGS and can_punch_from_master(master, sh):
             sh["start_mode"] = "punch_in"       # coverage cut from the master
         else:
             sh["start_mode"] = "new"
     return shots
+
+
+def camera_angle(shot: dict) -> set[str]:
+    return prompts.camera_angles(shot)
+
+
+def _cast(shot: dict) -> set[str]:
+    return {str(c.get("id") or "") for c in shot.get("characters") or [] if c.get("id")}
+
+
+def can_reuse_master(master: dict, shot: dict) -> bool:
+    """'reuse' copies the master's first frame as it is, so it is only right when the shot shows the same people
+    in the same place from the same angle. An overhead roll in the flowers, a rear view of the wings or a different
+    cast after a standing master would otherwise open on the master's picture and never become what was planned."""
+    return (bool(master) and _cast(master) == _cast(shot)
+            and (master.get("location_id") or "") == (shot.get("location_id") or "")
+            and (master.get("time_of_day") or "") == (shot.get("time_of_day") or "")
+            and camera_angle(master) == camera_angle(shot))
+
+
+def can_punch_from_master(master: dict, shot: dict) -> bool:
+    """A punch-in crops the master, so everyone in the closer shot must be in the master, in the same place and
+    from the same side; a close-up of Adam cropped from a master that only shows Lilith gives Lilith."""
+    angle_s, angle_m = camera_angle(shot), camera_angle(master)
+    return (bool(master) and _cast(shot) <= _cast(master)
+            and (master.get("location_id") or "") == (shot.get("location_id") or "")
+            and (master.get("time_of_day") or "") == (shot.get("time_of_day") or "")
+            and not ({"overhead", "rear"} & (angle_s ^ angle_m)))
 
 
 # ── Setting text for image prompts ───────────────────────────────────────
@@ -972,3 +1034,67 @@ def setting_text(b, loc, time_of_day):
     return out
 
 
+
+
+# ── Character looks the brief states (they beat the reference photo) ─────
+
+_LOOK_WORDS = re.compile(r"\b(hair|bangs|fringe|ponytail|braids?|beard|stubble|moustache|mustache|glasses|spectacles|"
+                         r"eyes|freckles|skin|scar|tattoo|bald|clean-shaven)\b", re.I)
+
+
+def _looks_by_rule(story: str, characters: dict) -> dict[str, str]:
+    """Fallback: in a paragraph that starts with a character's name, the sentences about hair, eyes, glasses..."""
+    out = {}
+    for para in re.split(r"\n\s*\n", story or ""):
+        para = para.strip()
+        for cid, c in characters.items():
+            name = (c.get("name") or "").strip()
+            if not name or not re.match(rf"{re.escape(name)}\b", para, re.I):
+                continue
+            hits = [x.strip() for x in re.split(r"(?<=[.!?])\s+", para) if _LOOK_WORDS.search(x)
+                    and not re.search(r"\b(wears?|wearing|gown|garment|dress|linen)\b", x, re.I)]
+            if hits:
+                out[cid] = " ".join(hits)[:300]
+    return out
+
+
+def brief_character_looks(s: dict, story: str, bible: dict, log=print) -> dict[str, str]:
+    """{character id: visible traits the brief states} (hair colour and style, facial hair, glasses, eyes, marks).
+    Clothing is left out (outfits carry it) and so is anything the brief does not say."""
+    chars = {cid: c for cid, c in (bible.get("characters") or {}).items() if cid != "narrator"}
+    if not chars or not (story or "").strip():
+        return {}
+    schema = {"type": "object", "properties": {"characters": {"type": "array", "items": {"type": "object",
+              "properties": {"id": {"type": "string", "enum": list(chars)}, "look": {"type": "string"}},
+              "required": ["id", "look"]}}}, "required": ["characters"]}
+    try:
+        data = llm.chat(s, "planner",
+            "You read a film brief and list, for each character, only the visible physical traits the brief states "
+            "explicitly about how that person looks: hair colour, length and style, facial hair, glasses (or none), "
+            "eye colour, skin marks, build. Copy the brief's facts in a short phrase. Leave out clothing, props, "
+            "acting, voice and anything the brief does not say; changes that happen later in the story (hair "
+            "coming loose during a scene) are not the base look. Use an empty string when the brief states nothing.",
+            "CHARACTERS: " + ", ".join(f"{cid} = {c.get('name')}" for cid, c in chars.items()) + "\n\nBRIEF:\n"
+            + story[:12000], schema, temperature=0.1)
+        looks = {row["id"]: str(row.get("look") or "").strip()[:300] for row in data.get("characters") or []
+                 if row.get("id") in chars and str(row.get("look") or "").strip()}
+    except Exception as exc:
+        log(f"  brief looks: model unavailable ({type(exc).__name__}); reading them by rule")
+        looks = {}
+    for cid, look in _looks_by_rule(story, chars).items():
+        looks.setdefault(cid, look)
+    return looks
+
+
+def apply_brief_looks(sid: str, looks: dict[str, str]) -> list[str]:
+    """Store each brief look on its character; returns the ids whose look changed (their sheets and frames need
+    redrawing)."""
+    changed = []
+    for cid, look in looks.items():
+        c = store.get_character(sid, cid)
+        if not c or (c.get("brief_look") or "") == look:
+            continue
+        c["brief_look"] = look
+        store.save_character(sid, c, bump=True)
+        changed.append(cid)
+    return changed

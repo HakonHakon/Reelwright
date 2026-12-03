@@ -72,7 +72,9 @@ def test_chain_kept_only_inside_one_scene_and_place():
     c = {"id": "C", "order": 2, "scene_id": "S01", "location_id": "restaurant", "characters": [{"id": "m"}],
          "framing": "close-up", "start_mode": "chain"}
     planner.assign_continuity([a, b, c])
-    assert b["start_mode"] == "chain" and c["start_mode"] == "punch_in"
+    # C is in another place than the apartment master: a crop of the master would carry the apartment into the
+    # restaurant, so it gets its own first frame.
+    assert b["start_mode"] == "chain" and c["start_mode"] == "new"
 
 
 def test_engine_choice_per_shot():

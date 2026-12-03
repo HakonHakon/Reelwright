@@ -3,6 +3,7 @@
 The LLM never writes final prompts. Editing a bible entry changes every prompt that uses it.
 """
 
+import math
 import re
 
 from . import blocking, expressions, store
@@ -41,6 +42,51 @@ _CLOTHES_SENTENCE = re.compile(
     r"clothes|clothing)\b", re.I)
 
 
+LOOK_GROUPS = {
+    "hair": re.compile(r"\b(hair|bangs|fringe|updo|ponytail|bun|braids?|plait|curls?|blonde?|brunette|redhead|bald)\b", re.I),
+    "glasses": re.compile(r"\b(glasses|spectacles|eyewear)\b", re.I),
+    "beard": re.compile(r"\b(beard|stubble|moustache|mustache|clean-shaven|clean shaven)\b", re.I),
+    "eyes": re.compile(r"\beyes?\b", re.I),
+    "skin": re.compile(r"\b(skin|complexion|freckles?|tan|tanned)\b", re.I),
+    "build": re.compile(r"\b(build|slender|muscular|stocky|tall|petite)\b", re.I),
+}
+
+
+def look_groups(text: str) -> set[str]:
+    return {name for name, rx in LOOK_GROUPS.items() if rx.search(text or "")}
+
+
+CAMERA_ANGLES = {
+    "overhead": (("overhead", "top-down", "top down", "bird's-eye", "birds-eye", "bird’s-eye", "directly above"),
+                 "Camera directly overhead, looking straight down at the ground: a top-down view"),
+    "rear": (("rear view", "from behind", "back view", "rear three-quarter", "behind her", "behind him"),
+             "Seen from behind: we see the back of the person, not the face"),
+    "low": (("low angle", "low-angle", "worm's-eye", "upward angle", "looking up"),
+            "Low camera angle looking up"),
+    "high": (("high angle", "high-angle", "looking down"), "High camera angle looking down"),
+    "profile": (("profile",), "Side profile view: the face seen exactly from the side"),
+}
+
+
+def camera_angles(shot: dict) -> set[str]:
+    """The angles the shot's camera (and framing) name: overhead, rear, low, high, profile."""
+    text = " ".join(str(shot.get(k) or "") for k in ("camera", "framing")).lower()
+    return {name for name, (words, _) in CAMERA_ANGLES.items() if any(w in text for w in words)}
+
+
+def angle_text(shot: dict) -> str:
+    """The camera angle as an image model reads it. Only the framing used to reach the prompt, so 'top-down
+    overhead' shots came back as eye-level people standing up."""
+    return ". ".join(CAMERA_ANGLES[a][1] for a in ("overhead", "rear", "low", "high", "profile")
+                     if a in camera_angles(shot))
+
+
+def brief_look(c: dict) -> str:
+    """Visible traits the brief states for this character (dark hair, no glasses...). They win over what the
+    reference photo shows; the photo still supplies the face."""
+    return (c.get("brief_look") or "").strip(" .;,\n")
+
+
 def appearance_text(c: dict, outfit_desc: str = "") -> str:
     """The character's appearance as a frame prompt uses it. Appearance written from a photo caption ("The background
     is a neutral, solid gray", "They are wearing a floor-length dress") describes the photo, not the person: the
@@ -53,10 +99,27 @@ def appearance_text(c: dict, outfit_desc: str = "") -> str:
     for sentence in re.split(r"(?<=[.!?])\s+", appearance):
         if _PHOTO_META.search(sentence):
             continue
-        if len((outfit_desc or "").strip()) > 15 and _CLOTHES_SENTENCE.search(sentence.strip()):
+        if (len((outfit_desc or "").strip()) > 15 and _CLOTHES_SENTENCE.search(sentence.strip())
+                and not LOOK_GROUPS["glasses"].search(sentence)):
+            # Clothing from the photo caption goes (the outfit replaces it), but "They are wearing round glasses"
+            # is the face: dropping it made every frame check fail Adam for glasses nobody had described.
             continue
         keep.append(sentence.strip())
+    look = brief_look(c)
+    if look:
+        # A photo caption saying "light blonde hair in an updo" must not survive next to the brief's "dark hair".
+        groups = look_groups(look)
+        keep = [x for x in keep if not (look_groups(x) & groups)] + [look]
     return " ".join(x for x in keep if x).strip(" .;,\n")
+
+
+def brief_override_text(cast: list[dict]) -> str:
+    """One sentence that lets the brief beat the photos where they disagree, for the cast that has brief looks."""
+    looks = [(c.get("name") or c["id"], brief_look(c)) for c in cast if brief_look(c)]
+    if not looks:
+        return ""
+    return ("The photos give each person's face, age and skin tone. These details come from the script and override "
+            "what the photos show: " + "; ".join(f"{n}: {l}" for n, l in looks) + ".")
 
 
 
@@ -210,10 +273,16 @@ def still_performance_instruction(shot: dict) -> str:
     action = str(shot.get("action") or "")
     offscreen = re.search(r"\b(?:off[ -]?screen|voice[- ]over|over[- ]the[- ]shoulder|from behind)\b", action, re.I)
     if len(cast) > 1 and framing != "over-the-shoulder" and not offscreen:
-        base += (" Clear paired composition: keep every named character separately visible and unoccluded within "
-                 "the requested framing. Show each character's own stated pose, gesture, and prop use; keep both "
-                 "faces readable and their bodies oriented toward the interaction. Do not turn a character's back "
-                 "to camera or hide their action unless the shot explicitly asks for it.")
+        if APART.search(action):
+            # "Lilith looks at the lake; Adam stands several paces behind her": turning their bodies toward each
+            # other contradicts the staging, and every frame came back as a face-to-face two-shot.
+            base += (" Keep every named character separately visible and unoccluded within the requested framing, "
+                     "each in their own stated place, pose and direction; they are apart, not facing each other.")
+        else:
+            base += (" Clear paired composition: keep every named character separately visible and unoccluded "
+                     "within the requested framing. Show each character's own stated pose, gesture, and prop use; "
+                     "keep both faces readable and their bodies oriented toward the interaction. Do not turn a "
+                     "character's back to camera or hide their action unless the shot explicitly asks for it.")
     if only_cast_rule(shot):
         base += " " + only_cast_rule(shot)
     if _SEQUENCE.search(action):
@@ -221,6 +290,11 @@ def still_performance_instruction(shot: dict) -> str:
         base += (" One frozen instant at the very start of the moment, before the movement it describes happens; "
                  "each person appears exactly once.")
     return base
+
+
+APART = re.compile(r"\b(?:behind (?:her|him|them)|several paces|paces (?:behind|away)|far apart|apart from|"
+                   r"(?:with|has) (?:her|his|their) back to|faces? away|turned away|walks? away|"
+                   r"looks? (?:out )?(?:at|across|over|toward) the (?:water|lake|sea|river|horizon|sky|stream))\b", re.I)
 
 
 def only_cast_rule(shot: dict) -> str:
@@ -492,11 +566,16 @@ def image_prompt(shot: dict, bible: dict, composition: bool = False,
             if outfit:      # after the crop, so trousers and shoes match the other shots without re-adding a body
                 chars.append(f"Clothes, only where the frame shows them: {outfit}")
             continue
-        include_identity = c.get("id") not in reference_ids or bool(c.get("identity_from_reference"))
+        include_identity = (c.get("id") not in reference_ids or bool(c.get("identity_from_reference"))
+                            or bool(brief_look(c)))
         chars.append(f"{_char_text(c, ch.get('outfit'), True, include_identity)}{' ' + pos if pos else ''}")
     # Close shots: framing + subject first, and only the light/palette of the location.
     # A full room description makes Flux pull the camera back to a wide shot.
-    if loc and close:
+    if shot.get("setting_override"):
+        # The Director's frame review replaced the location text for this shot (it named landmarks the shot must
+        # not show, e.g. a pebbled bank in a sky-only cutaway).
+        setting = shot["setting_override"]
+    elif loc and close:
         variant = (loc.get("variants") or {}).get(shot.get("time_of_day") or "", "")
         setting = ", ".join(x for x in [variant, loc.get("palette", "")] if x)
     else:
@@ -511,6 +590,7 @@ def image_prompt(shot: dict, bible: dict, composition: bool = False,
     lines = [
         _insert_lead(shot.get("action", "")) if parts_only else
         (f"{framing.capitalize()} shot" if framing else ""),
+        "" if parts_only else angle_text(shot),
         # The light right after the framing: placed after the room, "golden-hour" lost to "dusk" and a twilight grade.
         f"Light: {light}" if light else "",
         f"Moment: {moment}" if close and moment else "",
@@ -606,6 +686,37 @@ def segment_action(action: str, index: int, count: int) -> str:
     return action
 
 
+QC_FINDING = re.compile(r"^(?:identity (?:drift|missing)|ends far from the first frame|length [\d.]+s, expected|"
+                        r"the model cut to a new shot|model-made cut)\b", re.I)
+
+
+def motion_notes(shot: dict) -> str:
+    """The shot's motion notes as a video model reads them. The Director files failed take checks as notes
+    ("Director correction: identity drift: Adam 0.39 at the start, 0.17 later"): numbers a video model cannot act
+    on, which buried the user's own wording in the prompt preview. Lines made only of check findings are left out."""
+    keep = []
+    for line in str(shot.get("motion_prompt_extra") or "").splitlines():
+        body = re.sub(r"^\s*Director correction:\s*", "", line).strip()
+        parts = [x.strip() for x in body.split(";") if x.strip()]
+        if parts and all(QC_FINDING.match(x) for x in parts):
+            continue
+        if line.strip():
+            keep.append(line.strip())
+    return "\n".join(keep)
+
+
+def wan_segment_count(shot: dict, settings: dict) -> int:
+    """How many chained clips a Wan take of this shot is rendered from (1 = one clip), as jobs.job_takes decides."""
+    w = settings.get("wan") or {}
+    clip = float(w.get("max_seconds") or 5)
+    duration = float(shot.get("duration_s") or 3)
+    total = min(duration, float(w.get("chain_max_seconds", 20))) if w.get("chain") else min(duration, clip)
+    if total <= min(duration, clip) + 0.5:
+        return 1
+    seg = min(clip, float(w.get("chain_segment_seconds") or clip))
+    return max(1, math.ceil(total / seg - 0.15))
+
+
 def motion_prompt(shot: dict, bible: dict, engine: str = "ltx", segment: tuple[int, int] | None = None) -> str:
     """Video prompt. LTX gets dialogue and sound; Wan gets a short silent action prompt. `segment` = (index, count)
     for one piece of a chained Wan take."""
@@ -633,7 +744,7 @@ def motion_prompt(shot: dict, bible: dict, engine: str = "ltx", segment: tuple[i
         face = expression_text(shot, bible)
         lines = [style.get("look", ""), "; ".join(chars), face, shot.get("action", ""),
                  f"Camera: {camera}" if camera else "", hold,
-                 shot.get("motion_prompt_extra", ""),
+                 motion_notes(shot),
                  f"The expression holds through the whole shot: {face}" if face else ""]
         return _resolve_source_tokens(". ".join(l.strip().rstrip(".") for l in lines if l and l.strip()) + ".", shot, bible)
 
@@ -669,7 +780,7 @@ def motion_prompt(shot: dict, bible: dict, engine: str = "ltx", segment: tuple[i
     sound = ", ".join(x for x in [shot.get("sound", ""), (loc or {}).get("ambience", "")] if x)
     if sound:
         lines.append(f"Sound: {sound}")
-    lines.append(shot.get("motion_prompt_extra", ""))
+    lines.append(motion_notes(shot))
     return _resolve_source_tokens(". ".join(l.strip().rstrip(".") for l in lines if l and l.strip()) + ".", shot, bible)
 
 
@@ -739,10 +850,21 @@ def qwen_sheet_prompts(c: dict, photos: int = 1) -> list[tuple[str, str, tuple[i
     """(view, Qwen Edit prompt, (width, height)) for a sheet redrawn from the character's photos (images 1..n)."""
     name = c.get("name") or "the person"
     images = "Image 1 is" if photos <= 1 else f"Images 1-{photos} are all photos of"
-    keep = (f"{images} {name}. Show this exact same person: identical face, facial "
-            "features, hair, skin tone, age and body build. A new photograph, not a copy of "
-            f"{'image 1' if photos <= 1 else 'any input image'}: plain light grey "
-            "studio background, soft even light, neutral relaxed expression, photorealistic, sharp focus.")
+    look = brief_look(c)
+    if look:
+        groups = look_groups(look)
+        same = ", ".join(x for x, g in (("identical face", ""), ("facial features", ""), ("hair", "hair"),
+                                        ("skin tone", "skin"), ("age", ""), ("body build", "build"))
+                         if not g or g not in groups)
+        keep = (f"{images} {name}. Show this exact same person: {same}. Change only what the script states, "
+                f"exactly: {look}. A new photograph, not a copy of "
+                f"{'image 1' if photos <= 1 else 'any input image'}: plain light grey "
+                "studio background, soft even light, neutral relaxed expression, photorealistic, sharp focus.")
+    else:
+        keep = (f"{images} {name}. Show this exact same person: identical face, facial "
+                "features, hair, skin tone, age and body build. A new photograph, not a copy of "
+                f"{'image 1' if photos <= 1 else 'any input image'}: plain light grey "
+                "studio background, soft even light, neutral relaxed expression, photorealistic, sharp focus.")
     head, full = (1024, 1024), (832, 1216)
     return [
         ("front", f"{keep} Front view, head and shoulders, facing the camera, looking into the lens.", head),

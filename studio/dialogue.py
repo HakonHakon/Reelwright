@@ -151,6 +151,81 @@ def plan_placement(edit, fps, lines):
     return clips, warnings
 
 
+VO_PREFIX = "vo_"
+
+
+def voiceover_lines(episode: dict, bible: dict) -> list[tuple[str, str, dict]]:
+    """[(shot_id, character_id, line)] for every voice-over line in shot order (narration, inner voice)."""
+    from . import providers
+    out = []
+    for shot in sorted(episode.get("shots") or [], key=lambda x: x.get("order", 0)):
+        for line in shot.get("dialogue") or []:
+            if (line.get("line") or "").strip() and providers.is_voiceover(shot, line):
+                cid = store.resolve_character_id(bible["characters"], line.get("speaker"))
+                if cid:
+                    out.append((shot["id"], cid, line))
+    return out
+
+
+def voiced_take(episode: dict, bible: dict, cid: str, line: dict, elevenlabs_only: bool = False) -> dict | None:
+    """The recorded take for a line: by its text, preferring the character's assigned ElevenLabs voice.
+    elevenlabs_only: a character with an assigned ElevenLabs voice counts as unrecorded until that voice said it."""
+    text = (line.get("line") or "").strip()
+    voice_id = ((bible["characters"].get(cid) or {}).get("voice") or {}).get("elevenlabs_voice_id")
+    found = [t for t in (episode.get("dialogue_takes") or {}).values()
+             if (t.get("text") or "").strip() == text and os.path.isfile(store.abs_media(t.get("file", "")))]
+    if voice_id:
+        eleven = [t for t in found if t.get("engine") == "elevenlabs" and t.get("voice_id") == voice_id]
+        if eleven:
+            return eleven[-1]
+        if elevenlabs_only:
+            return None
+    return found[-1] if found else None
+
+
+def plan_voiceover_placement(edit, fps, lines):
+    """Lane clips for voice-over: [(shot_id, speaker_id, take)] in story order. Each line starts with its shot
+    and may run on across the following cuts (narration over a montage); lines of one speaker never overlap,
+    so a long line pushes the next one back instead of talking over it. Not lip-sync guides."""
+    starts, t = {}, 0
+    for c in edit["clips"]:
+        starts.setdefault(c["shot_id"], t)
+        t += c["frames"]
+    total = t / fps
+    lanes, ends, clips, warnings = {}, {}, [], []
+    for n, (shot_id, speaker, take) in enumerate(lines):
+        if shot_id not in starts:
+            warnings.append(f"{shot_id} is not on the timeline; its narration was left out")
+            continue
+        lane = lanes.setdefault(speaker, len(lanes))
+        at = max(starts[shot_id] / fps + LEAD_IN, ends.get(speaker, 0.0) + GAP)
+        frames = max(1, int(take["duration"] * fps))
+        clips.append({"id": f"{VO_PREFIX}{n:03d}_{shot_id}", "file": take["file"], "lane": lane, "source_in": 0,
+                      "start_frame": round(at * fps), "frames": frames, "loop": False, "volume": 1, "muted": False,
+                      "fade_in": 0, "fade_out": 0, "guide": False})
+        ends[speaker] = at + take["duration"]
+        if ends[speaker] > total + 0.05:
+            warnings.append(f"{shot_id}: the narration runs {ends[speaker] - total:.1f} s past the end of the film")
+    return clips, warnings
+
+
+def with_voiceover(episode: dict, bible: dict, edit: dict, elevenlabs_only: bool = False
+                   ) -> tuple[dict, list[tuple[str, str, dict]], list[str]]:
+    """The edit with every voiced narration line on its own lanes (replacing earlier vo_ clips), plus the
+    voice-over lines that have no recording yet."""
+    fps = edit["fps"]
+    voiced, missing = [], []
+    for shot_id, cid, line in voiceover_lines(episode, bible):
+        take = voiced_take(episode, bible, cid, line, elevenlabs_only)
+        (voiced if take else missing).append((shot_id, cid, take or line))
+    keep = [a for a in edit.get("audio") or [] if not str(a.get("id", "")).startswith(VO_PREFIX)]
+    base = max((int(a.get("lane", 0)) for a in keep), default=-1) + 1
+    clips, warnings = plan_voiceover_placement(edit, fps, voiced)
+    for clip in clips:
+        clip["lane"] += base
+    return {**edit, "audio": keep + clips}, missing, warnings
+
+
 def job_dialogue(job, sid, eid, shot_ids=None):
     s = settings_mod.for_episode(_ctx(), store.get_episode(sid, eid))
     voices.require(s)
@@ -240,3 +315,135 @@ def job_movie_audio_repair(job, sid, eid, voice_descriptions=None):
         "Voice repair is on the existing Cut timeline. The approved video clips and shot timings were preserved; "
         "export Cut to mix these tracks into a new final file.",
         event_id=f"movie-audio-repair-{job.id}")
+
+
+# ── Re-voicing on-screen dialogue without touching the picture ──
+
+ONSCREEN_PREFIX = "rv_"
+FIT_RANGE = (0.8, 1.25)            # atempo range that keeps a voice natural while matching the old line's length
+
+
+def speech_segments(ffmpeg: str, path: str, start: float, end: float, threshold_db: float = -38.0,
+                    min_silence: float = 0.25) -> list[tuple[float, float]]:
+    """[(start, end)] seconds (relative to `start`) where the file's audio is not silent, between start and end.
+    A lip-sync take was driven by its line, so its speech segments are where the mouth moves."""
+    length = max(0.05, end - start)
+    try:
+        p = subprocess.run([ffmpeg, "-hide_banner", "-nostats", "-ss", f"{start:.3f}", "-t", f"{length:.3f}", "-i",
+                            path, "-vn", "-af", f"silencedetect=noise={threshold_db}dB:d={min_silence}", "-f", "null",
+                            "-"], capture_output=True, text=True)
+    except OSError:
+        return []
+    if "Audio:" not in p.stderr and "audio" not in p.stderr.lower():
+        return []
+    silences, current = [], None
+    for line in p.stderr.splitlines():
+        if "silence_start:" in line:
+            current = float(line.split("silence_start:")[1].split()[0])
+        elif "silence_end:" in line and current is not None:
+            silences.append((max(0.0, current), float(line.split("silence_end:")[1].split()[0])))
+            current = None
+    if current is not None:
+        silences.append((max(0.0, current), length))
+    segments, cursor = [], 0.0
+    for a, b in sorted(silences):
+        if a - cursor > 0.15:
+            segments.append((round(cursor, 3), round(a, 3)))
+        cursor = max(cursor, b)
+    if length - cursor > 0.15:
+        segments.append((round(cursor, 3), round(length, 3)))
+    return segments
+
+
+def group_segments(segments: list[tuple[float, float]], n: int) -> list[tuple[float, float]]:
+    """n line spans from the speech segments: pauses inside one line are merged by closing the smallest gaps."""
+    segs = list(segments)
+    while len(segs) > n and len(segs) > 1:
+        gaps = [segs[i + 1][0] - segs[i][1] for i in range(len(segs) - 1)]
+        k = gaps.index(min(gaps))
+        segs[k:k + 2] = [(segs[k][0], segs[k + 1][1])]
+    return segs if len(segs) == n else []
+
+
+def fit_speech(ffmpeg: str, src: str, dst: str, duration: float, target: float) -> tuple[str, float]:
+    """The new recording stretched or squeezed (within FIT_RANGE) to the old line's length, so the new words
+    sit on the mouth movements already in the picture. Returns (file, new duration)."""
+    if target <= 0.2 or duration <= 0.2:
+        return src, duration
+    tempo = duration / target
+    tempo = min(max(tempo, FIT_RANGE[0]), FIT_RANGE[1])
+    if abs(tempo - 1.0) < 0.03:
+        return src, duration
+    subprocess.run([ffmpeg, "-y", "-v", "error", "-i", src, "-af", f"atempo={tempo:.4f}", dst], check=True,
+                   capture_output=True)
+    return dst, round(duration / tempo, 3)
+
+
+def plan_revoice(edit: dict, fps: int, lines: list[tuple[str, str, dict, dict]], ffmpeg: str, out_dir: str
+                 ) -> tuple[list[dict], set[str], list[str]]:
+    """Audio clips for re-voiced on-screen lines, placed where each old line is spoken in its take.
+    lines: [(shot_id, speaker_id, take, line)] in shot order, take = {"file", "duration"}. Returns
+    (clips, shot ids whose picture audio should be muted, warnings). A shot whose take has no audible old voice
+    keeps the lead-in placement and is not muted (there is nothing to replace)."""
+    import os
+    starts, clip_of, t = {}, {}, 0
+    for c in edit["clips"]:
+        if c["shot_id"] not in starts:
+            starts[c["shot_id"]], clip_of[c["shot_id"]] = t, c
+        t += c["frames"]
+    by_shot: dict[str, list] = {}
+    for row in lines:
+        by_shot.setdefault(row[0], []).append(row)
+    lanes, clips, mute, warnings = {}, [], set(), []
+    n = 0
+    for shot_id, rows in by_shot.items():
+        if shot_id not in starts:
+            warnings.append(f"{shot_id} is not on the timeline; its line was left out")
+            continue
+        clip = clip_of[shot_id]
+        speed = float(clip.get("speed") or 1)
+        src_in = float(clip.get("source_in") or 0)
+        shown = clip["frames"] / fps * speed
+        spans = group_segments(speech_segments(ffmpeg, _abs(clip["source"]), src_in, src_in + shown), len(rows))
+        if spans:
+            mute.add(shot_id)
+        else:
+            warnings.append(f"{shot_id}: no old voice found in the take; the new line starts after the cut")
+        cursor = starts[shot_id] / fps + LEAD_IN
+        for k, (_sid, speaker, take, _line) in enumerate(rows):
+            lane = lanes.setdefault(speaker, len(lanes))
+            file, duration = take["file"], float(take["duration"])
+            if spans:
+                a, b = spans[k]
+                at = starts[shot_id] / fps + a / speed
+                fitted = os.path.join(out_dir, f"{os.path.splitext(os.path.basename(file))[0]}_{shot_id}_fit.wav")
+                path, duration = fit_speech(ffmpeg, _abs(file), fitted, duration, (b - a) / speed)
+                file = _rel(path) if path != _abs(file) else file
+            else:
+                at = cursor
+            cursor = at + duration + GAP
+            clips.append({"id": f"{ONSCREEN_PREFIX}{n:03d}_{shot_id}", "file": file, "lane": lane, "source_in": 0,
+                          "start_frame": round(at * fps), "frames": max(1, int(duration * fps)), "loop": False,
+                          "volume": 1, "muted": False, "fade_in": 0, "fade_out": 0, "guide": False})
+            n += 1
+    return clips, mute, warnings
+
+
+def _abs(rel: str) -> str:
+    return store.abs_media(rel)
+
+
+def _rel(path: str) -> str:
+    return store.rel(path)
+
+
+def with_revoice(edit: dict, clips: list[dict], mute: set[str]) -> dict:
+    """The edit with the re-voiced lines (replacing earlier rv_/dlg_ lines) and the old voices muted in the
+    picture clips of those shots. Video clips, their timing and the takes are unchanged."""
+    keep = [a for a in edit.get("audio") or []
+            if not str(a.get("id", "")).startswith((ONSCREEN_PREFIX, "dlg_"))]
+    base = max((int(a.get("lane", 0)) for a in keep), default=-1) + 1
+    for c in clips:
+        c["lane"] += base
+    video = [{**c, "muted": True} if c["shot_id"] in mute else c for c in edit["clips"]]
+    return {**edit, "clips": video, "audio": keep + clips}

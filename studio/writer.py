@@ -136,7 +136,7 @@ def _shots_schema(b, card):
             "camera": {"type": "string"},
             "characters": {"type": "array", "items": {"type": "object", "properties": {
                 "id": _ids(cids), "position": {"type": "string", "enum": planner.POSITIONS},
-                "enters_at": {"type": "number", "description": "only for someone NOT in the first frame: the second they walk into the shot (e.g. 1). Omit for everyone visible from the start"}}, "required": ["id", "position"]}},
+                "enters_at": {"type": "number", "description": "only for someone NOT in the first frame: the second they walk into the shot, at least 0.5 (e.g. 1). Leave it out entirely for everyone visible from the start; never 0"}}, "required": ["id", "position"]}},
             "face": {"type": "string", "description": "id of the one character whose face is large enough to speak; empty if none"},
             "picture": {"type": "string", "description": "the first frame as a cinematographer would describe it: who is where, facing which way, WHERE EACH PERSON IS LOOKING (at whom or what; never into the lens), what is in the foreground and background, light"},
             "first_frame": blocking.schema(cids),
@@ -355,6 +355,8 @@ def to_studio_shots(b, card, designed):
         chars = []
         for ch in sh.get("characters", []):
             ch["outfit"] = planner._match_outfit(b, ch["id"], outfits.get(ch["id"]))
+            if float(ch.get("enters_at") or 0) < 0.5:     # 0 = there from the start, not a late entrance
+                ch.pop("enters_at", None)
             chars.append(ch)
         lines = [d for d in sh.get("dialogue") or [] if (d.get("line") or "").strip()]
         face = sh.get("face") if sh.get("face") in [c["id"] for c in chars] else ""

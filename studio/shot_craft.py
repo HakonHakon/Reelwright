@@ -257,6 +257,7 @@ def final_moment(shot: dict) -> str:
 _OFFSCREEN = (r"(?:off[- ]?screen|off[- ]?camera|out of (?:the )?(?:frame|shot|view)|not (?:yet )?(?:in|inside) (?:the )?"
               r"(?:frame|shot)|not (?:yet )?visible|outside the (?:frame|shot)|beyond the (?:door(?:way)?|entrance))")
 _ENTERS = r"(?:enters?|walks? in(?:to)?|comes? in(?:to)?|steps? in(?:to)?|appears?|arrives?|bursts? in)"
+ENTRY_MIN_SECONDS = 0.5
 _NUMBERS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "half a": 0.5, "a": 1}
 
 
@@ -278,11 +279,16 @@ def entering(shot: dict, names: dict[str, str]) -> dict[str, float]:
         cid = str(ch.get("id") or "")
         if not cid:
             continue
-        if ch.get("enters_at") is not None:
+        if ch.get("enters_at") not in (None, ""):
+            # The Snore Solution (2026-12-04): the planner wrote enters_at 0 / 0.1 for everyone "present from the
+            # start", and both actors vanished from every first frame (no photos, LoRA or look). Under half a second
+            # is there from the start.
             try:
-                out[cid] = max(0.0, float(ch["enters_at"]))
+                at = float(ch["enters_at"])
             except (TypeError, ValueError):
-                out[cid] = 1.0
+                at = 0.0
+            if at >= ENTRY_MIN_SECONDS:
+                out[cid] = at
             continue
         name = re.escape(names.get(cid) or cid)
         if (re.search(rf"\b{name}\b[^.;]{{0,80}}{_OFFSCREEN}", action, re.I)

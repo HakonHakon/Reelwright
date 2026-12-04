@@ -471,7 +471,7 @@ def _shot_schema(b: dict, scene: dict) -> dict:
             "camera": {"type": "string", "description": "camera angle and ALL camera movement, e.g. 'eye level, slow tracking alongside', 'slow push-in', 'static'. A moving subject (walk, run, dance) usually gets a tracking or follow move. Never write camera moves in action"},
             "characters": {"type": "array", "items": {"type": "object", "properties": {
                 "id": _ids_schema(cids), "position": {"type": "string", "enum": POSITIONS},
-                "enters_at": {"type": "number", "description": "only for someone NOT in the first frame: the second they walk into the shot (e.g. 1). Omit for everyone visible from the start"}},
+                "enters_at": {"type": "number", "description": "only for someone NOT in the first frame: the second they walk into the shot, at least 0.5 (e.g. 1). Leave it out entirely for everyone visible from the start; never 0"}},
                 "required": ["id", "position"]}},
             "sings": {"type": "boolean", "description": "music videos only: true when a performer on screen sings or mouths this shot's part of the song, face large and toward camera. False for walking, dancing, b-roll and reaction shots"},
             "action": {"type": "string", "description": "one main visible action, with the body movement concrete (direction, pace, rhythm, e.g. 'walks slowly toward camera, shoulders hunched, heavy steps'); no camera moves here; include linked @character and @location mentions inline in the action; do not append Cast:/Location: metadata; do not use camera-facing portrait posing as a default; someone who walks into the shot after it starts (arrives, enters through a door) is in this shot's characters with enters_at = the second they appear; the first frame is drawn without them, the action says where they are at the start ('X is off-screen beyond the doorway') and then 'After N seconds, X enters through ... and walks toward ...'; the shot gets an end frame showing them, so the video ends on their real face"},
@@ -602,6 +602,8 @@ def plan_shots(s: dict, b: dict, scene: dict, prev: dict | None = None, nxt: dic
         store.normalize_cast(b["characters"], sh)
         for ch in sh.get("characters", []):
             ch["outfit"] = _match_outfit(b, ch["id"], outfits.get(ch["id"]))
+            if float(ch.get("enters_at") or 0) < 0.5:     # 0 = there from the start, not a late entrance
+                ch.pop("enters_at", None)
         for perf in sh.get("performances") or []:     # the face each character shows is forced in frame and take
             entry = next((ch for ch in sh.get("characters", []) if ch.get("id") == perf.get("character")), None)
             if entry is not None and perf.get("expression") in EXPRESSION_KEYS and perf["expression"] != "neutral":

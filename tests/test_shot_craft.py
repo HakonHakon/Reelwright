@@ -134,3 +134,11 @@ def test_what_follows_an_entrance_stays_after_it():
     timed = sc.entrance_action(shot, names, 8)
     assert "shocked" not in timed.split("\n")[0] and "shocked" in timed.split("\n")[1]
     assert "shocked" not in sc.opening_shot(shot, names)["action"]
+
+
+def test_entry_time_zero_means_there_from_the_start():
+    names = {"man": "Man", "woman": "Woman"}
+    shot = {"characters": [{"id": "man", "enters_at": 0.0}, {"id": "woman", "enters_at": 0.1}],
+            "action": "The woman fits the duct over the man's face."}
+    assert sc.entering(shot, names) == {}
+    assert sc.opening_shot(shot, names) is shot

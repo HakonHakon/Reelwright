@@ -1104,9 +1104,10 @@ def _library_fill(lid: str, force: bool = False) -> dict:
     out = llm.chat(_s(), "vision", "You describe visual references accurately.",
                    "Describe this person's stable visible identity for a production bible in one or two sentences "
                    "that start with 'A woman' or 'A man' (or the right noun): age range, face shape, eyes, hair "
-                   "(colour including roots or highlights, length, usual style, fringe), skin tone, build, "
-                   "distinguishing marks such as freckles or moles. Write it as a description, not as a photo caption "
-                   "('The individual appears...'). No clothing, no jewellery, no background, no personality.", schema,
+                   "(say plainly if the head is bald or shaved; otherwise colour including roots or highlights, length, "
+                   "usual style, fringe), facial hair, glasses if worn, skin tone, build, distinguishing marks such as "
+                   "freckles or moles. Only what is visible: never list what is absent. Write it as a description, not as "
+                   "a photo caption ('The individual appears...'). No clothing, no jewellery, no background, no personality.", schema,
                    images=[store.abs_media(photo)], temperature=0.2)
     text = shot_craft.clean(str(out.get("appearance") or ""))
     text = " ".join(x for x in re.split(r"(?<=[.!?])\s+", text) if x and not prompts._CLOTHES_SENTENCE.search(x))

@@ -60,6 +60,10 @@ DEFAULTS = {
             "trigger": "hknbln woman",
             "model_family": "zimage",
         },
+        "character_library/hakon_hknvdo_zimage_v1.safetensors": {
+            "trigger": "hknvdo man",
+            "model_family": "zimage",
+        },
         "maryam_movie_actor_v1.safetensors": {
             "trigger": "mrvxwoman",
             "model_family": "flux2_klein",

@@ -339,6 +339,15 @@ def refresh(sid: str, eid: str) -> dict | None:
         # Refresh derived progress without replacing mutable controls another request may just have changed.
         for key in ("version", "shots", "completion", "next_frame_shot", "next_take_shot"):
             latest[key] = state.get(key)
+        # A "retry this step?" question about a shot the user has since approved is answered by that approval
+        # (Pink Kitchen S01_SH03: the stale question kept the Director in user_input after the frame was approved).
+        question = latest.get("pending_question") or {}
+        payload = question.get("payload") or {}
+        shot_state = shot_states.get(payload.get("shot_id")) or {}
+        if question.get("kind") == "recovery" and shot_state and (
+                shot_state.get("take") == "approved" if payload.get("kind") == "takes"
+                else shot_state.get("frame") == "approved"):
+            latest["pending_question"] = None
         if latest.get("active_job") == (current or {}).get("active_job"):
             for key in ("active_job", "last_job", "recovery"):
                 latest[key] = state.get(key)

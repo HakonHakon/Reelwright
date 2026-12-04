@@ -18,7 +18,7 @@ from collections import deque
 from contextlib import nullcontext
 
 from . import comfy as comfy_mod
-from . import agnes, blocking, claude_bridge, elements, motion_library, cloud, higgsfield, llm, media, planner, prompts, store, workflows, providers, lipsync_engine, lipsync, openart, openart_mcp, openart_images
+from . import agnes, blocking, claude_bridge, shot_craft, elements, motion_library, cloud, higgsfield, llm, media, planner, prompts, store, workflows, providers, lipsync_engine, lipsync, openart, openart_mcp, openart_images
 from . import settings as settings_mod
 
 
@@ -2789,7 +2789,11 @@ def take_identity_check(s, path, sh, b, seconds) -> dict | None:
         return None
     still = os.path.splitext(path)[0] + "_qa.png"
     try:
-        media.frame_at(s["ffmpeg"], path, still, max(0.0, float(seconds or 0) / 2))
+        # Someone walks in during the shot: at the midpoint they may be a blur passing the camera (Pink Kitchen
+        # S01_SH03 read 0.18 for Hakon there, 0.64 at the end), so check near the end, when everyone is in.
+        names = {cid: c.get("name") or cid for cid, c in (b.get("characters") or {}).items()}
+        at = 0.9 if shot_craft.entering(sh, names) else 0.5
+        media.frame_at(s["ffmpeg"], path, still, max(0.0, float(seconds or 0) * at))
     except media.MediaError:
         return None
     check = _identity_check(still, sh, b)

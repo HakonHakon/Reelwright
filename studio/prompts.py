@@ -558,10 +558,23 @@ def entrance_lines(shot: dict, bible: dict) -> list[str]:
     return shot_craft.entrance_lines(shot, names)
 
 
+def without_looks(shot: dict, bible: dict) -> dict:
+    """The shot with face, hair, eye and body-mark description removed from its text when the cast has photos or a
+    LoRA: those decide the look, and text describing someone else's face fought them (The Snore Solution)."""
+    if not shot_craft.cast_has_photos(shot, bible):
+        return shot
+    fields = ("action", "image_prompt_extra", "motion_prompt_extra")
+    if not any(shot_craft.look_words(shot.get(f) or "") for f in fields):
+        return shot
+    bald = shot_craft.cast_is_bald(shot, bible)
+    return {**shot, **{f: shot_craft.strip_looks(shot.get(f) or "", bald) for f in fields if shot.get(f)}}
+
+
 def image_prompt(shot: dict, bible: dict, composition: bool = False,
                  reference_ids: set[str] | None = None) -> str:
     """First-frame prompt: a still moment, composition first."""
     shot = opening_shot(shot, bible)
+    shot = without_looks(shot, bible)
     reference_ids = set() if composition else set(reference_ids or ())
     empty = not characters_in(shot, bible)
     if shot.get("first_frame") is not None:
@@ -749,7 +762,7 @@ def motion_prompt(shot: dict, bible: dict, engine: str = "ltx", segment: tuple[i
     for one piece of a chained Wan take."""
     if shot.get("motion_prompt_override"):
         return _resolve_source_tokens(shot["motion_prompt_override"], shot, bible)
-    shot = staged(shot)
+    shot = staged(without_looks(shot, bible))
     if segment:
         shot = {**shot, "action": segment_action(shot.get("action") or "", *segment)}
     style = bible["style"]

@@ -153,6 +153,11 @@ def lint(prompt: str, shot: dict, bible: dict, limit: int = PROMPT_SOFT_LIMIT) -
                                                              str((bible.get("style") or {}).get("look") or "")):
         issues.append({"kind": "style", "fixed": True,
                        "text": "cartoon-face words removed: the characters are designed semi-realistic"})
+    looks = look_words(shot.get("action") or "")
+    if looks and cast_has_photos(shot, bible):
+        issues.append({"kind": "looks", "fixed": True,
+                       "text": f"the shot text describes a face ({', '.join(looks)}); left out: the cast's photos "
+                               "decide the look"})
     if len(text) > limit:
         issues.append({"kind": "length", "fixed": False,
                        "text": f"prompt is {len(text)} characters; past ~{limit} the key instructions get diluted"})
@@ -387,3 +392,59 @@ def entrance_action(shot: dict, names: dict[str, str], seconds: float) -> str:
                                                         for c in later)]
     lines.append(f"{_fmt(first)}–{_fmt(end) if end > first else 'end'} s: " + " ".join(rest))
     return "\n".join(lines)
+
+
+# ── A face described in shot text ────────────────────────────────────────────────────────────────────────────────
+# The Snore Solution (2026-12-04): the brief described "swept brown hair, hoop earrings, blue eyes, floral tattoos"
+# for the Man; Hakon (bald, glasses) was then cast in the role and every frame fought between his photos and the
+# text. Faces, hair, eyes and body marks belong to the cast's photos; shot text only says what people do and wear.
+
+_COLOUR = r"(?:blue|green|brown|hazel|grey|gray|dark|light|black|amber|violet)"
+_HAIR_ADJ = (r"(?:swept(?:-back)?|slicked(?:-back)?|curly|wavy|straight|messy|tousled|long|short|cropped|brown|blond|"
+             r"blonde|black|red|ginger|auburn|chestnut|dark|light|grey|gray|silver|golden|thick|floppy)")
+_LOOK_SUBS = [
+    # "his visible blue eye" -> "his visible eye"
+    (re.compile(rf"\b{_COLOUR}(?=\s+eyes?\b)\s+", re.I), ""),
+    # "tattooed forearm" / "freckled arm" -> "forearm" / "arm"
+    (re.compile(r"\b(?:tattooed|tattoo-covered|inked|freckled)\s+(?=(?:fore)?arms?\b|hands?\b|shoulders?\b|neck\b)", re.I), ""),
+    # "above his hoop earring" -> "above his ear"
+    (re.compile(r"\b(?:small\s+)?(?:hoop|stud|gold|silver)?\s*earrings?\b", re.I), "ear"),
+    # "beside his swept hair" -> "beside his hair"; for a bald actor -> "beside his head" (below)
+    (re.compile(rf"\b(?:{_HAIR_ADJ}[\s,]+)+(?=hair\b)", re.I), ""),
+    # "with dense floral tattoos over both forearms" / "full short beard" clauses
+    (re.compile(r",?\s*(?:with\s+)?(?:dense\s+|small\s+|floral\s+)*tattoos?\b[^,.;]*", re.I), ""),
+]
+_LOOK_FIND = re.compile(
+    rf"\b{_COLOUR}\s+eyes?\b|\b(?:tattooed|tattoo-covered|inked|freckled)\s+\w+|\b(?:hoop|stud)\s+earrings?\b|"
+    rf"\b{_HAIR_ADJ}(?:[\s,]+{_HAIR_ADJ})*\s+hair\b|\btattoos?\b", re.I)
+BALD = re.compile(r"\b(?:bald|shaved head|shaven head|closely shaved head|no hair)\b", re.I)
+
+
+def look_words(text: str) -> list[str]:
+    """Phrases in shot text that describe a face, hair or body marks (the cast's photos decide those)."""
+    return sorted({m.group(0).strip().lower() for m in _LOOK_FIND.finditer(str(text or ""))})
+
+
+def strip_looks(text: str, bald: bool = False) -> str:
+    """Shot text without face/hair/eye/body-mark description; actions, props and clothes stay."""
+    out = str(text or "")
+    for pattern, repl in _LOOK_SUBS:
+        out = pattern.sub(repl, out)
+    if bald:
+        out = re.sub(r"\b(his|her|their)\s+hair\b", r"\1 head", out, flags=re.I)
+    out = re.sub(r"\bhis ear(?=\s+ear\b)", "his", out)
+    out = re.sub(r"[ \t]{2,}", " ", out)
+    out = re.sub(r"\s+([,.;])", r"\1", out)
+    return out.strip()
+
+
+def cast_is_bald(shot: dict, bible: dict) -> bool:
+    chars = bible.get("characters") or {}
+    return any(BALD.search(str((chars.get(c.get("id")) or {}).get("appearance") or ""))
+               for c in shot.get("characters") or [])
+
+
+def cast_has_photos(shot: dict, bible: dict) -> bool:
+    chars = bible.get("characters") or {}
+    return any((chars.get(c.get("id")) or {}).get("refs") or ((chars.get(c.get("id")) or {}).get("image_lora") or {}).get("name")
+               for c in shot.get("characters") or [])

@@ -213,6 +213,7 @@ def add_to_project(sid: str, lid: str, role: str = "", character_id: str = "") -
             c["name"] = role
         c = store.save_character(sid, c, bump=True)
         store.relink_characters(sid)
+        clean_shot_looks(sid, character_id)
         return c
     existing = next((c for c in store.list_characters(sid) if (c.get("library") or {}).get("id") == lid
                      and (not role or c.get("name") == role)), None)
@@ -263,3 +264,27 @@ def sync_projects(lid: str) -> list[str]:
         store.save_character(sid, _project_copy(entry, sid, c["id"], c), bump=True)
         done.append(f"{sid}/{c['id']}")
     return done
+
+
+def clean_shot_looks(sid: str, cid: str) -> list[str]:
+    """An actor now plays `cid`: shot text written for the role's old look (hair, eye colour, earrings, tattoos)
+    would fight the actor's photos, so it is removed from every shot the role is in. Actions, props and costumes
+    stay. Returns 'episode/shot' ids changed."""
+    from . import shot_craft
+    b = store.bible(sid)
+    bald = bool(shot_craft.BALD.search(str((b.get("characters") or {}).get(cid, {}).get("appearance") or "")))
+    changed = []
+    for ep in store.list_episodes(sid):
+        eid = ep["id"] if isinstance(ep, dict) else ep
+
+        def apply(e, eid=eid):
+            for sh in e.get("shots") or []:
+                if not any(c.get("id") == cid for c in sh.get("characters") or []):
+                    continue
+                for field in ("action", "image_prompt_extra", "motion_prompt_extra"):
+                    text = sh.get(field) or ""
+                    if shot_craft.look_words(text):
+                        sh[field] = shot_craft.strip_looks(text, bald)
+                        changed.append(f"{eid}/{sh['id']}")
+        store.update_episode(sid, eid, apply)
+    return sorted(set(changed))

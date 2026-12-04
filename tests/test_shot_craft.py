@@ -142,3 +142,12 @@ def test_entry_time_zero_means_there_from_the_start():
             "action": "The woman fits the duct over the man's face."}
     assert sc.entering(shot, names) == {}
     assert sc.opening_shot(shot, names) is shot
+
+
+def test_shot_text_does_not_describe_faces():
+    text = ("She lowers her hand past his temple to reveal the strap above his hoop earring. He shifts his visible "
+            "blue eye toward her, his tattooed forearm beside his charcoal T-shirt, the strap beside his swept hair.")
+    assert sc.look_words(text) == ["blue eye", "hoop earring", "swept hair", "tattooed forearm"]
+    clean = sc.strip_looks(text, bald=True)
+    assert sc.look_words(clean) == []
+    assert "charcoal T-shirt" in clean and "beside his head" in clean and "above his ear" in clean

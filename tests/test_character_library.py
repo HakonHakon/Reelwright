@@ -129,3 +129,19 @@ def test_an_existing_character_can_be_played_by_a_library_actor(world):
     assert c["id"] == "mo" and c["name"] == "Mo" and c["trigger"] == "hknbln woman"
     assert c["library"]["id"] == "maryam" and c["locked"] and c["outfits"]["default"] == "pink leggings"
     assert c["appearance"] == entry["appearance"]                       # the face is the actor's now
+
+
+def test_approving_a_films_only_take_picks_it(world, monkeypatch):
+    from studio import app as app_mod
+    sid, eid, entry, client = world
+    monkeypatch.setattr(store, "get_series", lambda s: {"id": s, "production_type": "movie"})
+    def setup(ep):
+        sh = planner.new_shot(id="S01_SH01", order=0)
+        sh["frame"].update(candidates=[{"file": "f.png"}], selected=0, locked=True)
+        sh["takes"].update(items=[{"file": "t.mp4"}], selected=None, locked=False)
+        ep["shots"] = [sh]; ep["gates"]["frames"] = True
+    store.update_episode(sid, eid, setup)
+    r = client.post(f"/api/s/{sid}/e/{eid}/shots/S01_SH01/take", json={"lock": True})
+    assert r.status_code == 200
+    t = store.get_episode(sid, eid)["shots"][0]["takes"]
+    assert t["selected"] == 0 and t["locked"]

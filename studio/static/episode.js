@@ -2021,7 +2021,8 @@ async function tabTakes(el, ctx) {
     if (ds.claudeRetry) { await POST(`/api/claude-bridge/takes/${encodeURIComponent(ds.claudeRetry)}/retry`, {}); reload(); }
     if (ds.claudeCancel) { if (await ask("Remove this take from the Claude chat queue?", "Cancel take", true)) { await api("DELETE", `/api/claude-bridge/takes/${encodeURIComponent(ds.claudeCancel)}`); reload(); } }
     if (ds.lock && ds.shot) {
-      await POST(`${ctx.base}/shots/${ds.shot}/take`, { lock: ds.lock === "1" });
+      try { await POST(`${ctx.base}/shots/${ds.shot}/take`, { lock: ds.lock === "1" }); }
+      catch (err) { toast(String(err.message || err), true); return; }   // say why (it failed silently before)
       if (isMovie && ds.lock === "1" && !ctx.e.movie_director?.paused) {
         const index = shots.findIndex((shot) => shot.id === ds.shot);
         const next = shots.slice(index + 1).find((shot) => !shot.takes?.locked);

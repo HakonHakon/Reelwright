@@ -4484,8 +4484,13 @@ def shot_take(sid: str, eid: str, shot_id: str, body: dict = Body(...)):
         if (store.get_series(sid) or {}).get("production_type") == "movie":
             _guard_movie_take_step(sid, eid, {"shot_ids": [shot_id]})
             shot = store.find_shot(episode, shot_id)
-            if (shot.get("takes") or {}).get("selected") is None:
-                raise HTTPException(409, "Pick the feature-film take before approving it.")
+            takes = shot.get("takes") or {}
+            if takes.get("selected") is None and "select" not in body:
+                # Approving the only take approves that take; with several, the request names the one approved.
+                if len(takes.get("items") or []) == 1:
+                    body = {**body, "select": 0}
+                else:
+                    raise HTTPException(409, "Pick the feature-film take before approving it.")
     def apply(ep):
         sh = store.find_shot(ep, shot_id)
         t = sh["takes"]

@@ -272,7 +272,15 @@ def still_performance_instruction(shot: dict) -> str:
     framing = (shot.get("framing") or "").lower()
     action = str(shot.get("action") or "")
     offscreen = re.search(r"\b(?:off[ -]?screen|voice[- ]over|over[- ]the[- ]shoulder|from behind)\b", action, re.I)
-    if len(cast) > 1 and framing != "over-the-shoulder" and not offscreen:
+    if len(cast) > 1 and BEHIND.search(action):
+        # Pink Kitchen S01_SH03: "Hakon stops close behind her back; Maryam, her back to him, looks shocked".
+        # The "apart" rule put him beside her: depth staging needs its own instruction.
+        base = ("Candid story moment, not a portrait pose. No character looks into the camera lens. Depth staging: "
+                "the person in front stands in the foreground facing the camera and does not look at or turn toward "
+                "the person behind; the other person stands directly behind them, one step back, partly hidden by "
+                "their body, head and face clearly visible above or just beside their shoulder. Both faces readable; "
+                "they are not side by side.")
+    elif len(cast) > 1 and framing != "over-the-shoulder" and not offscreen:
         if APART.search(action):
             # "Lilith looks at the lake; Adam stands several paces behind her": turning their bodies toward each
             # other contradicts the staging, and every frame came back as a face-to-face two-shot.
@@ -292,6 +300,9 @@ def still_performance_instruction(shot: dict) -> str:
     return base
 
 
+BEHIND = re.compile(r"\b(?:(?:stops?|stands?|appears?|looms?|waits?|is)\s+(?:close |right |directly |just )?behind|"
+                    r"(?:close|right|directly|just) behind (?:her|him|them|@?[A-Z][\w-]*)|"
+                    r"(?:with )?(?:her|his|their) back (?:is )?(?:to|toward) (?:him|her|them))\b", re.I)
 APART = re.compile(r"\b(?:behind (?:her|him|them)|several paces|paces (?:behind|away)|far apart|apart from|"
                    r"(?:with|has) (?:her|his|their) back to|faces? away|turned away|walks? away|"
                    r"looks? (?:out )?(?:at|across|over|toward) the (?:water|lake|sea|river|horizon|sky|stream))\b", re.I)

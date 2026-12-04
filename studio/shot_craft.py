@@ -330,7 +330,8 @@ def opening_shot(shot: dict, names: dict[str, str]) -> dict:
     out = dict(shot)
     out["characters"] = [ch for ch in shot.get("characters") or [] if str(ch.get("id") or "") not in later]
     mentioned = [n for cid in later for n in {cid, names.get(cid) or cid}]
-    out["action"] = _drop_mentions(shot.get("action") or "", mentioned) or shot.get("action") or ""
+    out["action"] = (entrance_parts(shot, names)[0] or _drop_mentions(shot.get("action") or "", mentioned)
+                     or shot.get("action") or "")
     out["image_prompt_extra"] = _drop_mentions(shot.get("image_prompt_extra") or "", mentioned)
     out["_opening"] = True
     out["_entering"] = later
@@ -344,26 +345,39 @@ def entrance_lines(shot: dict, names: dict[str, str]) -> list[str]:
             for cid, sec in sorted(entering(shot, names).items(), key=lambda kv: kv[1])]
 
 
+def entrance_parts(shot: dict, names: dict[str, str]) -> tuple[str, list[str]]:
+    """(opening before anyone walks in, [everything from the entrance on]) for a shot someone walks into. What
+    happens after the entrance ("she freezes, shocked, her back to him") belongs after the entry second, never in
+    the opening (Pink Kitchen S01_SH03)."""
+    later = entering(shot, names)
+    if not later:
+        return "", []
+    who = re.compile(r"\b(?:" + "|".join(re.escape(names.get(c) or c) for c in later) + r")\b", re.I)
+    clauses = [c.strip() for sentence in re.split(r"(?<=[.!?])\s+", str(shot.get("action") or "").strip())
+               for c in re.split(r"\s*;\s*", sentence) if c.strip()]
+    at = next((i for i, c in enumerate(clauses) if who.search(c) and re.search(rf"\b{_ENTERS}\b", c, re.I)
+               and not re.search(_OFFSCREEN, c, re.I)), len(clauses))
+    before = " ".join(c if c.endswith((".", "!", "?")) else c + "." for c in clauses[:at])
+    opening = _drop_mentions(before, [n for c in later for n in {c, names.get(c) or c}])
+    rest = []
+    for clause in clauses[at:]:
+        clause = re.sub(r"^(?:after|at|around|about)\s+[^,]{1,30}?(?:s|secs?|seconds?)\s*,\s*", "", clause, flags=re.I)
+        if clause:
+            clause = clause[0].upper() + clause[1:]
+            rest.append(clause if clause.endswith((".", "!", "?")) else clause + ".")
+    return opening, rest
+
+
 def entrance_action(shot: dict, names: dict[str, str], seconds: float) -> str:
     """Timed action for a shot someone walks into: the opening (without them) until their entry second, then their
-    entrance. Empty when nobody enters. Even splits put "after one second, he enters" at 4.5 s of an 8 s shot."""
+    entrance and what follows. Empty when nobody enters. Even splits put "after one second, he enters" at 4.5 s."""
     later = entering(shot, names)
     if not later:
         return ""
-    action = str(shot.get("action") or "")
-    who = re.compile(r"\b(?:" + "|".join(re.escape(names.get(c) or c) for c in later) + r")\b", re.I)
-    opening = _drop_mentions(action, [n for c in later for n in {c, names.get(c) or c}])
-    rest = []
-    for sentence in re.split(r"(?<=[.!?])\s+", action.strip()):
-        for clause in re.split(r"\s*;\s*", sentence):
-            if who.search(clause) and not re.search(_OFFSCREEN, clause, re.I):
-                clause = re.sub(r"^(?:after|at|around|about)\s+[^,]{1,30}?(?:s|secs?|seconds?)\s*,\s*", "", clause.strip(),
-                                flags=re.I)
-                rest.append(clause[0].upper() + clause[1:] if clause else clause)
+    opening, rest = entrance_parts(shot, names)
     first = min(later.values())
     end = float(seconds or 0)
     lines = [f"0–{_fmt(first)} s: {opening} " + " ".join(f"{names.get(c) or c} is not in the frame yet."
                                                         for c in later)]
-    lines.append(f"{_fmt(first)}–{_fmt(end) if end > first else 'end'} s: "
-                 + " ".join(c if c.endswith((".", "!", "?")) else c + "." for c in rest if c))
+    lines.append(f"{_fmt(first)}–{_fmt(end) if end > first else 'end'} s: " + " ".join(rest))
     return "\n".join(lines)

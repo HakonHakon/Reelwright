@@ -2454,12 +2454,18 @@ def end_frame_shot(sh, b) -> dict:
         # Someone walked in: the end frame shows them inside the room with the others. The shot's frame notes
         # describe the empty first frame ("the doorway is empty"), so they are left out here.
         who = " and ".join(names.get(c) or c for c in later)
-        moment = re.sub(r"^(?:after|at|around|about)\s+[^,]{1,30}?(?:s|secs?|seconds?)\s*,\s*", "", moment, flags=re.I)
-        last["action"] = (f"{moment} {who} has walked in and now stands inside the room, close to the others, body "
-                          "and face turned three-quarters toward the camera, face fully visible. This is the final "
-                          "moment of the shot.")
+        opening_, rest_ = shot_craft.entrance_parts(sh, names)
+        moment = " ".join(rest_) or moment
+        if opening_:      # what the others held and where they stood carries over (Maryam's mug)
+            moment += f" Otherwise everything is as at the start: {opening_}"
+        last["action"] = (f"{moment} {who} has walked in and is now inside the frame where the action puts them, "
+                          "face fully visible. This is the final moment of the shot.")
         last["image_prompt_extra"] = ""
         last["characters"] = [{k: v for k, v in ch.items() if k != "enters_at"} for ch in last.get("characters") or []]
+        if prompts.BEHIND.search(last["action"]):
+            # the one who walked in stands behind the others: background, the rest foreground
+            for ch in last["characters"]:
+                ch["position"] = "background" if ch.get("id") in later else "foreground"
     return last
 
 

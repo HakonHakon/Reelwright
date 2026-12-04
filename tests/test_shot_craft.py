@@ -124,3 +124,13 @@ def test_shot_someone_walks_into_gets_an_end_frame():
             "action": "Maryam waits; Hakon is off-screen. After one second, Hakon enters and walks toward Maryam."}
     assert sc.needs_end_frame(shot, names)
     assert not sc.needs_end_frame({"characters": [{"id": "maryam"}], "action": "Maryam waits."}, names)
+
+
+def test_what_follows_an_entrance_stays_after_it():
+    names = {"hakon": "Hakon", "maryam": "Maryam"}
+    shot = {"characters": [{"id": "hakon"}, {"id": "maryam"}],
+            "action": "Maryam stands holding her mug; Hakon is off-screen beyond the doorway. After one second, Hakon "
+                      "enters behind Maryam. Maryam, with her back to him, freezes and looks shocked."}
+    timed = sc.entrance_action(shot, names, 8)
+    assert "shocked" not in timed.split("\n")[0] and "shocked" in timed.split("\n")[1]
+    assert "shocked" not in sc.opening_shot(shot, names)["action"]

@@ -145,3 +145,30 @@ def test_approving_a_films_only_take_picks_it(world, monkeypatch):
     assert r.status_code == 200
     t = store.get_episode(sid, eid)["shots"][0]["takes"]
     assert t["selected"] == 0 and t["locked"]
+
+
+def test_film_takes_render_in_batches(world, monkeypatch):
+    from fastapi import HTTPException
+    from studio import app as app_mod
+    sid, eid, entry, client = world
+    monkeypatch.setattr(store, "get_series", lambda s: {"id": s, "production_type": "movie"})
+    def setup(ep):
+        shots = []
+        for i in range(4):
+            sh = planner.new_shot(id=f"S01_SH0{i+1}", order=i)
+            sh["frame"].update(candidates=[{"file": "f.png"}], selected=0, locked=True)
+            shots.append(sh)
+        shots[0]["takes"].update(items=[{"file": "t.mp4"}], selected=0, locked=True)
+        shots[1]["takes"].update(items=[{"file": "t.mp4"}], selected=None, locked=False)
+        shots[3]["start_mode"] = "chain"
+        ep["shots"] = shots; ep["gates"]["frames"] = True
+    store.update_episode(sid, eid, setup)
+    body = {}
+    with pytest.raises(HTTPException):         # SH04 chains from SH03, whose take is not approved yet
+        app_mod._guard_movie_take_step(sid, eid, {"shot_ids": ["S01_SH04"]})
+    app_mod._guard_movie_take_step(sid, eid, {"shot_ids": ["S01_SH02", "S01_SH03"]})   # several at once
+    with pytest.raises(HTTPException):         # an approved take needs unlocking first
+        app_mod._guard_movie_take_step(sid, eid, {"shot_ids": ["S01_SH01"]})
+    store.update_episode(sid, eid, lambda ep: ep["shots"][3].update(start_mode="new"))
+    app_mod._guard_movie_take_step(sid, eid, body)
+    assert body["shot_ids"] == ["S01_SH03", "S01_SH04"]                                 # missing takes only

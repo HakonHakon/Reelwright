@@ -3648,26 +3648,44 @@ def _movie_frame_pending(sid: str, eid: str, episode: dict) -> dict | None:
 
 
 def _guard_movie_take_step(sid: str, eid: str, body: dict) -> None:
+    """Feature-film takes: any unlocked shot whose first frame is approved may render, alone or in a batch; each take
+    is still reviewed and approved by the user. A chained shot starts from the previous shot's approved take, so it
+    waits for that approval. Without shot_ids, every unlocked shot that has no take yet is rendered."""
     episode = _ep(sid, eid)
     if (store.get_series(sid) or {}).get("production_type") != "movie":
         return
     if not episode.get("gates", {}).get("frames"):
         raise HTTPException(409, "Approve all feature-film first frames before generating takes.")
-    requested = body.get("shot_ids") or []
-    if not isinstance(requested, list) or len(requested) != 1:
-        raise HTTPException(409, "Feature-film takes are generated one shot at a time. Choose the current shot.")
-    pending = next((shot for shot in sorted(episode.get("shots") or [], key=lambda item: item.get("order", 0))
-                    if not (shot.get("takes") or {}).get("locked")), None)
-    if pending is None:
-        raise HTTPException(409, "All feature-film takes are approved.")
-    if requested[0] != pending.get("id"):
-        raise HTTPException(409, f"Review and lock {pending.get('id')} before generating the next feature-film take.")
-    if pending.get("start_mode") != "chain" and (pending.get("frame") or {}).get("selected") is None:
-        source = next((shot for shot in episode.get("shots") or [] if shot.get("id") == pending.get("frame_from")), None)
-        source_frame = (source or {}).get("frame") or {}
-        if not source or not source_frame.get("locked") or source_frame.get("selected") is None:
-            raise HTTPException(409, f"Approve the first frame for {pending.get('id')} before generating its take.")
-    _guard_no_movie_job(sid, eid, requested[0], {"takes"}, "take")
+    shots = sorted(episode.get("shots") or [], key=lambda item: item.get("order", 0))
+    requested = body.get("shot_ids")
+    if not requested:
+        requested = [shot["id"] for shot in shots if not (shot.get("takes") or {}).get("locked")
+                     and not (shot.get("takes") or {}).get("items")]
+        if not requested:
+            raise HTTPException(409, "Every unapproved shot already has a take. Tick shots to render more takes.")
+        body["shot_ids"] = requested
+        body.setdefault("force", True)
+    if not isinstance(requested, list):
+        raise HTTPException(400, "shot_ids must be a list of shot ids")
+    by_id = {shot.get("id"): shot for shot in shots}
+    for shot_id in requested:
+        shot = by_id.get(shot_id)
+        if shot is None:
+            raise HTTPException(404, f"No shot {shot_id}.")
+        if (shot.get("takes") or {}).get("locked"):
+            raise HTTPException(409, f"{shot_id}'s take is already approved. Unlock it first to render another.")
+        if shot.get("start_mode") == "chain":
+            index = shots.index(shot)
+            prev = shots[index - 1] if index else None
+            if prev and not (prev.get("takes") or {}).get("locked"):
+                raise HTTPException(409, f"{shot_id} continues from {prev.get('id')}'s last frame: approve "
+                                         f"{prev.get('id')}'s take first.")
+        elif (shot.get("frame") or {}).get("selected") is None:
+            source = by_id.get(shot.get("frame_from"))
+            source_frame = (source or {}).get("frame") or {}
+            if not source or not source_frame.get("locked") or source_frame.get("selected") is None:
+                raise HTTPException(409, f"Approve the first frame for {shot_id} before generating its take.")
+        _guard_no_movie_job(sid, eid, shot_id, {"takes"}, "take")
 
 
 def _guard_no_movie_job(sid: str, eid: str, shot_id: str, kinds: set[str], label: str) -> None:

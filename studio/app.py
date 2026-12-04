@@ -22,7 +22,7 @@ from PIL import Image
 from . import character_library, shot_craft
 from . import comfy as comfy_mod
 from . import movie_director
-from . import assistant, beats, director, elements, blocking, expressions, motion_library, chatgpt_plan, claude_bridge, cloud, dialogue, elevenlabs, higgsfield, jobs, llm, media, planner, prompts, store, providers, timeline, voices, openart, openart_mcp, openart_images
+from . import agnes, assistant, beats, director, elements, blocking, expressions, motion_library, chatgpt_plan, claude_bridge, cloud, dialogue, elevenlabs, higgsfield, jobs, llm, media, planner, prompts, store, providers, timeline, voices, openart, openart_mcp, openart_images
 from . import settings as settings_mod
 from . import shotparser_import
 from . import video_brief
@@ -2409,6 +2409,14 @@ def _movie_local_frame_source(shot: dict, bible: dict) -> str:
     return "zimage"
 
 
+def _movie_free_agnes_take(shot: dict, default_engine: str = "") -> bool:
+    """A shot rendered by Agnes with a model that is free on the trial: the Director may run it without asking."""
+    if str(shot.get("engine") or default_engine) != "agnes":
+        return False
+    model = shot.get("video_model") or (settings_mod.load().get("agnes") or {}).get("model") or ""
+    return agnes.free_video(model)
+
+
 def _movie_local_video_engine(shot: dict, lip_sync_to_song: bool = False) -> str:
     """Route dialogue and singing to local InfiniteTalk; use local Wan for other shots."""
     engine, _, _ = providers.choose_engine(shot, "wan", lip_sync_to_song=lip_sync_to_song)
@@ -2423,7 +2431,7 @@ def _movie_autopilot_localize(sid: str, eid: str, episode: dict) -> dict:
     default_engine = (store.bible(sid).get("style") or {}).get("default_engine") or ""
     for shot in episode.get("shots") or []:
         engine = str(shot.get("engine") or default_engine)
-        if engine in paid:
+        if engine in paid and not _movie_free_agnes_take(shot, default_engine):
             local_engine = _movie_local_video_engine(shot, lip_sync_to_song=song_present)
             changes.append((shot.get("id"), engine, local_engine))
     if changes:
@@ -2561,7 +2569,8 @@ def _advance_movie_workflow(sid: str, eid: str) -> dict | None:
         if frame:
             shot_id = frame["id"]
             source = jobs._resolve_source(frame, store.bible(sid))
-            if state.get("autopilot_enabled") and (openart_images.is_source(source) or cloud.is_image_source(source)):
+            if (state.get("autopilot_enabled") and (openart_images.is_source(source) or cloud.is_image_source(source))
+                    and not agnes.free_image_source(source)):
                 source = _movie_local_frame_source(frame, store.bible(sid))
             if source in ("zimage", "flux_lora") and jobs._character_refs(frame, store.bible(sid)) \
                     and not prompts.image_loras(frame, store.bible(sid), 1.0):
@@ -2617,7 +2626,7 @@ def _advance_movie_workflow(sid: str, eid: str) -> dict | None:
                 if quote.get("required"):
                     _movie_ask_paid(sid, eid, "frame_quote", request_body, quote)
                     return movie_director.refresh(sid, eid)
-            elif cloud.is_image_source(source):
+            elif cloud.is_image_source(source) and not agnes.free_image_source(source):
                 movie_director.ask(sid, eid, f"The configured image model for {shot_id} is a paid cloud provider. Start this one-shot render?",
                     [{"id": "approve_provider", "label": "Start this render"}, {"id": "cancel_quote", "label": "Keep directing paused"}],
                     kind="provider_approval", payload={"asset": "frame", "body": request_body, "provider": source})
@@ -2729,7 +2738,9 @@ def _advance_movie_workflow(sid: str, eid: str) -> dict | None:
                 return movie_director.refresh(sid, eid)
             request_body = {"shot_ids": [shot_id], "takes": 1, "force": True}
             engine = take_shot.get("engine") or (store.bible(sid).get("style") or {}).get("default_engine") or "ltx"
-            if state.get("autopilot_enabled") and (engine in jobs.CLOUD_ENGINES or engine in {"openart", "openart_mcp", "higgsfield", "higgsfield_claude"}):
+            free_agnes = _movie_free_agnes_take(take_shot, engine)
+            if (state.get("autopilot_enabled") and not free_agnes
+                    and (engine in jobs.CLOUD_ENGINES or engine in {"openart", "openart_mcp", "higgsfield", "higgsfield_claude"})):
                 engine = _movie_local_video_engine(take_shot, lip_sync_to_song=bool(jobs.song_file(episode)))
                 def localize_one(ep):
                     shot = store.find_shot(ep, shot_id)
@@ -2742,7 +2753,7 @@ def _advance_movie_workflow(sid: str, eid: str) -> dict | None:
                 quote = ep_takes_quote(sid, eid, request_body)
                 _movie_ask_paid(sid, eid, "take_quote", request_body, quote)
                 return movie_director.refresh(sid, eid)
-            if engine in jobs.CLOUD_ENGINES:
+            if engine in jobs.CLOUD_ENGINES and not free_agnes:
                 movie_director.ask(sid, eid, f"The configured video model for {shot_id} is {engine}, a paid cloud provider. Start this one-shot render?",
                     [{"id": "approve_provider", "label": "Start this render"}, {"id": "cancel_quote", "label": "Keep directing paused"}],
                     kind="provider_approval", payload={"asset": "take", "body": request_body, "provider": engine})

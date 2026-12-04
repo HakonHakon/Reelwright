@@ -49,6 +49,22 @@ MIN_SECONDS, MAX_SECONDS = 4, 12
 PRICE_PER_SECOND = {"720P": 0.025, "1080P": 0.040, "1K": 0.040, "2K": 0.055}
 
 
+FREE_VIDEO_MODELS = {"agnes-video-2.5-flash"}      # $0 while the account is on the Agnes trial
+
+
+def free_video(model: str = "") -> bool:
+    """True when this video model costs nothing on the trial, so the Director may start it without asking."""
+    return (model or DEFAULT_VIDEO_MODEL) in FREE_VIDEO_MODELS
+
+
+def free_image_source(source: str) -> bool:
+    """True for the Agnes image sources (img:agnes, img:agnes:<model>): every Agnes image model is $0 on the trial."""
+    if not source.startswith("img:agnes"):
+        return False
+    rest = source[len("img:agnes"):]
+    return rest == "" or (rest.startswith(":") and rest[1:] in IMAGE_MODELS)
+
+
 class AgnesError(RuntimeError):
     pass
 

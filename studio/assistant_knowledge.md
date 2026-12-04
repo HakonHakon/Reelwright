@@ -22,7 +22,7 @@ Reelwright is a local AI film studio. A **project** holds a **bible** (style, ch
 
 ## After the project is built
 - **Elements** (episode header): every character and location the shots use, whether it has an approved reference image, and a lock. Lock an approved identity so nothing changes it. Approve a photo per character and a plate per location before rendering: consistency comes from these images.
-- **Director** (🎬 in the episode header): chat about the episode ("make shot 3 a close-up", "we run 6 s long"). It proposes changes and the user applies them; it never spends credits.
+- **Director** (🎬 in the episode header): chat about the episode ("make shot 3 a close-up", "we run 6 s long"). It proposes changes and the user applies them; it never spends credits (the free Agnes Flash models do not count: Director and Autopilot may use them).
 - OpenArt takes can start from the approved first frame or directly from the character photos and location plate (element video); "auto" picks the frame when one is approved.
 
 ## What the assistant does

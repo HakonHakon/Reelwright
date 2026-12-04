@@ -243,3 +243,24 @@ def test_takes_render_with_agnes_without_comfyui(client, monkeypatch):
     assert calls == [("agnes-video-2.5-flash", "16:9", "")]
     item = store.get_episode(sid, eid)["shots"][0]["takes"]["items"][-1]
     assert item["engine"] == "agnes" and item["remote_job_id"] == "video_7" and item["cost_usd_list"] == 0.1
+
+
+def test_only_the_trial_models_count_as_free():
+    assert agnes.free_video("agnes-video-2.5-flash") and agnes.free_video("")
+    assert not agnes.free_video("agnes-video-2.5")
+    assert agnes.free_image_source("img:agnes") and agnes.free_image_source("img:agnes:agnes-image-2.1-flash")
+    assert not agnes.free_image_source("img:agnes:agnes-image-9") and not agnes.free_image_source("img:openai:gpt-image")
+
+
+def test_autopilot_keeps_free_agnes_takes_and_localizes_paid_ones(client, monkeypatch):
+    from studio import app as studio_app
+    monkeypatch.setenv("AGNES_API_KEY", KEY)
+    sid = client.post("/api/series", json={"name": "Film"}).json()["id"]
+    eid = client.post(f"/api/s/{sid}/episodes", json={"title": "Pilot"}).json()["id"]
+    store.update_episode(sid, eid, lambda e: e["shots"].extend([
+        planner.new_shot(id="S01_SH01", order=0, engine="agnes", video_model="agnes-video-2.5-flash"),
+        planner.new_shot(id="S01_SH02", order=1, engine="agnes", video_model="agnes-video-2.5")]))
+    monkeypatch.setattr(studio_app.movie_director, "chat_event", lambda *a, **k: None)
+    studio_app._movie_autopilot_localize(sid, eid, store.get_episode(sid, eid))
+    engines = {s["id"]: s["engine"] for s in store.get_episode(sid, eid)["shots"]}
+    assert engines["S01_SH01"] == "agnes" and engines["S01_SH02"] != "agnes"

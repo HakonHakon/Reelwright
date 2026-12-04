@@ -96,6 +96,11 @@ def system_prompt(autopilot: bool = False) -> str:
         "camera moves in camera (e.g. 'slow tracking alongside'), never 'static' with the move written in action. Keep "
         "a dance or walk shot to 3-6 seconds; a longer movement plays better as several cuts (one long Wan take drifts "
         "after about 8 seconds), so propose splitting it into shots of about 5 seconds, its beats in order.\n"
+        "- Agnes AI (cloud, one API key): when the Agnes connection has a key, its Flash models cost nothing on the "
+        "trial and you may use them freely, including in Autopilot: video engine agnes with video_model "
+        "agnes-video-2.5-flash (clips of 4-12 s from the shot's first frame, 720P, no lip-sync, so use it for "
+        "silent or voice-over shots, reactions and body movement) and frame_source img:agnes:agnes-image-2.5-flash. "
+        "Do not propose the paid model agnes-video-2.5; it is billed per second.\n"
         "- Facial expressions: edit_shot field expression with value character_id:expression[:strength] forces a "
         "character's face in that shot's frame and take (strength subtle, clear or intense; an empty expression clears "
         "it). Expressions: " + ", ".join(expressions_keys()) + ". Use it whenever the story beat needs a readable "
@@ -152,7 +157,7 @@ def system_prompt(autopilot: bool = False) -> str:
             "\nAUTOPILOT: The user enabled full production autonomy. Do not ask follow-up questions or return clickable "
             "choices. Resolve missing creative preferences from the brief and existing project, state your assumption "
             "briefly, and propose only the requested, necessary changes. Image and video generation must use local "
-            "models only; never request or approve a paid generation. For voice-only fixes, keep approved picture and "
+            "models or the free Agnes Flash models only; never request or approve a paid generation. For voice-only fixes, keep approved picture and "
             "timing intact and use the local dialogue workflow."
         )
     return prompt

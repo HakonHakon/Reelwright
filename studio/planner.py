@@ -470,10 +470,11 @@ def _shot_schema(b: dict, scene: dict) -> dict:
             "framing": {"type": "string", "enum": FRAMINGS},
             "camera": {"type": "string", "description": "camera angle and ALL camera movement, e.g. 'eye level, slow tracking alongside', 'slow push-in', 'static'. A moving subject (walk, run, dance) usually gets a tracking or follow move. Never write camera moves in action"},
             "characters": {"type": "array", "items": {"type": "object", "properties": {
-                "id": _ids_schema(cids), "position": {"type": "string", "enum": POSITIONS}},
+                "id": _ids_schema(cids), "position": {"type": "string", "enum": POSITIONS},
+                "enters_at": {"type": "number", "description": "only for someone NOT in the first frame: the second they walk into the shot (e.g. 1). Omit for everyone visible from the start"}},
                 "required": ["id", "position"]}},
             "sings": {"type": "boolean", "description": "music videos only: true when a performer on screen sings or mouths this shot's part of the song, face large and toward camera. False for walking, dancing, b-roll and reaction shots"},
-            "action": {"type": "string", "description": "one main visible action, with the body movement concrete (direction, pace, rhythm, e.g. 'walks slowly toward camera, shoulders hunched, heavy steps'); no camera moves here; include linked @character and @location mentions inline in the action; do not append Cast:/Location: metadata; do not use camera-facing portrait posing as a default"},
+            "action": {"type": "string", "description": "one main visible action, with the body movement concrete (direction, pace, rhythm, e.g. 'walks slowly toward camera, shoulders hunched, heavy steps'); no camera moves here; include linked @character and @location mentions inline in the action; do not append Cast:/Location: metadata; do not use camera-facing portrait posing as a default; someone who walks into the shot after it starts (arrives, enters through a door) is in this shot's characters with enters_at = the second they appear; the first frame is drawn without them, the action says where they are at the start ('X is off-screen beyond the doorway') and then 'After N seconds, X enters through ... and walks toward ...'; the shot gets an end frame showing them, so the video ends on their real face"},
             "performances": {"type": "array", "description": "one explicit physical pose, body orientation and eyeline for every character in this shot's cast", "items": {
                 "type": "object", "properties": {
                     "character": _ids_schema(cids),

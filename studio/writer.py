@@ -135,11 +135,12 @@ def _shots_schema(b, card):
             "framing": {"type": "string", "enum": FRAMINGS},
             "camera": {"type": "string"},
             "characters": {"type": "array", "items": {"type": "object", "properties": {
-                "id": _ids(cids), "position": {"type": "string", "enum": planner.POSITIONS}}, "required": ["id", "position"]}},
+                "id": _ids(cids), "position": {"type": "string", "enum": planner.POSITIONS},
+                "enters_at": {"type": "number", "description": "only for someone NOT in the first frame: the second they walk into the shot (e.g. 1). Omit for everyone visible from the start"}}, "required": ["id", "position"]}},
             "face": {"type": "string", "description": "id of the one character whose face is large enough to speak; empty if none"},
             "picture": {"type": "string", "description": "the first frame as a cinematographer would describe it: who is where, facing which way, WHERE EACH PERSON IS LOOKING (at whom or what; never into the lens), what is in the foreground and background, light"},
             "first_frame": blocking.schema(cids),
-            "action": {"type": "string", "description": "what happens during the take, within the renderer's limits"},
+            "action": {"type": "string", "description": "what happens during the take, within the renderer's limits; someone who walks into the shot after it starts (arrives, enters through a door) is in this shot's characters with enters_at = the second they appear; the first frame is drawn without them, the action says where they are at the start ('X is off-screen beyond the doorway') and then 'After N seconds, X enters through ... and walks toward ...'; the shot gets an end frame showing them, so the video ends on their real face"},
             "dialogue": {"type": "array", "items": {"type": "object", "properties": {
                 "speaker": _ids(cids), "line": {"type": "string"},
                 "pause": {"type": "number", "description": "seconds before the line"},

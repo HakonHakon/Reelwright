@@ -2729,7 +2729,7 @@ def _advance_movie_workflow(sid: str, eid: str) -> dict | None:
                         kind="split_advice", payload={"shot_id": shot_id})
                     return movie_director.refresh(sid, eid)
             names_ = {cid: c.get("name") or cid for cid, c in (store.bible(sid).get("characters") or {}).items()}
-            if (shot_craft.needs_end_frame(take_shot, names_) and not take_shot.get("end_frame") and not items
+            if (shot_craft.needs_end_frame(take_shot, names_) and not take_shot.get("end_frame")
                     and not take_shot.get("end_frame_tried") and _engine_takes_end_frame(take_shot, store.bible(sid))):
                 # A face first seen at the end of the shot: draw that last frame from the cast's photos (local,
                 # free) so the video ends on the right face instead of inventing one.

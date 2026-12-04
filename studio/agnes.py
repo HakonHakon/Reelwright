@@ -235,7 +235,7 @@ def generate_video(job, s: dict, first: str, prompt: str, seconds: float, out_di
         job.check()
         body = video_body(model, prompt, seconds, aspect, cfg.get("size", "720P"), first, last)
         try:
-            data = _request("POST", BASE_URL + "/videos", key, retries=(15, 30, 60, 120, 180), timeout=180, json=body)
+            data = _request("POST", BASE_URL + "/videos", key, retries=(15, 30, 60, 120, 180) + (300,) * 7, timeout=180, json=body)
         except AgnesError as exc:
             # The video docs only show https frame URLs; the image API takes data URIs. Say so plainly if the video
             # gateway refuses an inline frame, rather than a bare HTTP 400.

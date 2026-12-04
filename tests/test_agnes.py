@@ -165,7 +165,7 @@ def test_video_keyframe_task_polls_with_model_name_and_downloads(s, http, tmp_pa
     create = log[0]["json"]
     assert log[0]["url"] == "https://apihub.agnes-ai.com/v1/videos"
     assert create["mode"] == "keyframe" and create["seconds"] == "4" and create["size"] == "720P"
-    assert create["aspect_ratio"] == "16:9" and create["n"] == 1
+    assert "aspect_ratio" not in create and create["n"] == 1      # keyframe output follows the frame
     assert create["first_frame"].startswith("data:image/jpeg;base64,")
     assert create["last_frame"].startswith("data:image/jpeg;base64,")
     for forbidden in ("width", "height", "num_frames", "fps", "images"):

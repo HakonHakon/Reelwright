@@ -204,6 +204,7 @@ def video_body(model: str, prompt: str, seconds: float, aspect: str, size: str =
             "size": size, "aspect_ratio": _nearest(VIDEO_RATIOS, ratio, 1) if ratio else "16:9", "n": 1}
     if first or last:
         body["mode"] = "keyframe"
+        body.pop("aspect_ratio")            # Agnes: "keyframe mode cannot set aspect_ratio; output follows the input image"
         if first:
             body["first_frame"] = data_uri(first)
         if last:
@@ -234,11 +235,11 @@ def generate_video(job, s: dict, first: str, prompt: str, seconds: float, out_di
         job.check()
         body = video_body(model, prompt, seconds, aspect, cfg.get("size", "720P"), first, last)
         try:
-            data = _request("POST", BASE_URL + "/videos", key, retries=(10, 30), timeout=180, json=body)
+            data = _request("POST", BASE_URL + "/videos", key, retries=(15, 30, 60, 120, 180), timeout=180, json=body)
         except AgnesError as exc:
             # The video docs only show https frame URLs; the image API takes data URIs. Say so plainly if the video
             # gateway refuses an inline frame, rather than a bare HTTP 400.
-            if body["mode"] == "keyframe" and re.search(r"HTTP (400|413|415|422)", str(exc)):
+            if body["mode"] == "keyframe" and re.search(r"HTTP (413|415)|url|image", str(exc), re.I):
                 raise AgnesError(f"{exc} (Agnes may not accept the frame sent inline; it asks for a public image "
                                  "URL for first/last frames.)") from None
             raise
@@ -247,7 +248,7 @@ def generate_video(job, s: dict, first: str, prompt: str, seconds: float, out_di
             raise AgnesError("Agnes AI returned no video_id")
         if on_submit:
             on_submit(video_id)
-        job.say(f"Agnes task {video_id}: {model}, {body['seconds']} s {body['size']} {body['aspect_ratio']} "
+        job.say(f"Agnes task {video_id}: {model}, {body['seconds']} s {body['size']} {body.get('aspect_ratio', 'frame shape')} "
                 f"({body['mode']}). Cancelling stops local polling; the cloud task may still finish.")
     poll = max(1.0, float(cfg.get("poll_seconds", 3)))
     deadline = started + float(cfg.get("timeout_seconds", 1800))

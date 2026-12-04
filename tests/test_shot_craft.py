@@ -116,3 +116,11 @@ def test_character_who_walks_in_is_not_in_the_first_frame():
     assert sc.entering({"characters": [{"id": "hakon", "enters_at": 2.5}]}, names) == {"hakon": 2.5}
     plain = {"characters": [{"id": "hakon"}], "action": "Hakon walks to the window."}
     assert sc.opening_shot(plain, names) is plain
+
+
+def test_shot_someone_walks_into_gets_an_end_frame():
+    names = {"hakon": "Hakon", "maryam": "Maryam"}
+    shot = {"characters": [{"id": "hakon"}, {"id": "maryam"}],
+            "action": "Maryam waits; Hakon is off-screen. After one second, Hakon enters and walks toward Maryam."}
+    assert sc.needs_end_frame(shot, names)
+    assert not sc.needs_end_frame({"characters": [{"id": "maryam"}], "action": "Maryam waits."}, names)

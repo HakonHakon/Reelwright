@@ -2448,12 +2448,69 @@ def end_frame_shot(sh, b) -> dict:
     last = {k: v for k, v in sh.items() if k not in ("first_frame", "end_frame", "image_prompt_override")}
     last["action"] = (moment + " This is the final moment of the shot; whoever turned toward the camera now faces "
                       "it, face fully visible.")
+    names = {cid: c.get("name") or cid for cid, c in (b.get("characters") or {}).items()}
+    later = shot_craft.entering(sh, names)
+    if later:
+        # Someone walked in: the end frame shows them inside the room with the others. The shot's frame notes
+        # describe the empty first frame ("the doorway is empty"), so they are left out here.
+        who = " and ".join(names.get(c) or c for c in later)
+        moment = re.sub(r"^(?:after|at|around|about)\s+[^,]{1,30}?(?:s|secs?|seconds?)\s*,\s*", "", moment, flags=re.I)
+        last["action"] = (f"{moment} {who} has walked in and now stands inside the room, close to the others, body "
+                          "and face turned three-quarters toward the camera, face fully visible. This is the final "
+                          "moment of the shot.")
+        last["image_prompt_extra"] = ""
+        last["characters"] = [{k: v for k, v in ch.items() if k != "enters_at"} for ch in last.get("characters") or []]
     return last
 
 
+def _end_frame_cloud(job, s, c, sid, eid, sh, last, b, src, count):
+    """End frame with the shot's own cloud image model (e.g. Agnes): the cast's photos for faces and the approved
+    first frame as the room, so the kitchen, light and wardrobe carry over to the last frame."""
+    shot_id = sh["id"]
+    found, _ = _cloud_refs(s, sid, last, b, max(1, cloud.max_refs(s, src) - 1), False)
+    if not found:
+        raise ValueError(f"{shot_id}: no character photo to draw the end frame from")
+    ref_files = [rel for _, rels, _ in found for rel in rels]
+    labels = [f"{ch.get('name') or ch.get('id')} character reference" for ch, rels, _ in found for _ in rels]
+    first = _selected_frame(sh)
+    room = first.get("file") if first else None
+    if room:
+        ref_files.append(room)
+        labels.append("Location reference")
+    prompt = _refs_prompt(prompts.image_prompt({**last, "_opening": True}, b,
+                                               reference_ids={ch["id"] for ch, _, _ in found}),
+                          [(ch.get("name") or ch.get("id"), len(rels), kind) for ch, rels, kind in found], bool(room))
+    seed = _seed()
+    n = min(int(count), 2)
+    job.say(f"{shot_id}: {n} end-frame candidate(s) via {src} from {len(ref_files)} reference image(s)...")
+    items = _render_images(job, s, c, src, prompt, seed, n, [], f"studio/{eid}/{shot_id}_end", ref_files=ref_files,
+                           shot_id=shot_id, sid=sid, eid=eid, aspect=b["style"].get("aspect") or "16:9",
+                           ref_labels=labels, label=src)
+    paths = _save_outputs(c, items, _ep_path(sid, eid, "frames", shot_id), "endauto")
+    cands = []
+    for p in paths:
+        check = _identity_check(p, last, b)
+        sims = list((check.get("identity_similarity") or {}).values())
+        cands.append({"file": store.rel(p), "seed": seed, "prompt": prompt, "check": check, "source": src,
+                      "score": round(min(sims) if sims else 0, 3)})
+        job.say(f"  {os.path.basename(p)}: likeness {check.get('identity_similarity')}")
+    if not cands:
+        raise ValueError(f"{shot_id}: {src} returned no image")
+    best = max(cands, key=lambda x: x["score"])
+
+    def apply(ep):
+        shot = store.find_shot(ep, shot_id)
+        shot.setdefault("end_frame_candidates", []).extend(cands)
+        shot["end_frame"] = best["file"]
+        shot["end_frame_auto"] = True
+    store.update_episode(sid, eid, apply)
+    job.say(f"{shot_id}: end frame set to {os.path.basename(best['file'])} (likeness {best['score']}).")
+    return best
+
+
 def job_end_frame(job, sid, eid, shot_id, count: int = 4):
-    """A planned last frame for a shot whose face is first seen at its end (shot_craft.needs_end_frame): local
-    Qwen 2511 candidates from the cast's photos and the location plate, the one most like the cast is set as the
+    """A planned last frame for a shot whose face is first seen at its end (shot_craft.needs_end_frame): with the
+    shot's cloud image model when it uses one (Agnes etc.), otherwise local Qwen 2511 candidates from the cast's photos and the location plate, the one most like the cast is set as the
     shot's end_frame. Free; the video model then ends on the right face instead of inventing one."""
     s, c = _ctx()
     e = store.get_episode(sid, eid)
@@ -2462,6 +2519,9 @@ def job_end_frame(job, sid, eid, shot_id, count: int = 4):
     s = {**s, "image": frame_size(s, e, b)}
     sh = store.find_shot(e, shot_id)
     last = end_frame_shot(sh, b)
+    src = prompts.frame_source(sh, b)
+    if cloud.is_image_source(src):
+        return _end_frame_cloud(job, s, c, sid, eid, sh, last, b, src, count)
     found = _qwen2511_refs(last, b, int(s["qwen_2511"].get("max_refs", 3)))
     if not found:
         raise ValueError(f"{shot_id}: no character photo to draw the end frame from")

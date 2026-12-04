@@ -228,9 +228,12 @@ TURNS_TO_CAMERA = re.compile(r"\b(?:turns?(?: around)?(?: to face| toward| towar
                              r"gives the viewer)\b", re.I)
 
 
-def needs_end_frame(shot: dict) -> bool:
-    """A face that is first seen at the end: the shot opens with someone's back to the camera and later turns to it.
-    Without an end frame the video model invents that face."""
+def needs_end_frame(shot: dict, names: dict[str, str] | None = None) -> bool:
+    """A face that is first seen at the end: the shot opens with someone's back to the camera and later turns to it,
+    or someone walks in after the first frame (Pink Kitchen S01_SH03: vivix invented a different, muscular Hakon who
+    looked like him 0.18). Without an end frame the video model invents that face."""
+    if entering(shot, names or {}):
+        return True
     action = str(shot.get("action") or "")
     plan = shot.get("first_frame") or {}
     opening_back = BACK_TO_CAMERA.search(action) or any(

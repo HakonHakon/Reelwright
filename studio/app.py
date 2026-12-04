@@ -2728,14 +2728,15 @@ def _advance_movie_workflow(sid: str, eid: str) -> dict | None:
                          {"id": "keep_long_take", "label": "Keep one long take"}],
                         kind="split_advice", payload={"shot_id": shot_id})
                     return movie_director.refresh(sid, eid)
-            if (shot_craft.needs_end_frame(take_shot) and not take_shot.get("end_frame") and not items
+            names_ = {cid: c.get("name") or cid for cid, c in (store.bible(sid).get("characters") or {}).items()}
+            if (shot_craft.needs_end_frame(take_shot, names_) and not take_shot.get("end_frame") and not items
                     and not take_shot.get("end_frame_tried") and _engine_takes_end_frame(take_shot, store.bible(sid))):
                 # A face first seen at the end of the shot: draw that last frame from the cast's photos (local,
                 # free) so the video ends on the right face instead of inventing one.
                 store.update_episode(sid, eid, lambda ep: store.find_shot(ep, shot_id).update(end_frame_tried=True))
                 job = _submit("frames", f"End frame {shot_id}", jobs.job_end_frame, sid=sid, eid=eid, shot_id=shot_id)
                 movie_director.chat_event(sid, eid,
-                    f"{shot_id} shows a face only at its end, so I’m drawing its last frame from the cast’s photos "
+                    f"{shot_id} shows a face only after its first frame, so I’m drawing its last frame from the cast’s photos "
                     "first (local, free); the take will end on it.", event_id=f"end-frame-{shot_id}")
                 return movie_director.refresh(sid, eid)
             request_body = {"shot_ids": [shot_id], "takes": 1, "force": True}

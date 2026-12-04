@@ -48,7 +48,8 @@ SCHEMA = {
             "field": {"type": "string", "description": "the field to change for edit_* actions; for an outfit: "
                       "'outfit:<outfit key>'; empty otherwise"},
             "value": {"type": "string", "description": "the new value as text (numbers as text; characters as "
-                      "comma-separated character ids); for replan_scene the director's note for the new shots"},
+                      "comma-separated character ids, 'id@seconds' for one who walks in during the shot, e.g. "
+                      "'maryam,hakon@1'); for replan_scene the director's note for the new shots"},
             "reason": {"type": "string", "description": "one short sentence the user sees"},
         }, "required": ["type", "target", "field", "value", "reason"]}},
     },
@@ -122,7 +123,9 @@ def system_prompt(autopilot: bool = False) -> str:
         "- When you write a shot's action: name only people who are in that shot's characters (the frame is drawn "
         "from the text, so a named listener outside the frame gets drawn into it; write 'looks at a point just off "
         "frame left' instead), never quote the spoken line (it gets drawn as a caption; lines live in dialogue), and "
-        "describe the shot's first instant as its pose (asleep before he wakes). Field light sets the shot's light "
+        "describe the shot's first instant as its pose (asleep before he wakes). Someone who walks into the shot "
+        "is not in its first frame: set the shot's characters with 'id@seconds' (e.g. 'maryam,hakon@1'); the first "
+        "frame is then drawn without them and the video brings them in at that second. Field light sets the shot's light "
         "and mood in words (e.g. 'golden-hour sunset glow' vs 'cool blue twilight') when scenes share a location "
         "time but must look different.\n"
         "- Keep hard moments non-graphic (shadows, sound, reactions).\n"
@@ -188,7 +191,8 @@ def context(sid: str, eid: str) -> str:
         flags = sorted({f for t in takes.get("items") or [] for f in t.get("flags") or []})
         sig = store.bible_signature(b, sh)
         return {"id": sh["id"], "scene": sh.get("scene_id"), "framing": sh.get("framing"), "camera": sh.get("camera"),
-                "characters": [c.get("id") for c in sh.get("characters") or []], "location": sh.get("location_id"),
+                "characters": [c.get("id") + (f"@{c['enters_at']:g}" if c.get("enters_at") is not None else "")
+                               for c in sh.get("characters") or []], "location": sh.get("location_id"),
                 "expressions": {c.get("id"): f"{c['expression']}:{c.get('expression_strength') or 'clear'}"
                                 for c in sh.get("characters") or [] if c.get("expression")},
                 "time": sh.get("time_of_day"), "light": sh.get("light") or "", "seconds": sh.get("duration_s"), "action": (sh.get("action") or "")[:400],
@@ -350,12 +354,30 @@ def _shot_value(field: str, value: str, sh: dict, b: dict):
     if field == "location_id" and v not in b["locations"]:
         raise Invalid(f"unknown location {v!r}")
     if field == "characters":
-        ids = [x.strip() for x in v.split(",") if x.strip()]
+        # "hakon@1.5" = Hakon walks into the shot at 1.5 s (not in the first frame); a plain id is there from the start
+        items = [x.strip() for x in v.split(",") if x.strip()]
+        ids, enters = [], {}
+        for item in items:
+            cid, _, at = item.partition("@")
+            cid = cid.strip()
+            ids.append(cid)
+            if at.strip():
+                try:
+                    enters[cid] = max(0.0, float(at.strip().rstrip("s")))
+                except ValueError:
+                    raise Invalid(f"entry time for {cid} must be seconds, e.g. {cid}@1.5")
         unknown = [x for x in ids if not store.find_character(b["characters"], x)]
         if unknown:
             raise Invalid(f"unknown character {', '.join(unknown)}")
         old = {c.get("id"): c for c in sh.get("characters") or []}
-        return [old.get(cid) or {"id": cid, "position": "center", "outfit": "default"} for cid in ids]
+        cast = []
+        for cid in ids:
+            entry = {k: v_ for k, v_ in (old.get(cid) or {"id": cid, "position": "center", "outfit": "default"}).items()
+                     if k != "enters_at"}
+            if cid in enters:
+                entry["enters_at"] = enters[cid]
+            cast.append(entry)
+        return cast
     return v[:2000]
 
 

@@ -2005,8 +2005,9 @@ def _decorate(sid: str, e: dict) -> dict:
         sh["_engine"] = engine
         sh["_source"] = prompts.frame_source(sh, b) if sh.get("start_mode") == "new" else sh.get("start_mode")
         src = jobs._resolve_source(sh, b)
-        refs_2511 = jobs._qwen2511_refs(sh, b) if src == "qwen_2511" else []
-        sh["_image_prompt"] = jobs.qwen2511_prompt(sh, b, refs_2511) if refs_2511 else \
+        opening = prompts.opening_shot(sh, b)
+        refs_2511 = jobs._qwen2511_refs(opening, b) if src == "qwen_2511" else []
+        sh["_image_prompt"] = jobs.qwen2511_prompt(opening, b, refs_2511) if refs_2511 else \
             prompts.image_prompt(sh, b, composition=src == "qwen_refs")
         if openart_images.is_source(src):
             sh["_image_prompt"] = prompts.openart_mentions(sh["_image_prompt"], sh, b)
@@ -3565,6 +3566,7 @@ def _openart_frame_lines(sid: str, eid: str, body: dict) -> tuple[list[dict], in
         if not parsed:
             continue
         engine, model = openart_images.validate_source(source)
+        shot = prompts.opening_shot(shot, bible)        # who is in the first frame
         plate = jobs._location_plate(settings, bible, shot)
         ref_entries = jobs._character_refs(shot, bible)
         jobs._validate_distinct_character_refs(ref_entries)

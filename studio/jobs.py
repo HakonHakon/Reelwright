@@ -2053,7 +2053,8 @@ def job_frames(job, sid, eid, shot_ids=None, force=False, source_override="", ch
     s = settings_mod.for_episode(s, e)
     b = _episode_bible(sid, e)
     s = {**s, "image": frame_size(s, e, b)}
-    shots = [sh for sh in e["shots"] if (not shot_ids or sh["id"] in shot_ids)]
+    # Cast members who walk in during the shot are not in its first frame (no photos, LoRA, prompt or face check).
+    shots = [prompts.opening_shot(sh, b) for sh in e["shots"] if (not shot_ids or sh["id"] in shot_ids)]
     todo = []
     for sh in shots:
         if sh["frame"].get("locked") and not force:
@@ -2375,6 +2376,7 @@ def job_vision(job, sid, eid, shot_ids, comfy=None, model="", force=False):
     for sh in e["shots"]:
         if sh["id"] not in shot_ids:
             continue
+        sh = prompts.opening_shot(sh, b)        # the first frame is checked for who is in it at the start
         if sh["frame"].get("locked") and not force:
             job.say(f"{sh['id']}: the frame is locked (accepted); not re-checking it.")
             continue
@@ -2410,7 +2412,8 @@ def job_frames_lora_pass(job, sid, eid, shot_ids=None, denoise=0.5, count=2):
     b = _episode_bible(sid, e)
     s = {**s, "image": frame_size(s, e, b)}
     _gpu_prepare(job, s, c)
-    todo = [sh for sh in sorted(e["shots"], key=lambda x: x.get("order", 0)) if not shot_ids or sh["id"] in shot_ids]
+    todo = [prompts.opening_shot(sh, b) for sh in sorted(e["shots"], key=lambda x: x.get("order", 0))
+            if not shot_ids or sh["id"] in shot_ids]
     for i, sh in enumerate(todo):
         job.check()
         loras = [x for x in prompts.image_loras(sh, b, 0.85) if x.get("model_family") == "zimage"]

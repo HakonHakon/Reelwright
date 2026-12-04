@@ -243,3 +243,124 @@ def final_moment(shot: dict) -> str:
     """The last beat of the action: what the end frame shows."""
     _, found, _ = opening_and_beats(shot.get("action") or "")
     return found[-1] if found else str(shot.get("action") or "")
+
+
+# ── A character who walks in during the shot ─────────────────────────────────────────────────────────────────────
+# Pink Kitchen S01_SH03 (2026-12-04): "Hakon is off-screen ... After one second, Hakon enters through the doorway".
+# He was in the shot's cast, so the first frame was drawn with his photos, LoRA and look, and its face check
+# expected him: every candidate showed him already standing in the kitchen. A cast member who enters later is left
+# out of the first frame entirely and brought in by the video prompt at his entry second.
+
+_OFFSCREEN = (r"(?:off[- ]?screen|off[- ]?camera|out of (?:the )?(?:frame|shot|view)|not (?:yet )?(?:in|inside) (?:the )?"
+              r"(?:frame|shot)|not (?:yet )?visible|outside the (?:frame|shot)|beyond the (?:door(?:way)?|entrance))")
+_ENTERS = r"(?:enters?|walks? in(?:to)?|comes? in(?:to)?|steps? in(?:to)?|appears?|arrives?|bursts? in)"
+_NUMBERS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "half a": 0.5, "a": 1}
+
+
+def _entry_second(text: str) -> float:
+    m = re.search(r"\b(?:after|at|around|about)\s+(?:about\s+)?(\d+(?:\.\d+)?|one|two|three|four|five|half a|a)\s*"
+                  r"(?:s\b|sec\b|secs?\b|seconds?\b)", text, re.I)
+    if not m:
+        return 1.0
+    value = m.group(1).lower()
+    return float(_NUMBERS.get(value, value))
+
+
+def entering(shot: dict, names: dict[str, str]) -> dict[str, float]:
+    """{character id: second it enters} for cast members not in the first frame. Set explicitly on the cast entry
+    ("enters_at": seconds), or read from the action ("X is off-screen ... X enters after one second")."""
+    out = {}
+    action = str(shot.get("action") or "")
+    for ch in shot.get("characters") or []:
+        cid = str(ch.get("id") or "")
+        if not cid:
+            continue
+        if ch.get("enters_at") is not None:
+            try:
+                out[cid] = max(0.0, float(ch["enters_at"]))
+            except (TypeError, ValueError):
+                out[cid] = 1.0
+            continue
+        name = re.escape(names.get(cid) or cid)
+        if (re.search(rf"\b{name}\b[^.;]{{0,80}}{_OFFSCREEN}", action, re.I)
+                and re.search(rf"\b{name}\b[^.;]{{0,40}}\b{_ENTERS}\b", action, re.I)):
+            enter = re.search(rf"[^.;]*\b{name}\b[^.;]{{0,40}}\b{_ENTERS}\b[^.;]*", action, re.I)
+            out[cid] = _entry_second(enter.group(0) if enter else action)
+    return out
+
+
+_PRONOUN = re.compile(r"\b(?:he|his|him|she|her|hers|they|their|them)\b", re.I)
+
+
+def _drop_mentions(text: str, names: list[str]) -> str:
+    """Remove the sentences and clauses that mention anyone in `names` (and a following "He/She appears ..." line)."""
+    if not text or not names:
+        return text
+    who = re.compile(r"\b(?:" + "|".join(re.escape(n) for n in names) + r")\b", re.I)
+    kept, dropped_last = [], False
+    for sentence in re.split(r"(?<=[.!?])\s+", str(text).strip()):
+        clauses = [c for c in re.split(r"\s*;\s*", sentence) if c.strip()]
+        keep, gone = [], False
+        for clause in clauses:
+            # after a dropped clause, "no part of his body ..." still talks about the person who is not there
+            if who.search(clause) or (gone and _PRONOUN.search(clause) and not re.match(r"^[A-Z@]", clause)):
+                gone = True
+                continue
+            keep.append(clause)
+        if (not keep or (dropped_last and re.match(rf"^(?:he|she|they)\b[^.]*\b{_ENTERS}\b", sentence, re.I))):
+            dropped_last = True
+            continue
+        dropped_last = len(keep) < len(clauses)
+        s = "; ".join(keep)
+        kept.append(s if s.endswith((".", "!", "?")) else s + ".")
+    return " ".join(kept)
+
+
+def opening_shot(shot: dict, names: dict[str, str]) -> dict:
+    """The shot as its first frame sees it: cast members who enter later are not in it (no prompt text, photos,
+    LoRA or face check), and the action and frame notes no longer mention them. Unchanged when nobody enters."""
+    if shot.get("_opening"):
+        return shot
+    later = entering(shot, names)
+    if not later:
+        return shot
+    out = dict(shot)
+    out["characters"] = [ch for ch in shot.get("characters") or [] if str(ch.get("id") or "") not in later]
+    mentioned = [n for cid in later for n in {cid, names.get(cid) or cid}]
+    out["action"] = _drop_mentions(shot.get("action") or "", mentioned) or shot.get("action") or ""
+    out["image_prompt_extra"] = _drop_mentions(shot.get("image_prompt_extra") or "", mentioned)
+    out["_opening"] = True
+    out["_entering"] = later
+    return out
+
+
+def entrance_lines(shot: dict, names: dict[str, str]) -> list[str]:
+    """Video-prompt lines for cast members who walk in during the shot."""
+    return [f"{names.get(cid) or cid} is not in the frame at the start: the opening shows only who the first frame "
+            f"shows, and {names.get(cid) or cid} walks into the frame at about {sec:g} s, then continues the action."
+            for cid, sec in sorted(entering(shot, names).items(), key=lambda kv: kv[1])]
+
+
+def entrance_action(shot: dict, names: dict[str, str], seconds: float) -> str:
+    """Timed action for a shot someone walks into: the opening (without them) until their entry second, then their
+    entrance. Empty when nobody enters. Even splits put "after one second, he enters" at 4.5 s of an 8 s shot."""
+    later = entering(shot, names)
+    if not later:
+        return ""
+    action = str(shot.get("action") or "")
+    who = re.compile(r"\b(?:" + "|".join(re.escape(names.get(c) or c) for c in later) + r")\b", re.I)
+    opening = _drop_mentions(action, [n for c in later for n in {c, names.get(c) or c}])
+    rest = []
+    for sentence in re.split(r"(?<=[.!?])\s+", action.strip()):
+        for clause in re.split(r"\s*;\s*", sentence):
+            if who.search(clause) and not re.search(_OFFSCREEN, clause, re.I):
+                clause = re.sub(r"^(?:after|at|around|about)\s+[^,]{1,30}?(?:s|secs?|seconds?)\s*,\s*", "", clause.strip(),
+                                flags=re.I)
+                rest.append(clause[0].upper() + clause[1:] if clause else clause)
+    first = min(later.values())
+    end = float(seconds or 0)
+    lines = [f"0–{_fmt(first)} s: {opening} " + " ".join(f"{names.get(c) or c} is not in the frame yet."
+                                                        for c in later)]
+    lines.append(f"{_fmt(first)}–{_fmt(end) if end > first else 'end'} s: "
+                 + " ".join(c if c.endswith((".", "!", "?")) else c + "." for c in rest if c))
+    return "\n".join(lines)

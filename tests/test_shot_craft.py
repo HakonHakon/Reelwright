@@ -95,3 +95,24 @@ def test_a_reference_beat_sheet_becomes_a_timed_prompt():
     text = video_brief.beats_prompt(sheet, 15)
     assert "One continuous 15-second shot" in text and "no object is ever duplicated" in text
     assert "0–6 s: She vacuums." in text and "6–15 s: He takes over." in text
+
+
+def test_character_who_walks_in_is_not_in_the_first_frame():
+    names = {"hakon": "Hakon", "maryam": "Maryam"}
+    shot = {"characters": [{"id": "hakon"}, {"id": "maryam"}], "duration_s": 8,
+            "action": "Maryam stands alone in the kitchen holding her mug, visibly shocked; Hakon is off-screen beyond "
+                      "the entrance for the first second. After one second, Hakon enters through the doorway and "
+                      "walks toward Maryam.",
+            "image_prompt_extra": "Maryam alone. The doorway is empty. Hakon is entirely off-screen; no part of his "
+                                  "body is visible. He appears only in the video."}
+    assert sc.entering(shot, names) == {"hakon": 1.0}
+    opening = sc.opening_shot(shot, names)
+    assert [c["id"] for c in opening["characters"]] == ["maryam"]
+    assert "Hakon" not in opening["action"] and "his" not in opening["image_prompt_extra"]
+    assert "doorway is empty" in opening["image_prompt_extra"]
+    timed = sc.entrance_action(shot, names, 8)
+    assert timed.startswith("0–1 s: Maryam") and "1–8 s: Hakon enters through the doorway" in timed
+    # explicit entry time on the cast entry; nobody entering leaves the shot untouched
+    assert sc.entering({"characters": [{"id": "hakon", "enters_at": 2.5}]}, names) == {"hakon": 2.5}
+    plain = {"characters": [{"id": "hakon"}], "action": "Hakon walks to the window."}
+    assert sc.opening_shot(plain, names) is plain

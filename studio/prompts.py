@@ -535,9 +535,21 @@ def shot_light(shot: dict) -> str:
     return "" if not light or light.lower() == tod.lower() else light
 
 
+def opening_shot(shot: dict, bible: dict) -> dict:
+    """The shot as its first frame sees it: cast members who walk in later are left out (shot_craft.opening_shot)."""
+    names = {cid: c.get("name") or cid for cid, c in (bible.get("characters") or {}).items()}
+    return shot_craft.opening_shot(shot, names)
+
+
+def entrance_lines(shot: dict, bible: dict) -> list[str]:
+    names = {cid: c.get("name") or cid for cid, c in (bible.get("characters") or {}).items()}
+    return shot_craft.entrance_lines(shot, names)
+
+
 def image_prompt(shot: dict, bible: dict, composition: bool = False,
                  reference_ids: set[str] | None = None) -> str:
     """First-frame prompt: a still moment, composition first."""
+    shot = opening_shot(shot, bible)
     reference_ids = set() if composition else set(reference_ids or ())
     empty = not characters_in(shot, bible)
     if shot.get("first_frame") is not None:
@@ -735,7 +747,11 @@ def motion_prompt(shot: dict, bible: dict, engine: str = "ltx", segment: tuple[i
     # Not for dialogue shots (their timing follows the voice) or a chained segment (it already holds its own part).
     action = shot.get("action") or ""
     if not segment and not shot.get("dialogue") and engine not in ("ltx_lipsync", "infinitetalk"):
-        action = shot_craft.timed_action(action, float(shot.get("duration_s") or 0))
+        names = {cid: c.get("name") or cid for cid, c in (bible.get("characters") or {}).items()}
+        action = (shot_craft.entrance_action(shot, names, float(shot.get("duration_s") or 0))
+                  or shot_craft.timed_action(action, float(shot.get("duration_s") or 0)))
+    if not segment or segment[0] == 0:
+        action = " ".join([action, *entrance_lines(shot, bible)]).strip()
     if engine == "wan":
         # a character's video LoRA (applied to Wan renders) answers to its trigger word, e.g. "s4m"
         # Image-to-video: the first frame already shows faces and clothes. Repeating the bible's appearance/outfit

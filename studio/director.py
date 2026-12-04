@@ -108,7 +108,7 @@ def system_prompt(autopilot: bool = False) -> str:
         "- Character library (character_library in PROJECT): actors kept across projects. A trained actor has their "
         "own image/video models and keeps their face most faithfully, so cast one for a role instead of inventing a "
         "new face: add_library_character with the actor's id as target and the role's name in this film as value "
-        "(e.g. 'Mother'). The role's name, outfits ('outfit:<key>'), default_outfit and acting_notes are this film's "
+        "(e.g. 'Mother'); to have the actor play an existing character of this film, put that character's id in field. The role's name, outfits ('outfit:<key>'), default_outfit and acting_notes are this film's "
         "and editable with edit_character; the actor's face (photos, trigger words, models, appearance) is fixed.\n"
         "- Motion library (motion_library in PROJECT): reusable movement clips (walks, talking gestures, sitting, turns, "
         "waves, dances...). Set a shot's motion_preset to a clip id when the shot's body movement should follow it; "
@@ -572,7 +572,7 @@ def apply(sid: str, eid: str, proposal_id: str, submit_replan=None) -> dict:
         else:
             store.save_character(sid, {**c, **_character_change(c, field, value), "draft": False}, bump=True)
     elif kind == "add_library_character":
-        result["character"] = character_library.add_to_project(sid, target, value)["id"]
+        result["character"] = character_library.add_to_project(sid, target, value, field)["id"]
     elif kind == "edit_location":
         loc = store.get_location(sid, target)
         store.save_location(sid, {**loc, field: value.strip(), "draft": False}, bump=True)

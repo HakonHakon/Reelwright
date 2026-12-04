@@ -2245,6 +2245,9 @@ def job_frames(job, sid, eid, shot_ids=None, force=False, source_override="", ch
         else:
             prompt = prompts.image_prompt(sh, b)
             loras = prompts.image_loras(sh, b, float(s["flux"]["second_lora_scale"])) if src == "flux_lora" else []
+            if src == "zimage":
+                # Z-Image draws its cast's Z-Image LoRAs too (library actors), not only when the source is "auto"
+                loras = [x for x in prompts.image_loras(sh, b, 1.0) if x.get("model_family") == "zimage"]
             seed = _seed()
             plate, init_name, denoise = _location_plate(s, b, sh), None, 1.0
             ref_files = []
@@ -2395,6 +2398,43 @@ def job_vision(job, sid, eid, shot_ids, comfy=None, model="", force=False):
     picked = auto_select_frames(sid, eid, shot_ids)
     llm.unload(s["ollama_host"], [llm.ollama_model(s, "vision")])
     job.say(f"Vision check done. {picked} shots got their best checked frame selected (nobody looking into the lens).")
+
+
+def job_frames_lora_pass(job, sid, eid, shot_ids=None, denoise=0.5, count=2):
+    """Redraw each shot's selected frame with its cast's Z-Image character LoRAs (library actors): the frame is the
+    starting image, so its staging, costumes and room stay, and the faces move to the trained identities. Added as
+    new candidates; the original stays selected until one is picked."""
+    s, c = _ctx()
+    e = store.get_episode(sid, eid)
+    s = settings_mod.for_episode(s, e)
+    b = _episode_bible(sid, e)
+    s = {**s, "image": frame_size(s, e, b)}
+    _gpu_prepare(job, s, c)
+    todo = [sh for sh in sorted(e["shots"], key=lambda x: x.get("order", 0)) if not shot_ids or sh["id"] in shot_ids]
+    for i, sh in enumerate(todo):
+        job.check()
+        loras = [x for x in prompts.image_loras(sh, b, 0.85) if x.get("model_family") == "zimage"]
+        sel = sh["frame"].get("selected")
+        if not loras or sel is None:
+            job.say(f"{sh['id']}: {'no selected frame' if loras else 'no cast member with a Z-Image LoRA'}; skipped")
+            continue
+        first = store.abs_media(sh["frame"]["candidates"][sel]["file"])
+        init = c.upload(first, f"studio_{eid}_{sh['id']}_lorapass.png")
+        prompt = prompts.image_prompt(sh, b)
+        seed = _seed()
+        job.say(f"{sh['id']}: {count} redraw(s) of the chosen frame with "
+                f"{', '.join(x['name'].split('/')[-1] for x in loras)} (denoise {denoise})...")
+        wf = workflows.zimage_image(s, prompt, seed, s["image"]["width"], s["image"]["height"], count,
+                                    f"studio/{eid}/{sh['id']}", init_image=init, denoise=float(denoise), loras=loras)
+        items = c.run(wf, cancel=lambda: job.cancel_flag)["images"]
+        paths = _save_outputs(c, items, _ep_path(sid, eid, "frames", sh["id"]), "lora")
+        cands = [{"file": store.rel(p), "source": "lora_pass", "seed": seed, "from": store.rel(first), "loras": loras,
+                  "denoise": denoise, "prompt": prompt, "check": _identity_check(p, sh, b)} for p in paths]
+        for cand in cands:
+            job.say(f"  {os.path.basename(cand['file'])}: likeness {(cand['check'] or {}).get('identity_similarity')}")
+        store.update_episode(sid, eid, lambda ep, sid_=sh["id"], cs=cands: store.find_shot(ep, sid_)["frame"]["candidates"].extend(cs))
+        job.progress = [i + 1, len(todo)]
+    c.free()
 
 
 def end_frame_shot(sh, b) -> dict:

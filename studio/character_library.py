@@ -197,12 +197,23 @@ def _project_copy(entry: dict, sid: str, cid: str, current: dict | None, role: s
     return c
 
 
-def add_to_project(sid: str, lid: str, role: str = "") -> dict:
+def add_to_project(sid: str, lid: str, role: str = "", character_id: str = "") -> dict:
     """Cast a library actor in a project, as `role` (the character's name in this film; the actor's name when
     empty). A trained actor's face is locked. Without a new role name, casting the same actor again refreshes the
-    existing copy; with one, the actor plays another part."""
+    existing copy; with one, the actor plays another part. `character_id`: an existing project character the actor
+    now plays (its id, shots and costumes stay; its face becomes the actor's)."""
     entry = get(lid) or _not_found(lid)
     role = str(role or "").strip()
+    if character_id:
+        current = store.get_character(sid, character_id)
+        if not current:
+            raise LibraryError(f"No character {character_id!r} in this project.")
+        c = _project_copy(entry, sid, character_id, current)
+        if role:
+            c["name"] = role
+        c = store.save_character(sid, c, bump=True)
+        store.relink_characters(sid)
+        return c
     existing = next((c for c in store.list_characters(sid) if (c.get("library") or {}).get("id") == lid
                      and (not role or c.get("name") == role)), None)
     if existing:

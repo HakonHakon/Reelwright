@@ -1122,7 +1122,7 @@ def char_from_library(sid: str, body: dict = Body(...)):
         entry = character_library.get(lid) or _404("library character")
         if entry.get("missing") and "appearance" in entry["missing"]:
             _library_fill(lid)
-        return character_library.add_to_project(sid, lid, str(body.get("role") or ""))
+        return character_library.add_to_project(sid, lid, str(body.get("role") or ""), str(body.get("character_id") or ""))
     except character_library.LibraryError as exc:
         _library_error(exc)
 
@@ -3857,6 +3857,15 @@ async def shot_beats_from_video(sid: str, eid: str, shot_id: str, file: UploadFi
             raise HTTPException(400, "Upload the reference video for this shot.")
     return _submit("assistant", f"Beats from video {shot_id}", jobs.job_beats_from_video, sid=sid, eid=eid,
                    shot_id=shot_id, video=video, model_ref=model_ref)
+
+
+@app.post("/api/s/{sid}/e/{eid}/frames/lora_pass")
+def frames_lora_pass(sid: str, eid: str, body: dict = Body(default={})):
+    """Redraw the chosen frames with the cast's Z-Image character LoRAs, keeping staging and costumes (local)."""
+    _ep(sid, eid)
+    return _submit("frames", f"Frames with character models {eid}", jobs.job_frames_lora_pass, sid=sid, eid=eid,
+                   shot_ids=body.get("shot_ids") or None, denoise=float(body.get("denoise") or 0.5),
+                   count=int(body.get("count") or 2))
 
 
 @app.post("/api/s/{sid}/e/{eid}/shots/{shot_id}/end_frame_auto")

@@ -118,3 +118,14 @@ def test_a_shot_with_a_trained_character_draws_on_z_image_with_her_trigger(world
     assert prompts.image_loras(sh, b, 1.0) == [{"name": "character_library/m.safetensors", "strength": 1.0,
                                                 "model_family": "zimage"}]
     assert "hknbln woman" in prompts.image_prompt(sh, b)
+
+
+def test_an_existing_character_can_be_played_by_a_library_actor(world):
+    sid, eid, entry, client = world
+    own = store.new_character("Mo", appearance="someone"); own["outfits"] = {"default": "pink leggings"}
+    store.save_character(sid, own, bump=False)
+    c = client.post(f"/api/s/{sid}/characters/from_library",
+                    json={"library_id": "maryam", "role": "Mo", "character_id": "mo"}).json()
+    assert c["id"] == "mo" and c["name"] == "Mo" and c["trigger"] == "hknbln woman"
+    assert c["library"]["id"] == "maryam" and c["locked"] and c["outfits"]["default"] == "pink leggings"
+    assert c["appearance"] == entry["appearance"]                       # the face is the actor's now

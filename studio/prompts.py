@@ -284,6 +284,7 @@ def still_performance_instruction(shot: dict) -> str:
         if APART.search(action):
             # "Lilith looks at the lake; Adam stands several paces behind her": turning their bodies toward each
             # other contradicts the staging, and every frame came back as a face-to-face two-shot.
+            base = base.replace("toward the scene partner, prop", "toward the prop")   # they do not look at each other
             base += (" Keep every named character separately visible and unoccluded within the requested framing, "
                      "each in their own stated place, pose and direction; they are apart, not facing each other.")
         else:
@@ -303,7 +304,7 @@ def still_performance_instruction(shot: dict) -> str:
 BEHIND = re.compile(r"\b(?:(?:stops?|stands?|appears?|looms?|waits?|is)\s+(?:close |right |directly |just )?behind|"
                     r"(?:close|right|directly|just) behind (?:her|him|them|@?[A-Z][\w-]*)|"
                     r"(?:with )?(?:her|his|their) back (?:is )?(?:to|toward) (?:him|her|them))\b", re.I)
-APART = re.compile(r"\b(?:behind (?:her|him|them)|several paces|paces (?:behind|away)|far apart|apart from|"
+APART = re.compile(r"\b(?:(?:does not|doesn['’]t|never|without) (?:turn(?:ing)?|look(?:ing)?) (?:to|toward|towards|at) (?:him|her|them)|behind (?:her|him|them)|several paces|paces (?:behind|away)|far apart|apart from|"
                    r"(?:with|has) (?:her|his|their) back to|faces? away|turned away|walks? away|"
                    r"looks? (?:out )?(?:at|across|over|toward) the (?:water|lake|sea|river|horizon|sky|stream))\b", re.I)
 

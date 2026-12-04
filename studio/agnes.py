@@ -113,7 +113,20 @@ def _error(response) -> AgnesError:
     return AgnesError(f"Agnes AI HTTP {response.status_code}" + (f": {_scrub(detail)}" if detail else "") + hint)
 
 
-def _request(method, url, key, retries=(10, 30, 60), timeout=120, **kwargs):
+def _pause(job, seconds, why):
+    """Wait between retries; with a job, say so in its log and stop at once when it is cancelled (a full Agnes queue
+    can mean ~40 minutes of retries, which looked like a silent, uncancellable hang)."""
+    if job is None:
+        time.sleep(seconds)
+        return
+    job.say(f"Agnes: {why}; retrying in {seconds} s (cancel to stop waiting)")
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        job.check()
+        time.sleep(min(1.0, end - time.monotonic()) if end > time.monotonic() else 0)
+
+
+def _request(method, url, key, retries=(10, 30, 60), timeout=120, job=None, **kwargs):
     """One call with backoff on 429/5xx (the docs ask for it); other errors are raised at once."""
     for wait in (*retries, None):
         try:
@@ -121,7 +134,7 @@ def _request(method, url, key, retries=(10, 30, 60), timeout=120, **kwargs):
         except requests.RequestException as exc:
             if wait is None:
                 raise AgnesError(f"Agnes AI is unreachable: {type(exc).__name__}") from None
-            time.sleep(wait)
+            _pause(job, wait, f"unreachable ({type(exc).__name__})")
             continue
         if r.ok:
             try:
@@ -130,7 +143,7 @@ def _request(method, url, key, retries=(10, 30, 60), timeout=120, **kwargs):
                 raise AgnesError("Agnes AI returned a reply that is not JSON") from None
         if r.status_code not in (429, 500, 502, 503, 504, 520, 522, 524) or wait is None:
             raise _error(r)
-        time.sleep(wait)
+        _pause(job, wait, f"busy (HTTP {r.status_code}{', video queue full' if r.status_code == 503 else ''})")
 
 
 def data_uri(path: str, max_side: int = 2048, quality: int = 92) -> str:
@@ -251,7 +264,8 @@ def generate_video(job, s: dict, first: str, prompt: str, seconds: float, out_di
         job.check()
         body = video_body(model, prompt, seconds, aspect, cfg.get("size", "720P"), first, last)
         try:
-            data = _request("POST", BASE_URL + "/videos", key, retries=(15, 30, 60, 120, 180) + (300,) * 7, timeout=180, json=body)
+            data = _request("POST", BASE_URL + "/videos", key, retries=(15, 30, 60, 120, 180) + (300,) * 7, timeout=180,
+                            job=job, json=body)
         except AgnesError as exc:
             # The video docs only show https frame URLs; the image API takes data URIs. Say so plainly if the video
             # gateway refuses an inline frame, rather than a bare HTTP 400.

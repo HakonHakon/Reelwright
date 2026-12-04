@@ -2086,6 +2086,8 @@ def _movie_ask_paid(sid: str, eid: str, kind: str, body: dict, quote: dict) -> d
     label = "images" if kind == "frame_quote" else "videos"
     question = (f"The next {label[:-1]} uses a paid OpenArt model. Approve {credits:,} estimated credits "
                 f"for {details or 'this shot'}? No generation starts until you choose.")
+    if quote.get("warnings"):
+        question += "\n\nBefore you approve:\n" + "\n".join(f"• {w}" for w in quote["warnings"])
     payload = {**body, "quote_id": quote.get("quote_id")}
     return movie_director.ask(sid, eid, question,
         [{"id": "approve_quote", "label": f"Approve {credits:,} credits", "description": "Start this quoted shot."},
@@ -4412,6 +4414,14 @@ def _prompt_warnings(sid: str, eid: str, shot_ids: list[str]) -> list[str]:
         for issue in shot_craft.lint(_motion_preview(sh, b, s, engine), sh, b):
             if not issue["fixed"]:
                 out.append(f"{shot_id}: {issue['text']}")
+        names = {cid: c.get("name") or cid for cid, c in (b.get("characters") or {}).items()}
+        if (sh.get("end_frame") or shot_craft.needs_end_frame(sh, names)) and not _engine_takes_end_frame(sh, b):
+            # Pink Kitchen S01_SH03: the end frame with Hakon's face was set, but the OpenArt CLI cannot send one,
+            # so vivix invented him again and 25 credits went on a take that could not work.
+            out.append(f"{shot_id}: {'its end frame will NOT be used' if sh.get('end_frame') else 'it needs an end frame, which'}"
+                       f" — {engine}{' ' + sh['video_model'] if sh.get('video_model') else ''} cannot take one, so a face "
+                       "first seen after the first frame will be invented. Use OpenArt MCP (vivix-w1 takes an end frame) "
+                       "or local LTX.")
     return out
 
 

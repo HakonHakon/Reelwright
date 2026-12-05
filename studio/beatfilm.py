@@ -49,6 +49,25 @@ def cfg(s: dict) -> dict:
             "image_engine": "agnes", "agnes_model": "", **(s.get("film") or {})}
 
 
+# The picture models a project can choose on its Style & props page (style["film_images"]).
+FILM_IMAGE_CHOICES = {
+    "agnes:agnes-image-2.5-flash": "Agnes Image 2.5 Flash (cloud, free on the trial)",
+    "agnes:agnes-image-2.1-flash": "Agnes Image 2.1 Flash (cloud, free on the trial)",
+    "agnes:agnes-image-2.0-flash": "Agnes Image 2.0 Flash (cloud, free on the trial)",
+    "local": "This PC: Z-Image for sets, Qwen Image Edit 2511 for beats",
+}
+DEFAULT_FILM_IMAGES = "agnes:agnes-image-2.5-flash"
+
+
+def with_project_images(s: dict, style: dict) -> dict:
+    """Settings for one project: its chosen picture model (style film_images) decides the image engine."""
+    choice = (style or {}).get("film_images") or DEFAULT_FILM_IMAGES
+    if choice not in FILM_IMAGE_CHOICES:
+        choice = DEFAULT_FILM_IMAGES
+    engine, _, model = choice.partition(":")
+    return {**s, "film": {**(s.get("film") or {}), "image_engine": engine, "agnes_model": model}}
+
+
 def image_engine(s: dict) -> str:
     """"agnes" (Agnes AI Flash images: free on the trial, reference pictures in) when a key is saved, else "local"
     (Z-Image for sets, Qwen 2511 for edits)."""
@@ -669,6 +688,7 @@ class _Ctx:
         self.s = settings_mod.load()
         self.bible = store.bible(sid)
         self.style = self.bible.get("style") or {}
+        self.s = with_project_images(self.s, self.style)
         self.size = sizes(self.style.get("aspect") or "9:16")
         self.chars = dict(self.bible.get("characters") or {})
         self.names = {k: v.get("name") or k for k, v in self.chars.items()}

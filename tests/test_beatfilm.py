@@ -300,3 +300,14 @@ def test_retries_repair_the_closest_picture(project, engines):
     b3 = [c for c in calls["edit"] if c["stem"].startswith("SC1_B3")]
     assert len(b3) == 2 and "_r0_" in b3[1]["images"][0] and b3[1]["prompt"].startswith("Edit image 1. Fix only")
     assert "make this true: Are Maryam's eyes looking at Hakon" in b3[1]["prompt"]
+
+
+def test_project_style_picks_the_picture_model(project):
+    sid, _ = project
+    client = TestClient(app)
+    assert client.put(f"/api/s/{sid}/style", json={"film_images": "nope"}).status_code == 400
+    assert client.put(f"/api/s/{sid}/style", json={"film_images": "local"}).status_code == 200
+    s = beatfilm.with_project_images({}, store.get_style(sid))
+    assert s["film"]["image_engine"] == "local" and beatfilm.image_engine(s) == "local"
+    s = beatfilm.with_project_images({}, {"film_images": "agnes:agnes-image-2.1-flash"})
+    assert s["film"]["agnes_model"] == "agnes-image-2.1-flash"

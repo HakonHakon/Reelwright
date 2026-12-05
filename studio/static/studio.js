@@ -1149,6 +1149,12 @@ async function viewLocation(view, sid, lid) {
 }
 
 // ── style & props ───────────────────────────────────────────────────────
+// Picture models for the Film tab (studio/beatfilm.py FILM_IMAGE_CHOICES).
+const FILM_IMAGE_CHOICES = [
+  ["agnes:agnes-image-2.5-flash", "Agnes Image 2.5 Flash · cloud, free on the trial"],
+  ["agnes:agnes-image-2.1-flash", "Agnes Image 2.1 Flash · cloud, free on the trial"],
+  ["agnes:agnes-image-2.0-flash", "Agnes Image 2.0 Flash · cloud, free on the trial"],
+  ["local", "This PC · Z-Image for sets, Qwen Image Edit 2511 for beats"]];
 async function viewStyle(view, sid) {
   const d = await getSeries(sid);
   const st = d.bible.style;
@@ -1161,13 +1167,15 @@ async function viewStyle(view, sid) {
       <div class="full"><label>Negative prompt (images)</label><input id="f-neg" value="${esc(st.negative)}"></div>
       <div><label>Default first-frame source</label>${sourceSelect("f-src", st.default_frame_source, false)}</div>
       <div><label>Default video engine</label><select id="f-eng">${engineOptions(st.default_engine)}</select></div>
+      <div class="full"><label for="f-film-img">Film tab pictures (sets, costumes and beat keyframes)</label><select id="f-film-img">${FILM_IMAGE_CHOICES.map(([v, l]) => `<option value="${v}" ${v === (st.film_images || FILM_IMAGE_CHOICES[0][0]) ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>
+        <div class="muted small">Every picture is still checked the same way; if Agnes is busy or has no key, pictures are drawn on this PC instead.</div></div>
       <div class="full"><label>Music policy (notes)</label><input id="f-music" value="${esc(st.music_policy)}"></div>
       <div class="full"><label>Props - one per line, "id: description"</label><textarea id="f-props">${esc((d.bible.props || []).map((p) => `${p.id}: ${p.description}`).join("\n"))}</textarea></div>
       <div class="full row save-bar"><button class="primary" id="save">Save style</button></div>
     </div>
     <p class="muted small">Shots without any LoRA character use Z-Image automatically when the default is Flux + LoRA.</p>`;
   $("#save").onclick = async () => {
-    await PUT(`/api/s/${sid}/style`, { look: $("#f-look").value, grade: $("#f-grade").value, negative: $("#f-neg").value, default_frame_source: $("#f-src").value, default_engine: $("#f-eng").value, music_policy: $("#f-music").value });
+    await PUT(`/api/s/${sid}/style`, { look: $("#f-look").value, grade: $("#f-grade").value, negative: $("#f-neg").value, default_frame_source: $("#f-src").value, default_engine: $("#f-eng").value, music_policy: $("#f-music").value, film_images: $("#f-film-img").value });
     await PUT(`/api/s/${sid}/props`, Object.entries(textToKv($("#f-props").value)).map(([id, description]) => ({ id, description })));
     toast("Saved."); route();
   };

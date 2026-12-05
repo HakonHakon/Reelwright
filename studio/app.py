@@ -1011,6 +1011,8 @@ def series_get(sid: str):
 
 @app.put("/api/s/{sid}/style")
 def style_put(sid: str, body: dict = Body(...)):
+    if "film_images" in body and body["film_images"] not in beatfilm.FILM_IMAGE_CHOICES:
+        raise HTTPException(400, "Unknown picture model for the Film tab")
     try:
         providers.validate_model(body.get("default_engine") or store.get_style(sid)["default_engine"])
     except ValueError as exc:

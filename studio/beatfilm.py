@@ -456,9 +456,23 @@ Rules:
 Answer with JSON only."""
 
 
-def plan(s: dict, brief: str, cast: list[dict], style: dict, aspect: str) -> dict:
-    """Ask the planner model for scenes and beats. `cast` items: {id, name, appearance}."""
-    who = "\n".join(f"- id `{c['id']}`: {c['name']}: {c.get('appearance') or ''}" for c in cast) or "- (no saved cast)"
+def costume_bank(film: dict | None) -> dict:
+    """{cid: {wardrobe, file}}: the checked costume pictures this film already has (kept when beats are re-planned)."""
+    bank = dict((film or {}).get("costumes") or {})
+    for sc in (film or {}).get("scenes") or []:
+        for c in sc.get("cast") or []:
+            if c.get("costume"):
+                bank[c["id"]] = {"wardrobe": c.get("wardrobe") or "", "file": c["costume"]}
+    return bank
+
+
+def plan(s: dict, brief: str, cast: list[dict], style: dict, aspect: str, costumes: dict | None = None) -> dict:
+    """Ask the planner model for scenes and beats. `cast` items: {id, name, appearance}. `costumes` (from
+    costume_bank) are people already dressed: their wardrobe is kept word for word and their costume picture reused."""
+    costumes = costumes or {}
+    who = "\n".join(f"- id `{c['id']}`: {c['name']}: {c.get('appearance') or ''}"
+                    + (f" ALREADY DRESSED, wardrobe exactly: {costumes[c['id']]['wardrobe']}" if c["id"] in costumes else "")
+                    for c in cast) or "- (no saved cast)"
     user = (f"Film idea:\n{brief.strip()}\n\nCast (use these ids):\n{who}\n\nPicture style: {style.get('look', '')}\n"
             f"Frame: {aspect}, static camera unless the story needs a move.")
     out = llm.chat(s, "planner", PLAN_SYSTEM, user, PLAN_SCHEMA, temperature=0.4)
@@ -472,7 +486,12 @@ def plan(s: dict, brief: str, cast: list[dict], style: dict, aspect: str) -> dic
             b["facts"] = [{**f, "looks_at": f.get("looks_at") if f.get("looks_at") in known | {"camera"} else ""}
                           for f in b.get("facts") or [] if f.get("who") in known]
         sc["positions"] = [p for p in sc.get("positions") or [] if p.get("id") in known]
-    return normalize({"brief": brief, "title": out.get("title") or "", "scenes": out.get("scenes") or []})
+    for sc in out.get("scenes") or []:
+        for c in sc.get("cast") or []:
+            if c.get("id") in costumes:
+                c["wardrobe"], c["costume"] = costumes[c["id"]]["wardrobe"], costumes[c["id"]]["file"]
+    return normalize({"brief": brief, "title": out.get("title") or "", "scenes": out.get("scenes") or [],
+                      "costumes": costumes})
 
 
 # ── engines (replaced in tests) ────────────────────────────────────────
@@ -799,6 +818,7 @@ def make_costumes(cx: _Ctx, sc: dict, force=False):
     for c in sc.get("cast") or []:
         if c.get("costume") and not force and os.path.exists(cx.abs(c["costume"])):
             continue
+        cx.film.setdefault("costumes", {})
         cid, name = c["id"], cx.names.get(c["id"], c["id"])
         refs = cx.ref_photos(cid, 2)
         if not refs:
@@ -824,6 +844,7 @@ def make_costumes(cx: _Ctx, sc: dict, force=False):
                 break
         if best:
             c["costume"] = best["file"]
+            cx.film["costumes"][cid] = {"wardrobe": c.get("wardrobe") or "", "file": best["file"]}
             cx.say(f"   {name}: {'costume ready' if best['passed'] else 'closest costume used: ' + '; '.join(best['failed'])}")
         cx.save()
 
@@ -1333,7 +1354,10 @@ def job_plan(job, sid, eid, brief=""):
     cast = [{"id": c["id"], "name": c.get("name") or c["id"], "appearance": c.get("appearance") or ""}
             for c in (b.get("characters") or {}).values()]
     job.say(f"Planning beats with {llm.describe(s, 'planner')}...")
-    film = plan(s, brief, cast, b.get("style") or {}, (b.get("style") or {}).get("aspect") or "9:16")
+    bank = costume_bank(ep.get("film"))
+    if bank:
+        job.say("Keeping the costumes already made for " + ", ".join(sorted(bank)))
+    film = plan(s, brief, cast, b.get("style") or {}, (b.get("style") or {}).get("aspect") or "9:16", costumes=bank)
 
     def apply(e):
         e["film"] = film

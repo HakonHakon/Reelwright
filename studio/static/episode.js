@@ -92,6 +92,7 @@ function directorTarget(ctx, a) {
     const beat = (ctx.e.film?.scenes || []).flatMap((sc) => sc.beats).find((b) => b.id === t);
     return { key: `beat:${t}`, label: `Beat ${t}`, sub: beat?.text, entity: beat };
   }
+  if (a.type === "plan_film") return { key: "film", label: "Film", sub: "Plan the beats from scratch and make it" };
   if (a.type === "make_film") return { key: "film", label: "Film", sub: "Everything still missing, then the cut" };
   const [kind, id] = t.split(":");
   return { key: `el:${t}`, label: (kind === "location" ? ctx.locs[id] : ctx.chars[id])?.name || id || t, sub: kind === "location" ? "Location" : "Character" };

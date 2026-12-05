@@ -356,3 +356,37 @@ def test_a_failing_beat_goes_to_the_director_then_production_stops(project, engi
     # The restaged beat is drawn from the empty set (not the previous picture).
     restaged = [c for c in calls["edit"] if c["stem"].startswith("SC1_B3_a1r0")][0]
     assert "plate" in restaged["images"][0]
+
+
+def test_replanning_keeps_the_costumes_and_the_director_can_start_the_film(project, monkeypatch):
+    from studio import director
+    sid, eid = project
+
+    def dress(ep):
+        ep["film"]["scenes"][0]["cast"][1]["costume"] = "series/x/costume_hakon.png"
+        ep["film"]["scenes"] = []                     # beats removed; the costume stays in the bank
+        ep["film"]["costumes"] = {"hakon": {"wardrobe": "pink sports bra", "file": "series/x/costume_hakon.png"}}
+    store.update_episode(sid, eid, dress)
+    seen = {}
+
+    def chat(s, role, system, user, schema, **kw):
+        seen["user"] = user
+        return {"scenes": [{"title": "K", "location": "kitchen", "blocking": "", "positions": [],
+                            "cast": [{"id": "hakon", "wardrobe": "a tuxedo"}],
+                            "beats": [{"text": "he poses", "cut": True, "framing": "wide", "present": ["hakon"],
+                                       "frame_prompt": "x", "motion": "y", "duration": 2, "facts": [], "checks": []}]}]}
+    monkeypatch.setattr(beatfilm.llm, "chat", chat)
+    monkeypatch.setattr(beatfilm.llm, "describe", lambda s, r: "test")
+    started = []
+    director.check(sid, eid, {"type": "plan_film", "target": "film", "field": "", "value": "Hakon poses."})
+
+    def store_action(ep):
+        ep.setdefault("director", {})["messages"] = [{"role": "assistant", "content": "", "actions": [
+            {"type": "plan_film", "target": "film", "field": "", "value": "Hakon poses.", "id": "p0", "status": "proposed"}]}]
+    store.update_episode(sid, eid, store_action)
+    director.apply(sid, eid, "p0", submit_film=lambda step, **p: started.append((step, p)) or "job")
+    assert started == [("make", {"brief": "Hakon poses."})]
+    beatfilm.job_plan(Job(), sid, eid, "Hakon poses.")
+    cast = store.get_episode(sid, eid)["film"]["scenes"][0]["cast"][0]
+    assert "ALREADY DRESSED, wardrobe exactly: pink sports bra" in seen["user"]
+    assert cast == {"id": "hakon", "wardrobe": "pink sports bra", "costume": "series/x/costume_hakon.png"}

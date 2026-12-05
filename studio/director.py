@@ -22,7 +22,7 @@ MAX_ACTIONS = 30
 
 ACTION_TYPES = ["edit_shot", "delete_shot", "split_shot", "replan_scene", "edit_character", "edit_location",
                 "add_library_character", "lock_element", "unlock_element", "edit_style",
-                "edit_beat", "redraw_beat", "remake_beat_video", "make_film"]
+                "edit_beat", "redraw_beat", "remake_beat_video", "make_film", "plan_film"]
 BEAT_FIELDS = ["text", "frame_prompt", "motion", "duration", "framing", "checks", "facts"]   # beat film (studio/beatfilm.py)
 SHOT_FIELDS = ["action", "camera", "framing", "duration_s", "frame_source", "engine", "video_model", "video_mode", "location_id",
                "time_of_day", "light", "characters", "image_prompt_extra", "motion_prompt_extra", "sound", "notes", "start_mode",
@@ -48,7 +48,7 @@ SCHEMA = {
             "target": {"type": "string", "description": "shot id(s) comma-separated or 'all' for edit_shot; a shot id "
                        "for delete_shot or split_shot; a scene id for replan_scene; a character or location id; "
                        "'character:<id>' or 'location:<id>' for lock/unlock; 'project' for edit_style; a beat id (e.g. "
-                       "SC1_B3) for edit_beat, redraw_beat and remake_beat_video; 'film' for make_film"},
+                       "SC1_B3) for edit_beat, redraw_beat and remake_beat_video; 'film' for make_film and plan_film"},
             "field": {"type": "string", "description": "the field to change for edit_* actions; for an outfit: "
                       "'outfit:<outfit key>'; empty otherwise"},
             "value": {"type": "string", "description": "the new value as text (numbers as text; characters as "
@@ -165,7 +165,10 @@ def system_prompt(autopilot: bool = False) -> str:
         "EYES are on whom, and what the face shows; '-' for nobody, 'camera' only for deliberate eye contact) is the "
         "most reliable fix for gaze and reactions: it creates fixed checks that judge the eyes, not the head. Field motion is the movement in the video that starts at the beat, "
         "duration its seconds (0 = no clip, at most 5). remake_beat_video remakes one beat's clip; make_film runs "
-        "everything still missing and cuts the film. These run on this PC and cost nothing.\n"
+        "everything still missing and cuts the film. plan_film (target 'film', value = the film's story in a few "
+        "sentences, or empty to use the saved brief) plans the beats from scratch and makes the whole film; costume "
+        "pictures already made are kept. Use it when the film has no beats yet or the user wants to start over. "
+        "Pictures are drawn with Agnes or this PC and the video locally; nothing costs credits.\n"
         "- Keep hard moments non-graphic (shadows, sound, reactions).\n"
         "- In feature-film movie mode, this chat is the production control surface. The server runs the next safe "
         "generation/review step automatically; do not tell the user to visit Frames or Takes for routine production. "
@@ -312,10 +315,17 @@ def context(sid: str, eid: str) -> str:
     return json.dumps(project, ensure_ascii=False)
 
 
-def _film_context(e: dict) -> list | None:
+def _film_context(e: dict) -> dict | None:
     film = e.get("film")
-    if not film or not film.get("scenes"):
+    if not film:
         return None
+    return {"brief": (film.get("brief") or "")[:3000],
+            "dressed": {cid: c.get("wardrobe") for cid, c in (film.get("costumes") or {}).items()},
+            "status": "no beats yet: use plan_film" if not film.get("scenes") else "",
+            "scenes": _film_scenes(film)}
+
+
+def _film_scenes(film: dict) -> list:
     out = []
     for sc in film["scenes"]:
         beats = []
@@ -589,8 +599,13 @@ def check(sid: str, eid: str, action: dict) -> str:
         return f"Make beat {target}'s video again"
     if kind == "make_film":
         if not (e.get("film") or {}).get("scenes"):
-            raise Invalid("this episode has no beat film yet; write the brief in the Film tab")
+            raise Invalid("this film has no beats yet; use plan_film to plan and make it")
         return "Make everything still missing in the film and cut it"
+    if kind == "plan_film":
+        brief = value.strip() or (e.get("film") or {}).get("brief") or ""
+        if not brief.strip():
+            raise Invalid("say what happens in the film (plan_film value)")
+        return "Plan the film's beats from scratch and make it: " + brief[:120]
     raise Invalid(f"unknown action {kind!r}")
 
 
@@ -748,6 +763,10 @@ def apply(sid: str, eid: str, proposal_id: str, submit_replan=None, submit_film=
             result["job"] = submit_film("clips", beat_ids=[target], force=True)
         else:
             result["job"] = submit_film("make")
+    elif kind == "plan_film":
+        if submit_film is None:
+            raise Invalid("film jobs cannot be started here")
+        result["job"] = submit_film("make", brief=value.strip() or (e.get("film") or {}).get("brief") or "")
 
     def mark(ep):
         _find(ep, proposal_id)["status"] = "applied"

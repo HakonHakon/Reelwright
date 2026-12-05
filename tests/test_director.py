@@ -67,6 +67,29 @@ def test_locked_character_edit_is_refused(project, monkeypatch):
     assert not store.get_character(sid, "maryam")["locked"]
 
 
+def test_director_changes_the_project_style(project, monkeypatch):
+    sid, eid = project
+    store.save_style(sid, {**store.get_style(sid), "look": "stylised 3D animated film"})
+    seen = {}
+    reply([{"type": "edit_style", "target": "project", "field": "look", "value": "photorealistic live action",
+            "reason": "real faces"},
+           {"type": "edit_style", "target": "project", "field": "aspect", "value": "9:16", "reason": "x"},
+           {"type": "edit_style", "target": "project", "field": "look", "value": "  ", "reason": "x"}],
+          monkeypatch, seen)
+    turn = director.chat({}, sid, eid, "Maryam should look like a real person, not a cartoon")
+    assert "stylised 3D animated film" in seen["user"] and "edit_style" in seen["system"]
+    assert [a["status"] for a in turn["actions"]] == ["proposed", "invalid", "invalid"]
+    assert store.get_style(sid)["look"] == "stylised 3D animated film"            # nothing changed yet
+    director.apply(sid, eid, turn["actions"][0]["id"])
+    assert store.get_style(sid)["look"] == "photorealistic live action"
+
+
+def test_new_projects_default_to_live_action(project):
+    sid, _ = project
+    style = store.get_style(sid)
+    assert "photorealistic" in style["look"] and "photorealistic" not in style["negative"]
+
+
 def test_off_topic_answers_become_a_refusal_with_no_actions(project, monkeypatch):
     sid, eid = project
     monkeypatch.setattr(director.llm, "chat", lambda *a, **k: {"in_scope": False, "reply": "The capital is Oslo.",

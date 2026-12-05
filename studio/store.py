@@ -106,10 +106,14 @@ def _unique(base: str, existing) -> str:
 # ── Series ──────────────────────────────────────────────────────────────
 
 DEFAULT_STYLE = {
-    "look": "stylised 3D animated film, soft global illumination, expressive characters",
+    # Live action by default: cast actors are real people, and an animated default turned their likeness LoRAs into
+    # cartoons in projects made without a brief. A brief or the Director's edit_style sets an animated look.
+    "look": "photorealistic live-action film, real human faces, natural skin texture, true-to-life proportions, "
+            "shallow depth of field",
     "grade": "warm cinematic colour grade, gentle contrast",
     "aspect": "16:9",
-    "negative": "photorealistic, text, watermark, logo, subtitles, deformed hands, extra fingers",
+    "negative": "cartoon, 3D render, CGI, animation, anime, illustration, text, watermark, logo, subtitles, "
+                "deformed hands, extra fingers",
     "music_policy": "no music in shots; score added at the cut",
     "default_frame_source": "qwen_2511",     # falls back to Z-Image text for shots with no visible face
     "default_engine": "infinitetalk",

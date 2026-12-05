@@ -1,6 +1,6 @@
 # Reelwright progress notes
 
-Last updated 2026-12-01. These notes record what was built recently, which branch holds it, and what is still open, so
+Last updated 2026-12-05. These notes record what was built recently, which branch holds it, and what is still open, so
 the work can be picked up again from git alone.
 
 ## What is live
@@ -116,6 +116,18 @@ hard to use on a phone. Frontend only (`studio/static/episode.js`, `studio.css`;
   choice buttons are 48px; Send matches the 44px textarea on desktop.
 - The progress bar turns green at 100%.
 Not changed: the Director's behaviour, API calls and message rendering.
+
+### main: realistic look for trained actors (2026-12-05)
+In "Musics video" / Test, Maryam's Z-Image LoRA came out as a cartoon. Cause: the project had the app's default style
+("stylised 3D animated film", with "photorealistic" in the negative), and the location description repeated it, so
+every Z-Image prompt asked for animation twice. Z-Image runs at cfg 1 and ignores the negative.
+- Musics video: style set to a photoreal live-action look (negative now lists cartoon/3D/CGI/anime), the concert venue
+  description cleaned (backups `*.bak_anim_1720`). New S01_SH01 candidates c007/c008 are photoreal and look like her.
+- New projects now default to a photoreal live-action look (`store.DEFAULT_STYLE`); a brief or the Director still
+  sets animation when asked.
+- Director: new `edit_style` action (target `project`, field look, grade or negative); it sees the negative too and
+  knows an animated look turns a trained actor into a cartoon. Labelled "Project style" in the proposal card.
+- Needs `systemctl --user restart reelwright` for the Python parts (not done: needs Hakon's OK).
 
 ## Open issues
 - S02_SH03 (Five More Minutes) still draws a double figure. S02_SH01 (the wake-up shot) also drew a second man; re-plan S02

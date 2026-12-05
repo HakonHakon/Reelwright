@@ -21,12 +21,13 @@ MAX_REPLY = 2000
 MAX_ACTIONS = 30
 
 ACTION_TYPES = ["edit_shot", "delete_shot", "split_shot", "replan_scene", "edit_character", "edit_location",
-                "add_library_character", "lock_element", "unlock_element"]
+                "add_library_character", "lock_element", "unlock_element", "edit_style"]
 SHOT_FIELDS = ["action", "camera", "framing", "duration_s", "frame_source", "engine", "video_model", "video_mode", "location_id",
                "time_of_day", "light", "characters", "image_prompt_extra", "motion_prompt_extra", "sound", "notes", "start_mode",
                "sings", "voiceover", "motion_preset", "expression"]
 CHARACTER_FIELDS = ["appearance", "acting_notes", "default_outfit", "outfit"]
 LOCATION_FIELDS = ["description", "palette", "ambience"]
+STYLE_FIELDS = {"look": 500, "grade": 300, "negative": 600}     # project-wide picture style, with length caps
 START_MODES = ["new", "punch_in", "reuse", "chain"]
 VIDEO_MODES = ["auto", "image2video", "element2video"]
 
@@ -44,7 +45,7 @@ SCHEMA = {
             "type": {"type": "string", "enum": ACTION_TYPES},
             "target": {"type": "string", "description": "shot id(s) comma-separated or 'all' for edit_shot; a shot id "
                        "for delete_shot or split_shot; a scene id for replan_scene; a character or location id; "
-                       "'character:<id>' or 'location:<id>' for lock/unlock"},
+                       "'character:<id>' or 'location:<id>' for lock/unlock; 'project' for edit_style"},
             "field": {"type": "string", "description": "the field to change for edit_* actions; for an outfit: "
                       "'outfit:<outfit key>'; empty otherwise"},
             "value": {"type": "string", "description": "the new value as text (numbers as text; characters as "
@@ -136,6 +137,14 @@ def system_prompt(autopilot: bool = False) -> str:
         "invents their face). Never put a person who enters later into the first frame or its notes. Field light sets the shot's light "
         "and mood in words (e.g. 'golden-hour sunset glow' vs 'cool blue twilight') when scenes share a location "
         "time but must look different.\n"
+        "- Project style (style in PROJECT): edit_style with target 'project' and field look, grade or negative "
+        "changes the picture style of every frame drawn after it. The look decides the medium: a look that says "
+        "animated, 3D, Pixar or cartoon turns even a trained actor's real face into a cartoon, and 'photorealistic' in "
+        "the negative pushes the other way. When the user wants real people, live action or the actor to look like "
+        "themselves, propose a photorealistic look and a negative of cartoon, 3D render, CGI, animation, anime, "
+        "illustration (keep text, watermark, logo); for animation, the opposite. Remove the old medium's words from "
+        "location descriptions too (edit_location description), since they reach every prompt. Existing frames keep "
+        "the old look until redrawn.\n"
         "- Keep hard moments non-graphic (shadows, sound, reactions).\n"
         "- In feature-film movie mode, this chat is the production control surface. The server runs the next safe "
         "generation/review step automatically; do not tell the user to visit Frames or Takes for routine production. "
@@ -264,7 +273,7 @@ def context(sid: str, eid: str) -> str:
                             "recovery": (movie_state or {}).get("recovery"),
                             "next_frame_shot": frame_next, "next_take_shot": take_next},
         "movie_review": movie_review,
-        "style": {k: (b["style"].get(k) or "")[:300] for k in ("look", "grade", "aspect", "default_engine")},
+        "style": {k: (b["style"].get(k) or "")[:300] for k in ("look", "grade", "negative", "aspect", "default_engine")},
         "plan_check": e.get("plan_check"), "runtime_seconds": planner.runtime_seconds(e.get("shots") or []),
         "characters": [char(c) for c in b["characters"].values()],
         "locations": [loc(l) for l in b["locations"].values()],
@@ -470,6 +479,12 @@ def check(sid: str, eid: str, action: dict) -> str:
         if not entity:
             raise Invalid(f"unknown {el_kind} {el_id}")
         return f"{'Lock' if kind == 'lock_element' else 'Unlock'} {entity.get('name') or el_id}"
+    if kind == "edit_style":
+        if field not in STYLE_FIELDS:
+            raise Invalid(f"the project style has no editable field {field!r} (use {', '.join(STYLE_FIELDS)})")
+        if field == "look" and not value.strip():
+            raise Invalid("the look cannot be empty")
+        return f"Set the project {field} to {value.strip()[:80]!r} (frames drawn from now on)"
     raise Invalid(f"unknown action {kind!r}")
 
 
@@ -609,6 +624,8 @@ def apply(sid: str, eid: str, proposal_id: str, submit_replan=None) -> dict:
     elif kind in ("lock_element", "unlock_element"):
         el_kind, _, el_id = target.partition(":")
         elements.set_locked(sid, el_kind, el_id, kind == "lock_element")
+    elif kind == "edit_style":
+        store.save_style(sid, {**store.get_style(sid), field: value.strip()[:STYLE_FIELDS[field]]})
 
     def mark(ep):
         _find(ep, proposal_id)["status"] = "applied"

@@ -19,7 +19,7 @@ from fastapi.responses import FileResponse, HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
 from PIL import Image
 
-from . import beatfilm, character_library, shot_craft
+from . import beatfilm, character_library, film_director, shot_craft
 from . import comfy as comfy_mod
 from . import movie_director
 from . import agnes, assistant, beats, director, elements, blocking, expressions, motion_library, chatgpt_plan, claude_bridge, cloud, dialogue, elevenlabs, higgsfield, jobs, llm, media, planner, prompts, store, providers, timeline, voices, openart, openart_mcp, openart_images
@@ -1893,11 +1893,69 @@ def director_chat(sid: str, eid: str, request: Request, body: dict = Body(...)):
                 advance_movie_workflow(sid, eid)
             except director.Invalid as exc:
                 turn["content"] = (turn.get("content") or "") + f" I couldn’t safely apply that change: {exc}"
+        elif _film_control(sid, eid):
+            turn = _director_take_control(sid, eid, turn)
         return turn
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
     except (llm.LLMError, cloud.CloudError) as exc:
         raise HTTPException(502, str(exc)) from exc
+
+
+def _film_control(sid: str, eid: str) -> bool:
+    """The Director has full control of the beat film (default on): it applies its own changes and starts jobs."""
+    return (store.get_episode(sid, eid) or {}).get("film", {}).get("director_control", True) is not False
+
+
+def _film_submitter(sid, eid):
+    def film(step, **params):
+        if step == "stop":
+            stopped = [j["id"] for j in jobs.QUEUE.list() if j.get("kind") == "film"
+                       and j.get("status") in ("queued", "running")
+                       and (j.get("params") or {}).get("sid") == sid and (j.get("params") or {}).get("eid") == eid]
+            for jid in stopped:
+                jobs.QUEUE.cancel(jid)
+            return {"stopped": stopped}
+        return film_step(sid, eid, step, params)
+    return film
+
+
+def _director_take_control(sid: str, eid: str, turn: dict) -> dict:
+    """Full control: apply every proposal of this turn now, in order (edits first, then the job that uses them).
+    A change that cannot be applied is reported in the reply instead of waiting for a click."""
+    def replan(scene_id):
+        _ensure_idle(sid, eid)
+        return _submit("replan", f"Re-plan {scene_id} (Director)", jobs.job_replan_scene, sid=sid, eid=eid,
+                       scene_id=scene_id)
+    film = _film_submitter(sid, eid)
+    actions = list(turn.get("actions") or [])
+    order = sorted(range(len(actions)), key=lambda k: actions[k].get("type") in film_director.JOB_ACTIONS)
+    done, problems = [], []
+    for k in order:
+        a = actions[k]
+        if a.get("status") != "proposed" or not (a.get("type") in film_director.ACTIONS or (
+                a.get("type") == "edit_style" and a.get("field") == "film_images")):
+            continue          # full control covers the film; shot-list and bible changes still wait for Apply
+        try:
+            director.apply(sid, eid, a["id"], submit_replan=replan, submit_film=film)
+            a["status"] = "applied"
+            done.append(a.get("summary") or a.get("type"))
+        except (director.Invalid, HTTPException, KeyError) as exc:
+            msg = exc.detail if isinstance(exc, HTTPException) else str(exc)
+            a["status"], a["error"] = "failed", str(msg)[:300]
+            problems.append(f"{a.get('type')} {a.get('target')}: {msg}")
+    if problems:
+        turn["content"] = (turn.get("content") or "") + " Not done: " + "; ".join(problems)[:600]
+
+    def save(ep):
+        msgs = (ep.get("director") or {}).get("messages") or []
+        for m in reversed(msgs):
+            if m.get("role") == "assistant" and m.get("at") == turn.get("at"):
+                m.update(content=turn["content"], actions=actions)
+                break
+    store.update_episode(sid, eid, save)
+    turn["actions"] = actions
+    return turn
 
 
 @app.post("/api/s/{sid}/e/{eid}/director/apply")
@@ -1909,8 +1967,7 @@ def director_apply(sid: str, eid: str, body: dict = Body(...)):
         _ensure_idle(sid, eid)
         return _submit("replan", f"Re-plan {scene_id} (Director)", jobs.job_replan_scene, sid=sid, eid=eid, scene_id=scene_id)
 
-    def film(step, **params):
-        return film_step(sid, eid, step, params)
+    film = _film_submitter(sid, eid)
     try:
         action = director._find(_ep(sid, eid), str(body.get("id") or ""))
         result = director.apply(sid, eid, str(body.get("id") or ""), submit_replan=replan, submit_film=film)
@@ -3929,6 +3986,8 @@ def film_edit(sid: str, eid: str, body: dict = Body(default={})):
         film = beatfilm.normalize(ep.get("film"))
         if "brief" in body:
             film["brief"] = str(body["brief"])[:6000]
+        if "director_control" in body:
+            film["director_control"] = bool(body["director_control"])
         if body.get("beat"):
             try:
                 sc, _, b = beatfilm.find_beat(film, body["beat"])
@@ -3974,7 +4033,8 @@ def film_edit(sid: str, eid: str, body: dict = Body(default={})):
                 sc["plate"]["selected"] = body["plate"]
         ep["film"] = beatfilm.normalize(film)
         result["film"] = ep["film"]
-    _film_busy(sid, eid)
+    if set(body) - {"director_control"}:
+        _film_busy(sid, eid)
     store.update_episode(sid, eid, apply)
     return result
 

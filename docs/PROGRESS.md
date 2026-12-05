@@ -1,6 +1,6 @@
 # Reelwright progress notes
 
-Last updated 2026-12-05. These notes record what was built recently, which branch holds it, and what is still open, so
+Last updated 2026-12-06. These notes record what was built recently, which branch holds it, and what is still open, so
 the work can be picked up again from git alone.
 
 ## What is live
@@ -141,12 +141,30 @@ every Z-Image prompt asked for animation twice. Z-Image runs at cfg 1 and ignore
   and Character sheet). Tests: `tests/test_generated_images_remove.py`; checked in a browser on a scratch copy.
 - Needs the same `reelwright` restart as above for the two endpoints; the page controls are live already.
 
-## Plan: Scene Studio (proposed 2026-12-05)
-Review of recent exports: films are strings of 1–3 s fragments whose faces, light and rooms drift between seams; the
-sound is bolted on afterwards. Leading platforms (Seedance 2.5, Kling 3/4, Veo/Flow, Higgsfield Popcorn, LTX Studio) make
-10–30 s scenes in one generation from cast references, with native dialogue audio, after a cheap storyboard. Plan in
-`docs/SCENE-STUDIO-PLAN.md`: Story → Cast packs → Board → Scenes (draft ×2 → finalize) → Film. Phase 0 (one hand-made
-test scene, Seedance 2.5 vs local LTX-2.5) waits for Hakon's spending choice.
+## main: Beat film, the Film tab (2026-12-05/06)
+Local-first replacement for per-shot generation; the per-shot stages stay as the numbered tabs. Code:
+`studio/beatfilm.py` (pipeline), `studio/film_director.py` (Director control), `studio/static/film.js` (Film tab).
+- Plan: the planner (Codex) writes scenes of BEATS (photographable moments) in English: empty-set description,
+  blocking, per-person facts (looks_at, facing camera/away/left/right, feeling, where), soft prop checks, motion,
+  duration (turns 2 s, reactions hold 1.5-3 s).
+- Pictures: Agnes Image Flash (free) by default, chosen per project on Style & props ("Film tab pictures"), local
+  Z-Image/Qwen 2511 as fallback. Each cast member is dressed once per scene in a checked costume picture (kept when
+  beats are re-planned). Each beat is an edit of the previous picture, or of the empty set (start_from "set").
+- Checks (Codex, all candidates of a beat in one call; local qwen3.6 fallback): fixed questions from the facts
+  (eyes on whom, depth-aware "can actually see", facing, feeling, place), costume per person, face likeness (SFace
+  >= 0.3), people count, nobody looking into the lens, no text; planner prop checks and "looks like a photo" only
+  rank. Measured: Codex 12/12 on a hand-labelled gaze set, local whole-frame 10/12, local face crop 11/12.
+- A failing batch (4 pictures) stops drawing: the Director restages the beat (sees the picture, rewrites
+  frame_prompt/facts, may start from the set); after 2 restagings the job STOPS at that beat ("stopped here: needs
+  you"). Only passed or hand-picked pictures count, so Make film resumes there.
+- Video: Wan 2.2 first-last-frame between approved pictures, holds trimmed where frames stop passing; cut with an
+  ACE-Step score and voiced lines (no lip-sync yet).
+- Director: full control of the film (switch in the Film tab, default on): edit/add/delete/move beats, pick
+  pictures, edit scenes/wardrobe/positions, redraw set, redress, cut, make, plan_film (keeps costumes), stop;
+  applied at once with jobs started itself; it is shown the beat pictures (stuck/failing first). It always writes
+  English. Edits are refused while a film job runs (the job saves its own copy).
+- Test project: beat_film_test / pink_kitchen (beats cleared 2026-12-06, costumes kept; backup episode.json.bak_beats_*).
+- docs/SCENE-STUDIO-PLAN.md (cloud scene models) was superseded: Hakon chose local models (2026-12-05).
 
 ## Open issues
 - S02_SH03 (Five More Minutes) still draws a double figure. S02_SH01 (the wake-up shot) also drew a second man; re-plan S02

@@ -1,0 +1,148 @@
+"""The Director's full control of the beat film: every action, auto-apply, pictures it is shown."""
+import os
+
+import pytest
+from fastapi.testclient import TestClient
+from PIL import Image
+
+from studio import beatfilm, director, film_director, jobs, settings, store
+from studio.app import app
+
+
+@pytest.fixture
+def film(tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "DATA_ROOT", str(tmp_path))
+    monkeypatch.setattr(settings, "SETTINGS_PATH", str(tmp_path / "settings.json"))
+    monkeypatch.setattr(jobs.QUEUE, "list", lambda: [])
+    sid = store.create_series("Kitchen")["id"]
+    for name in ("Maryam", "Hakon"):
+        store.save_character(sid, store.new_character(name, appearance=name), bump=False)
+    eid = store.create_episode(sid, "Pink")["id"]
+    pic = os.path.join(store.ep_dir(sid, eid), "film", "SC1", "b1.png")
+    os.makedirs(os.path.dirname(pic), exist_ok=True)
+    Image.new("RGB", (8, 8)).save(pic)
+    f = beatfilm.normalize({"brief": "b", "scenes": [{
+        "title": "K", "location": "kitchen", "cast": [{"id": "maryam", "wardrobe": "hoodie", "costume": store.rel(pic)},
+                                                      {"id": "hakon", "wardrobe": "pink"}],
+        "beats": [{"text": "alone", "present": ["maryam"]}, {"text": "he enters", "present": ["maryam", "hakon"]},
+                  {"text": "she turns", "present": ["maryam", "hakon"]}]}]})
+    f["scenes"][0]["beats"][0]["keyframe"] = {"selected": store.rel(pic), "status": "passed",
+                                              "candidates": [{"file": store.rel(pic), "passed": True}]}
+    f["scenes"][0]["beats"][2]["keyframe"] = {"selected": store.rel(pic), "status": "stuck",
+                                              "candidates": [{"file": "series/a.png", "passed": False},
+                                                             {"file": store.rel(pic), "passed": False}]}
+
+    def put(ep):
+        ep["film"] = f
+    store.update_episode(sid, eid, put)
+    return sid, eid
+
+
+def do(sid, eid, kind, target="", field="", value="", submit=None):
+    director.check(sid, eid, {"type": kind, "target": target, "field": field, "value": value})
+
+    def add(ep):
+        ep.setdefault("director", {})["messages"] = [{"role": "assistant", "content": "", "actions": [
+            {"type": kind, "target": target, "field": field, "value": value, "id": "p", "status": "proposed"}]}]
+    store.update_episode(sid, eid, add)
+    return director.apply(sid, eid, "p", submit_film=submit)
+
+
+def beats(sid, eid):
+    return store.get_episode(sid, eid)["film"]["scenes"][0]["beats"]
+
+
+def test_beats_can_be_edited_added_moved_and_deleted(film):
+    sid, eid = film
+    do(sid, eid, "edit_beat", "SC1_B3", "facts", "maryam -> hakon: shocked")
+    do(sid, eid, "edit_beat", "SC1_B3", "start_from", "set")
+    do(sid, eid, "edit_beat", "SC1_B3", "present", "maryam, hakon")
+    do(sid, eid, "edit_beat", "SC1_B3", "cut", "true")
+    b3 = beats(sid, eid)[2]
+    assert b3["facts"][0]["looks_at"] == "hakon" and b3["start_from"] == "set" and b3["cut"] is True
+    r = do(sid, eid, "add_beat", "SC1_B2", "", '{"text": "he flexes", "present": ["hakon"], "duration": 2}')
+    ids = [b["id"] for b in beats(sid, eid)]
+    assert ids[2] == r["beat"] and beats(sid, eid)[2]["present"] == ["hakon"]
+    do(sid, eid, "move_beat", r["beat"], "", "end")
+    assert [b["id"] for b in beats(sid, eid)][-1] == r["beat"]
+    do(sid, eid, "delete_beat", r["beat"])
+    assert len(beats(sid, eid)) == 3
+    with pytest.raises(director.Invalid):
+        do(sid, eid, "edit_beat", "SC1_B3", "present", "nobody")
+    with pytest.raises(director.Invalid):
+        do(sid, eid, "move_beat", "SC1_B1", "", "sideways")
+
+
+def test_pick_picture_scene_and_wardrobe(film):
+    sid, eid = film
+    do(sid, eid, "pick_picture", "SC1_B3", "", "2")
+    kf = beats(sid, eid)[2]["keyframe"]
+    assert kf["approved"] and kf["status"] == "passed"
+    do(sid, eid, "edit_scene", "SC1", "positions", "maryam: right, hakon: left")
+    do(sid, eid, "edit_scene", "SC1", "wardrobe:maryam", "a red dress")
+    sc = store.get_episode(sid, eid)["film"]["scenes"][0]
+    assert sc["positions"][0] == {"id": "maryam", "side": "right"}
+    assert sc["cast"][0]["wardrobe"] == "a red dress" and "costume" not in sc["cast"][0]
+
+
+def test_jobs_start_through_the_server(film):
+    sid, eid = film
+    started = []
+    submit = lambda step, **p: started.append((step, p)) or "job"
+    do(sid, eid, "redraw_beat", "SC1_B2", submit=submit)
+    do(sid, eid, "redress", "hakon", "", "a tuxedo", submit=submit)
+    do(sid, eid, "redraw_set", "SC1", submit=submit)
+    do(sid, eid, "cut_film", "film", "", "upbeat comedy", submit=submit)
+    do(sid, eid, "stop_film", "film", submit=submit)
+    assert started == [("keyframes", {"beat_ids": ["SC1_B2"], "force": True}),
+                       ("keyframes", {"beat_ids": ["SC1_B2"], "force": True}),
+                       ("plates", {"scene_id": "SC1"}), ("cut", {}), ("stop", {})]
+    f = store.get_episode(sid, eid)["film"]
+    assert f["scenes"][0]["cast"][1]["wardrobe"] == "a tuxedo" and f["music"] == {"tags": "upbeat comedy"}
+
+
+def test_edits_wait_while_a_film_job_runs(film, monkeypatch):
+    sid, eid = film
+    monkeypatch.setattr(jobs.QUEUE, "list", lambda: [
+        {"kind": "film", "status": "running", "params": {"sid": sid, "eid": eid}}])
+    with pytest.raises(director.Invalid, match="stop it first"):
+        do(sid, eid, "edit_beat", "SC1_B1", "text", "x")
+    do(sid, eid, "stop_film", "film", submit=lambda step, **p: "job")
+
+
+def test_director_sees_the_stuck_picture_first(film):
+    sid, eid = film
+    pics = film_director.pictures(store.get_episode(sid, eid))
+    assert pics[0][0].startswith("beat SC1_B3 (stuck)")
+    assert len(pics) == 1          # the same file (beat 1, beat 3 and the costume here) is shown once
+
+
+def test_full_control_applies_the_directors_changes_and_starts_jobs(film, monkeypatch):
+    sid, eid = film
+    client = TestClient(app)
+
+    def chat(s, sid_, eid_, message, model_ref="", autopilot=False):
+        turn = {"role": "assistant", "content": "Restaging beat 3.", "at": 1.0, "choices": [], "actions": [
+            director._proposal(sid_, eid_, {"type": "redraw_beat", "target": "SC1_B3", "field": "", "value": "",
+                                            "reason": ""}),
+            director._proposal(sid_, eid_, {"type": "edit_beat", "target": "SC1_B3", "field": "start_from",
+                                            "value": "set", "reason": ""})]}
+
+        def save(ep):
+            ep.setdefault("director", {})["messages"] = [turn]
+        store.update_episode(sid_, eid_, save)
+        return turn
+    monkeypatch.setattr(director, "chat", chat)
+    monkeypatch.setattr("studio.app.llm.provider", lambda s, role: "ollama")
+    started = []
+    monkeypatch.setattr(jobs.QUEUE, "submit", lambda kind, title, fn, **p: started.append(p) or
+                        type("J", (), {"id": "j", "public": lambda self: {"id": "j"}})())
+    r = client.post(f"/api/s/{sid}/e/{eid}/director/chat", json={"message": "fix beat 3"})
+    assert r.status_code == 200
+    assert [a["status"] for a in r.json()["actions"]] == ["applied", "applied"]
+    assert beats(sid, eid)[2]["start_from"] == "set"                  # the edit went in before the redraw job
+    assert started and started[0]["beat_ids"] == ["SC1_B3"]
+    # With full control off, proposals wait for Apply.
+    client.post(f"/api/s/{sid}/e/{eid}/film_edit", json={"director_control": False})
+    r = client.post(f"/api/s/{sid}/e/{eid}/director/chat", json={"message": "fix beat 3"})
+    assert [a["status"] for a in r.json()["actions"]] == ["proposed", "proposed"]

@@ -79,7 +79,7 @@ function beatCard(ctx, sc, b, i) {
       </div>
     </div>
     ${(kf.candidates || []).length > 1 ? `<details class="beat-cands"><summary>${kf.candidates.length} pictures drawn · pick another</summary>
-      <div class="cand-row">${kf.candidates.map((c) => `<button class="cand ${c.file === kf.selected ? "on" : ""} ${c.passed ? "pass" : "fail"}" data-pick="${esc(c.file)}" title="${esc(c.passed ? "passed" : "failed: " + (c.failed || []).join("; "))}"><img src="${media(c.file)}" alt=""><span>${c.passed ? "✓" : "✗"}</span></button>`).join("")}</div></details>` : ""}
+      <div class="film-cand-row">${kf.candidates.map((c) => `<button class="film-cand ${c.file === kf.selected ? "on" : ""} ${c.passed ? "pass" : "fail"}" data-pick="${esc(c.file)}" title="${esc(c.passed ? "passed" : "failed: " + (c.failed || []).join("; "))}"><img src="${media(c.file)}" alt=""><span>${c.passed ? "✓" : "✗"}</span></button>`).join("")}</div></details>` : ""}
     <details class="beat-edit"><summary>Edit beat</summary>
       <div class="form-grid">
         <div class="full"><label>What happens</label><input data-f="text" value="${esc(b.text || "")}"></div>
@@ -109,6 +109,8 @@ async function tabFilm(el, ctx) {
       <div class="row" style="margin-top:8px"><button id="film-plan" ${busy ? "disabled" : ""}>${f.scenes?.length ? "Re-plan beats" : "Plan beats"}</button>
         <button class="primary" id="film-make" ${busy ? "disabled" : ""}>Make film</button>
         <span class="muted small grow">${busy ? "Working… progress is in Activity." : "Make film runs everything: plan, pictures, checks, video, music and the cut."}</span></div>
+      <label class="row small" style="margin-top:8px"><input type="checkbox" id="film-control" ${f.director_control !== false ? "checked" : ""}>
+        The Director has full control: it applies its own changes and starts the jobs itself (ask it in the Director panel, any language).</label>
     </section>
     ${out.file ? `<section class="final-film"><h2>Film · ${fmtSec(out.seconds || 0)}</h2>
       <video class="film-video" playsinline preload="metadata" controls src="${media(out.file)}"></video>
@@ -133,6 +135,10 @@ async function tabFilm(el, ctx) {
     catch (err) { toast(String(err.message || err), true); }
   };
   const saveBrief = () => POST(`${base}/film_edit`, { brief: $("#film-brief").value });
+  $("#film-control").onchange = async (ev) => {
+    await POST(`${base}/film_edit`, { director_control: ev.target.checked });
+    toast(ev.target.checked ? "The Director now applies its changes itself." : "The Director's changes wait for your Apply.");
+  };
   $("#film-plan").onclick = async () => {
     if (f.scenes?.length && !(await ask("Re-plan the beats? Pictures and video made so far are replaced.", "Re-plan", true))) return;
     await saveBrief(); job("plan", { brief: $("#film-brief").value });

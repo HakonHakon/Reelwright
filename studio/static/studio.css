@@ -1579,13 +1579,13 @@ body.movie-director-mode .dir-compose textarea { max-height: 220px; }
 .beat-checks li.no { color: var(--bad); }
 .beat-clip { width: 100%; max-width: 260px; border-radius: 8px; margin-top: 8px; display: block; }
 .beat-cands summary, .beat-edit summary { cursor: pointer; margin-top: 10px; }
-.cand-row { display: flex; gap: 8px; overflow-x: auto; padding: 8px 0; }
-.cand { position: relative; padding: 0; border: 2px solid transparent; border-radius: 8px; background: none; flex: none; }
-.cand img { width: 72px; border-radius: 6px; display: block; }
-.cand.on { border-color: var(--ink); }
-.cand span { position: absolute; top: 2px; right: 4px; font-weight: 700; text-shadow: 0 0 3px #000; }
-.cand.pass span { color: var(--ok); }
-.cand.fail span { color: var(--bad); }
+.film-cand-row { display: flex; gap: 8px; overflow-x: auto; padding: 8px 0; }
+.film-cand { position: relative; padding: 0; border: 2px solid transparent; border-radius: 8px; background: none; flex: none; }
+.film-cand img { width: 72px; border-radius: 6px; display: block; }
+.film-cand.on { border-color: var(--ink); }
+.film-cand span { position: absolute; top: 2px; right: 4px; font-weight: 700; text-shadow: 0 0 3px #000; }
+.film-cand.pass span { color: var(--ok); }
+.film-cand.fail span { color: var(--bad); }
 @media (max-width: 640px) { .beat-body { grid-template-columns: 1fr; } .beat-pic img, .beat-empty { max-width: 260px; } }
 
 .director-note { margin-top: 6px; padding: 6px 8px; border-left: 3px solid var(--edge); background: var(--paper-2); border-radius: 4px; }

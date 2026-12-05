@@ -1,3 +1,5 @@
+> **Superseded (2026-12-05):** Hakon chose local models; see "Beat film" in PROGRESS.md.
+
 # Scene Studio: plan for a RealWright that produces watchable films
 
 Written 2026-12-05. Status: proposal, waiting for Hakon's go on Phase 0.

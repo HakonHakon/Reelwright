@@ -451,6 +451,8 @@ Rules:
 - Wardrobe stays the same for the whole scene; write it once per cast member, concrete colours.
 - Dialogue only when the brief has speech; speaker is a character id.
 - Keep the film to the brief's length; a beat is usually 1-4 s of screen time.
+- Write every field in ENGLISH, whatever language the idea is written in (only spoken dialogue lines keep the
+  language the film is spoken in).
 Answer with JSON only."""
 
 
@@ -961,7 +963,8 @@ image model can get it right. Think like a director staging actors in a real roo
   foreground/background).
 - Keep the story of the beat. Change facts only when they are physically impossible or contradict the story (for
   example 'facing right' for someone who must look at a person on the left).
-- give_up only when the beat cannot work as written; then ask the user one short question."""
+- give_up only when the beat cannot work as written; then ask the user one short question.
+- Write everything in ENGLISH, whatever language the story or the user uses."""
 
 DIRECTOR_SCHEMA = {"type": "object", "required": ["diagnosis", "frame_prompt", "facts", "start_from", "give_up",
                                                   "question"],

@@ -111,3 +111,9 @@ def test_api_applies_stored_proposals_and_queues_replans(project, monkeypatch):
     assert result["job"] == {"id": "j1"} and submitted[0][1]["scene_id"] == "S01"
     assert store.get_episode(sid, eid)["scenes"][0]["director_note"].startswith("Two shots only")
     assert len(client.get(f"/api/s/{sid}/e/{eid}/director").json()["messages"]) == 2
+
+
+def test_director_always_writes_english():
+    from studio import beatfilm, director
+    assert "Always write in ENGLISH" in director.system_prompt()
+    assert "ENGLISH" in beatfilm.PLAN_SYSTEM and "ENGLISH" in beatfilm.DIRECTOR_SYSTEM

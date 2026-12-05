@@ -164,6 +164,8 @@ def normalize(film: dict | None) -> dict:
             b.setdefault("frame_prompt", "")
             b.setdefault("motion", "")
             b["duration"] = round(max(0.0, min(MAX_CLIP_S, float(b.get("duration") or 0))), 2)
+            if b.get("duration_min"):
+                b["duration"] = max(b["duration"], float(b["duration_min"]))
             b.setdefault("present", [])
             b.setdefault("new_in_frame", [])
             b.setdefault("checks", [])
@@ -262,6 +264,14 @@ def fact_checks(b: dict, sc: dict, names: dict) -> list[dict]:
         target = (f.get("looks_at") or "").strip()
         if target in names and target != who:
             tname = names[target]
+            # The head too: eyes sliding sideways in a face that points at the camera read as a glance, not a look.
+            if target in present:
+                out.append({"q": f"Is {name}'s face turned toward {tname} (head in profile or three-quarter toward "
+                                 f"{tname}), not facing the camera?", "expect": True, "auto": True})
+            elif side.get(target) in ("left", "right"):
+                out.append({"q": f"Is {name}'s face turned toward the {side[target].upper()} side of the picture (head "
+                                 f"in profile or three-quarter that way), not facing the camera?", "expect": True,
+                            "auto": True})
             if target in present:
                 q = f"Are {name}'s eyes looking at {tname} (not at the camera, not elsewhere)?"
             elif side.get(target) in ("left", "right"):
@@ -391,8 +401,9 @@ Rules:
   as visible facts (eyes wide, mouth open), hands and props. Never ask for text on screen.
 - `motion`: what physically happens in the video that STARTS at this beat (until the next beat, or during the hold).
   One clear action, static camera unless a move matters.
-- `duration`: seconds of that video. Beats followed by a cut=false beat: 1.5-4 s (the time the action takes). The
-  last beat of a setup: 0 if the next cut follows at once, or 1-3 s to hold on a reaction. Never above 5.
+- `duration`: seconds of that video. Beats followed by a cut=false beat: the time the action really takes, at least
+  2 s for a turn toward someone and 2-4 s for walking in. The last beat of a setup: 0 if the next cut follows at
+  once; a REACTION (shock, a look, a grin) always holds 1.5-3 s so the audience sees it. Never above 5.
 - `present`: character ids visible in this beat's picture. `new_in_frame`: ids that were NOT in the previous picture.
 - `positions`: every cast member's screen side in the scene's wide setup (left, right or center).
 - `facts`: one entry per person in the picture: `looks_at` = the character id their EYES are on (also when that

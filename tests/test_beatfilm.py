@@ -144,7 +144,7 @@ def test_a_beat_that_fails_its_checks_is_drawn_again(project, engines):
     kf = store.get_episode(sid, eid)["film"]["scenes"][0]["beats"][2]["keyframe"]
     assert kf["status"] == "passed" and "_r1_" in kf["selected"]
     assert len(kf["candidates"]) == 8 and sum(c["passed"] for c in kf["candidates"]) == 4
-    assert any("failed: Are Maryam's eyes looking at Hakon" in m for m in job.log)
+    assert any("failed: Is Maryam's face turned toward Hakon" in m for m in job.log)
 
 
 def test_clips_use_both_approved_pictures_and_cut_drops_the_shared_frame(project, engines, monkeypatch):

@@ -135,15 +135,20 @@ def test_keyframes_chain_edits_and_check_every_picture(project, engines):
     assert "Maryam look" in calls["edit"][2]["prompt"] and "grey hoodie" in calls["edit"][2]["prompt"]
 
 
-def test_a_beat_that_fails_its_checks_is_drawn_again(project, engines):
+def test_a_failing_batch_stops_and_the_director_restages_before_drawing_again(project, engines, monkeypatch):
     sid, eid = project
     calls, answers = engines
     answers["fail_first_round"].add("SC1_B3")
+    restaged = []
+    monkeypatch.setattr(beatfilm, "_director_llm", lambda s, user, images: restaged.append(user) or {
+        "diagnosis": "Her body faces the camera.", "frame_prompt": "She turns round to face him.", "facts": [],
+        "start_from": "previous", "give_up": False, "question": ""})
     job = Job()
     beatfilm.job_keyframes(job, sid, eid)
     kf = store.get_episode(sid, eid)["film"]["scenes"][0]["beats"][2]["keyframe"]
-    assert kf["status"] == "passed" and "a0r1_" in kf["selected"]
-    assert len(kf["candidates"]) == 8 and sum(c["passed"] for c in kf["candidates"]) == 4
+    b3 = [c["stem"] for c in calls["edit"] if c["stem"].startswith("SC1_B3")]
+    assert [x.split("_")[2] for x in b3] == ["a0r0", "a1r0"]            # one batch, the Director, one batch
+    assert len(restaged) == 1 and kf["status"] == "passed" and "a1r0_" in kf["selected"]
     assert any("failed: Are Maryam and Hakon placed so that Maryam can actually see Hakon" in m for m in job.log)
 
 
@@ -292,9 +297,11 @@ def test_a_face_that_drifts_from_the_actor_fails(monkeypatch):
     assert not cand["passed"] and cand["failed"] == ["Face: Hakon does not look like the actor (0.12)"]
 
 
-def test_retries_repair_the_closest_picture(project, engines):
+def test_retries_repair_the_closest_picture(project, engines, monkeypatch):
     sid, eid = project
     calls, answers = engines
+    real_cfg = beatfilm.cfg
+    monkeypatch.setattr(beatfilm, "cfg", lambda s: {**real_cfg(s), "rounds": 3})   # repair tries, when configured
     answers["fail_first_round"].add("SC1_B3")
     beatfilm.job_keyframes(Job(), sid, eid)
     b3 = [c for c in calls["edit"] if c["stem"].startswith("SC1_B3")]

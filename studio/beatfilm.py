@@ -45,7 +45,8 @@ def cfg(s: dict) -> dict:
     """Beat-film settings with defaults (settings.json "film" overrides any of them).
     checker: the model that judges pictures. "" = the planner's model when that is a cloud/CLI model (Codex on this
     PC: 12/12 on a gaze test where the local model got 10/12), else the local vision_model through Ollama."""
-    return {"vision_model": "qwen3.6:27b", "checker": "", "candidates": CANDIDATES, "rounds": ROUNDS,
+    # rounds 1: a batch that fails stops drawing at once and goes to the Director (no blind retries)
+    return {"vision_model": "qwen3.6:27b", "checker": "", "candidates": CANDIDATES, "rounds": 1, "director_attempts": 2,
             "image_engine": "agnes", "agnes_model": "", **(s.get("film") or {})}
 
 

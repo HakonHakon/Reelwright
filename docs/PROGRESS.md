@@ -141,6 +141,13 @@ every Z-Image prompt asked for animation twice. Z-Image runs at cfg 1 and ignore
   and Character sheet). Tests: `tests/test_generated_images_remove.py`; checked in a browser on a scratch copy.
 - Needs the same `reelwright` restart as above for the two endpoints; the page controls are live already.
 
+## Plan: Scene Studio (proposed 2026-12-05)
+Review of recent exports: films are strings of 1–3 s fragments whose faces, light and rooms drift between seams; the
+sound is bolted on afterwards. Leading platforms (Seedance 2.5, Kling 3/4, Veo/Flow, Higgsfield Popcorn, LTX Studio) make
+10–30 s scenes in one generation from cast references, with native dialogue audio, after a cheap storyboard. Plan in
+`docs/SCENE-STUDIO-PLAN.md`: Story → Cast packs → Board → Scenes (draft ×2 → finalize) → Film. Phase 0 (one hand-made
+test scene, Seedance 2.5 vs local LTX-2.5) waits for Hakon's spending choice.
+
 ## Open issues
 - S02_SH03 (Five More Minutes) still draws a double figure. S02_SH01 (the wake-up shot) also drew a second man; re-plan S02
   with the Director.

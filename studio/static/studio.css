@@ -400,6 +400,9 @@ table.shots textarea { min-height: 58px; }
 input.bulk-check, .bulk-actions input { width: auto; min-width: 16px; margin: 6px; }
 .bulk-check + a, div:has(> .bulk-check) { position: relative; }
 .prints div:has(> .bulk-check) > .bulk-check, .sheets div:has(> .bulk-check) > .bulk-check { position: absolute; z-index: 2; top: 10px; left: 10px; margin: 0; width: 20px; height: 20px; }
+section > .bulk-actions { margin: 0 0 10px; }
+.cards .card > .bulk-check { position: absolute; z-index: 2; top: 10px; left: 10px; margin: 0; width: 20px; height: 20px; }
+.cards .card:has(> .bulk-check:checked) { outline: 2px solid var(--ink); outline-offset: -2px; }
 
 /* Overflow menu ("⋯") for rarely used and destructive page actions. */
 .page-head > .more-menu { margin-left: auto; align-self: flex-start; }

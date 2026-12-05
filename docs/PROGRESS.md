@@ -122,12 +122,24 @@ In "Musics video" / Test, Maryam's Z-Image LoRA came out as a cartoon. Cause: th
 ("stylised 3D animated film", with "photorealistic" in the negative), and the location description repeated it, so
 every Z-Image prompt asked for animation twice. Z-Image runs at cfg 1 and ignores the negative.
 - Musics video: style set to a photoreal live-action look (negative now lists cartoon/3D/CGI/anime), the concert venue
-  description cleaned (backups `*.bak_anim_1720`). New S01_SH01 candidates c007/c008 are photoreal and look like her.
+  description cleaned (backups `*.bak_anim_1718`). New S01_SH01 candidates c007/c008 are photoreal and look like her.
 - New projects now default to a photoreal live-action look (`store.DEFAULT_STYLE`); a brief or the Director still
   sets animation when asked.
 - Director: new `edit_style` action (target `project`, field look, grade or negative); it sees the negative too and
   knows an animated look turns a trained actor into a cartoon. Labelled "Project style" in the proposal card.
 - Needs `systemctl --user restart reelwright` for the Python parts (not done: needs Hakon's OK).
+
+### main: remove generated images for characters and locations (2026-12-05)
+- Character page, Character sheet: "Select sheet images…" then tick pictures (tapping a picture ticks it) or All,
+  then Delete selected. `POST /api/s/{sid}/characters/{cid}/sheet/remove {files | all: true}`.
+- Location page, Candidates: the same for plate candidates. `POST /api/s/{sid}/locations/{lid}/candidates/remove`.
+- Images in use stay listed and the toast says how many: references and outfit references; approved plates. For a
+  locked character also the views in its current brief look; a locked character with no references keeps its whole
+  sheet (frames take the face from it). Refused while that character's sheet or that location's plates render.
+- Files stay on disk (new renders number files by what is on disk, so moving them would reuse names).
+- `bulkSelect` takes an anchor for its bar and counts only its own boxes, so one page can have several bars (References
+  and Character sheet). Tests: `tests/test_generated_images_remove.py`; checked in a browser on a scratch copy.
+- Needs the same `reelwright` restart as above for the two endpoints; the page controls are live already.
 
 ## Open issues
 - S02_SH03 (Five More Minutes) still draws a double figure. S02_SH01 (the wake-up shot) also drew a second man; re-plan S02

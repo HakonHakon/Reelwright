@@ -43,18 +43,18 @@ const FORM = (u, fd) => api("POST", u, fd, true);
 // A shared selection control for every deletable collection.
 // Hidden behind a quiet "Select" toggle so checkboxes only appear when the user asks for them.
 // Targets are re-read live: cards that repaint (fold, soft reload) get fresh checkboxes instead of losing them.
-function bulkSelect(root, selector, remove, refresh = route, label = "items") {
+function bulkSelect(root, selector, remove, refresh = route, label = "items", anchor = null) {
   root._bulkObs?.disconnect();
   if (!$$(selector, root).length) return;
   const bar = document.createElement("div");
   bar.className = "row bulk-actions";
   bar.innerHTML = `<button class="bulk-toggle" aria-pressed="false">Select ${esc(label)}…</button>
     <span class="bulk-tools"><label><input type="checkbox" aria-label="Select all ${esc(label)}"> All</label><span class="muted small"></span><button class="danger" disabled>Delete selected</button></span>`;
-  const head = $(":scope > .page-head", root);
+  const head = anchor || $(":scope > .page-head", root);
   if (head) head.after(bar); else root.prepend(bar);
   root.classList.add("bulk-off");
   const all = $(".bulk-tools input", bar), button = $(".bulk-tools button", bar), count = $(".bulk-tools span", bar);
-  const boxes = () => $$(".bulk-check", root).filter((b) => b._target?.isConnected);
+  const boxes = () => $$(".bulk-check", root).filter((b) => b._target?.isConnected && b._target.matches(selector));
   // Ticks survive a card repaint: remember them by the target's data attributes.
   const keyOf = (t) => JSON.stringify(t.dataset);
   let picked = new Set();
@@ -99,6 +99,21 @@ function bulkSelect(root, selector, remove, refresh = route, label = "items") {
     try { await remove(selected); App.selecting = false; await refresh(); }
     catch { App.selecting = false; await refresh(); }
   };
+}
+// While a section is in select mode, tapping a selectable picture ticks it instead of opening it.
+function bulkPick(t) {
+  const box = t._bulkBox;
+  if (!box?.isConnected || t.closest(".bulk-off")) return false;
+  box.checked = !box.checked; box.dispatchEvent(new Event("change"));
+  return true;
+}
+// Generated images (character sheets, plate candidates) leave the list; files stay on disk, in-use ones stay listed.
+async function removeGenerated(sid, url, files, keptWhy) {
+  try {
+    const r = await POST(url, { files });
+    toast(`Removed ${pl(r.removed, "image")}.` + (r.kept.length ? ` Kept ${r.kept.length} ${keptWhy}.` : ""));
+  } catch (err) { toast(String(err.message || err), true); throw err; }
+  Reflect.deleteProperty(App.sd, sid);
 }
 // Destructive page actions live in a quiet overflow menu instead of a red button beside every title.
 function pageMenu(view, actions) {
@@ -891,19 +906,19 @@ async function viewCharacter(view, sid, cid) {
         ${c.voice?.elevenlabs_voice_id ? `<button id="elevenlabs-clear" type="button" class="link danger">Clear</button>` : ""}</div>
       ${c.voice?.elevenlabs_voice_name ? `<span class="chip good full">Assigned: ${esc(c.voice.elevenlabs_voice_name)}</span>` : `<span class="muted small full">No ElevenLabs voice assigned.</span>`}
       <audio id="elevenlabs-preview-audio" controls class="full hidden"></audio><span id="elevenlabs-voice-status" class="muted small full" role="status"></span></div>
-    <h2>References <span class="muted small">(approved identity images)</span></h2>
+    <section id="refs-sec"><h2>References <span class="muted small">(approved identity images)</span></h2>
     <p class="muted small" style="margin:.2em 0 .5em">Faces stay consistent when the models get this person from several angles: a front photo plus a three-quarter and a profile view. Upload real photos, or render the sheet below from your photo and use its best views. The angle tells shots which reference fits their framing.</p>
     <div class="cards">${(c.refs || []).map((r) => `<div class="card"><img class="thumb square" src="${media(r)}" data-zoom="${media(r)}">
       <div class="row small" style="margin-top:4px"><select class="small grow" data-ref-view="${esc(r)}" aria-label="Angle of this reference">${REF_VIEWS.map(([v, l]) => `<option value="${v}" ${refView(c, r) === v ? "selected" : ""}>${l}</option>`).join("")}</select>
       <button class="link danger" data-unref="${esc(r)}">remove</button></div></div>`).join("") || `<p class="muted">None yet. Upload photos of this person, or render a character sheet below and use its best views.</p>`}</div>
     ${(c.refs || []).length === 1 ? `<div class="notice small">Only one reference: faces turned away from the camera will not match. Render the sheet from this photo and use its three-quarter and profile views, or upload more photos.</div>` : ""}
-    <div class="row" style="margin-top:8px"><input type="file" id="ref-file" accept="image/*" multiple><select id="ref-view" aria-label="Angle of the photos to upload">${REF_VIEWS.map(([v, l]) => `<option value="${v}">${l}</option>`).join("")}</select><button id="ref-up">Upload references</button><button id="ref-fill">Fill fields from picture</button><span class="muted small">Several files at once; choose their angle first.</span></div>
-    <h2>Character sheet</h2>
+    <div class="row" style="margin-top:8px"><input type="file" id="ref-file" accept="image/*" multiple><select id="ref-view" aria-label="Angle of the photos to upload">${REF_VIEWS.map(([v, l]) => `<option value="${v}">${l}</option>`).join("")}</select><button id="ref-up">Upload references</button><button id="ref-fill">Fill fields from picture</button><span class="muted small">Several files at once; choose their angle first.</span></div></section>
+    <section id="sheet-sec"><h2>Character sheet</h2>
     <div class="row"><button class="primary" id="sheet-qwen" title="Redraws this person from up to 3 of their photos in front, three-quarter, profile and full-body views, so the sheet keeps the real face. Local and free.">Render from photos (Qwen Edit)</button><button id="sheet-flux">Render with Flux + LoRA</button><button id="sheet-z">Render with Z-Image</button>${imageOptions() ? `<span class="row"><select id="sheet-cloud" aria-label="Cloud image model">${imageOptions()}</select><button id="sheet-cloud-go" title="Keeps the face of the first reference photo">Render with this model</button></span>` : ""}
       <span class="muted small">Front, three-quarter, full body, profile. Save first if you changed the description.</span></div>
-    <div class="cards" style="margin-top:12px">${(c.sheet || []).slice().reverse().map((s) => `<div class="card"><img class="thumb square" src="${media(s.file)}" data-zoom="${media(s.file)}">
+    <div class="cards" style="margin-top:12px">${(c.sheet || []).slice().reverse().map((s) => `<div class="card"><img class="thumb square" src="${media(s.file)}" data-zoom="${media(s.file)}" data-sheet="${esc(s.file)}">
       <div class="row small muted" style="margin-top:6px"><span class="grow">${esc(s.view)} · ${sourceLabel(s.source)}${s.likeness != null ? ` · <span title="Face match with the photo (detector). Below 0.3 may not read as this person; 0.8+ looks copied.">likeness ${s.likeness}</span>` : ""}</span>
-      ${(c.refs || []).includes(s.file) ? `<span class="chip good">reference</span>` : `<button data-ref="${esc(s.file)}">Use as reference</button>`}</div></div>`).join("")}</div>`;
+      ${(c.refs || []).includes(s.file) ? `<span class="chip good">reference</span>` : `<button data-ref="${esc(s.file)}">Use as reference</button>`}</div></div>`).join("")}</div></section>`;
   const collect = () => ({
     name: $("#f-name").value, trigger: $("#f-trigger").value.trim(), appearance: $("#f-app").value.trim(),
     outfits: textToKv($("#f-outfits").value), default_outfit: $("#f-defout").value.trim() || "default",
@@ -1037,13 +1052,17 @@ async function viewCharacter(view, sid, cid) {
   };
   view.onclick = async (e) => {
     const t = e.target;
+    if (bulkPick(t)) return;
     if (t.dataset.zoom) zoom(t.dataset.zoom);
     if (t.dataset.ref) { await POST(`/api/s/${sid}/characters/${cid}/refs`, { add: t.dataset.ref }); route(); }
     if (t.dataset.unref) { await POST(`/api/s/${sid}/characters/${cid}/refs`, { remove: t.dataset.unref }); route(); }
   };
-  bulkSelect(view, "[data-unref]", async targets => {
+  bulkSelect($("#refs-sec"), "[data-unref]", async targets => {
     for (const t of targets) await POST(`/api/s/${sid}/characters/${cid}/refs`, { remove: t.dataset.unref });
-  }, route, "references");
+  }, route, "references", $("#refs-sec > h2"));
+  bulkSelect($("#sheet-sec"), "[data-sheet]", (targets) => removeGenerated(sid,
+    `/api/s/${sid}/characters/${cid}/sheet/remove`, targets.map((t) => t.dataset.sheet), "in use as references"),
+  route, "sheet images", $("#sheet-sec > h2"));
   App.refreshers.push(route);
 }
 
@@ -1073,10 +1092,10 @@ async function viewLocation(view, sid, lid) {
       <input type="file" id="p-file" accept="image/*"><button id="p-up">Upload</button></div>
     <h3>Approved</h3>
     <div class="cards">${Object.entries(l.plates || {}).map(([v, f]) => `<div class="card"><img class="thumb" src="${media(f)}" data-zoom="${media(f)}"><div class="small muted">${esc(v)}</div></div>`).join("") || `<p class="muted">none</p>`}</div>
-    <h3>Candidates</h3>
-    <div class="cards">${(l.candidates || []).slice().reverse().map((c) => `<div class="card"><img class="thumb" src="${media(c.file)}" data-zoom="${media(c.file)}">
+    <section id="cand-sec"><h3>Candidates</h3>
+    <div class="cards">${(l.candidates || []).slice().reverse().map((c) => `<div class="card"><img class="thumb" src="${media(c.file)}" data-zoom="${media(c.file)}" data-cand="${esc(c.file)}">
       <div class="row small muted" style="margin-top:6px"><span class="grow">${esc(c.variant)} · ${sourceLabel(c.source)}</span><button data-approve="${esc(c.file)}" data-var="${esc(c.variant)}" ${c.issues?.length ? 'data-issues="1"' : ""}>Approve</button></div>
-      ${c.issues?.length ? `<div class="small" style="color:var(--bad,#b91c1c)">⚠ ${c.issues.map(esc).join("; ")}: a plate must be an empty place, or these people are copied into every shot.</div>` : ""}</div>`).join("")}</div>`;
+      ${c.issues?.length ? `<div class="small" style="color:var(--bad,#b91c1c)">⚠ ${c.issues.map(esc).join("; ")}: a plate must be an empty place, or these people are copied into every shot.</div>` : ""}</div>`).join("")}</div></section>`;
   $("#save").onclick = async () => {
     await PUT(`/api/s/${sid}/locations/${lid}`, { name: $("#f-name").value, palette: $("#f-pal").value, description: $("#f-desc").value.trim(), variants: textToKv($("#f-var").value), ambience: $("#f-amb").value });
     toast("Saved."); route();
@@ -1114,6 +1133,7 @@ async function viewLocation(view, sid, lid) {
   };
   view.onclick = async (e) => {
     const t = e.target;
+    if (bulkPick(t)) return;
     if (t.dataset.zoom) zoom(t.dataset.zoom);
     if (t.dataset.approve) {
       if (t.dataset.issues && !(await ask("The detector found people in this plate. Every shot set here would copy them. Approve it anyway?", "Approve anyway", true))) return;
@@ -1122,6 +1142,9 @@ async function viewLocation(view, sid, lid) {
       route();
     }
   };
+  bulkSelect($("#cand-sec"), "[data-cand]", (targets) => removeGenerated(sid,
+    `/api/s/${sid}/locations/${lid}/candidates/remove`, targets.map((t) => t.dataset.cand), "approved plates"),
+  route, "candidates", $("#cand-sec > h3"));
   App.refreshers.push(route);
 }
 

@@ -1429,6 +1429,65 @@ def loc_describe_reference(sid: str, lid: str, body: dict | None = Body(default=
     return {**fields, "lighting": lighting, "day_variant": lighting, "variant": variant, "picture": picture}
 
 
+def _picked_files(body: dict, items: list[dict]) -> set[str]:
+    """{all: true} picks every generated image; {files: [...]} picks those (each must be in the list)."""
+    have = {x.get("file") for x in items if x.get("file")}
+    if body.get("all") is True:
+        return have
+    files = body.get("files")
+    if not isinstance(files, list) or not files or not all(isinstance(f, str) for f in files):
+        raise HTTPException(400, "Send files: [paths] or all: true.")
+    unknown = [f for f in files if f not in have]
+    if unknown:
+        raise HTTPException(400, f"Not among the generated images: {', '.join(unknown[:3])}")
+    return set(files)
+
+
+def _ensure_not_rendering(sid: str, kind: str, key: str, value: str, name: str):
+    for job in jobs.QUEUE.list():
+        params = job.get("params", {})
+        if job["status"] in ("queued", "running") and job.get("kind") == kind \
+                and params.get("sid") == sid and params.get(key) == value:
+            raise HTTPException(409, f"{name} is still rendering images. Wait for it, or cancel it, before removing.")
+
+
+@app.post("/api/s/{sid}/characters/{cid}/sheet/remove")
+def char_sheet_remove(sid: str, cid: str, body: dict = Body(...)):
+    """Remove generated character-sheet images from the list. Images in use as references stay; files stay on disk."""
+    c = store.get_character(sid, cid) or _404("character")
+    _ensure_not_rendering(sid, "sheet", "cid", cid, c.get("name") or cid)
+    picked = _picked_files(body, c.get("sheet") or [])
+    in_use = set(c.get("refs") or []) | {v for v in (c.get("outfit_refs") or {}).values() if isinstance(v, str)}
+    if c.get("locked"):
+        # A locked identity keeps every sheet view frames are drawn from: the views in the current brief look,
+        # and the whole sheet when there are no references (frames then take the face from the sheet).
+        if not c.get("refs"):
+            _guard(lambda: elements.guard_identity("character", c, what="removing sheet images"))
+        look = prompts.brief_look(c)
+        in_use |= {x.get("file") for x in c.get("sheet") or [] if look and x.get("brief_look") == look}
+    kept = sorted(picked & in_use)
+    gone = picked - in_use
+    if gone:
+        c["sheet"] = [x for x in c.get("sheet") or [] if x.get("file") not in gone]
+        c = store.save_character(sid, c, bump=False)
+    return {"character": c, "removed": len(gone), "kept": kept}
+
+
+@app.post("/api/s/{sid}/locations/{lid}/candidates/remove")
+def loc_candidates_remove(sid: str, lid: str, body: dict = Body(...)):
+    """Remove generated plate candidates from the list. Approved plates stay; files stay on disk."""
+    loc = store.get_location(sid, lid) or _404("location")
+    _ensure_not_rendering(sid, "plates", "lid", lid, loc.get("name") or lid)
+    picked = _picked_files(body, loc.get("candidates") or [])
+    approved = {f for f in (loc.get("plates") or {}).values() if isinstance(f, str)}
+    kept = sorted(picked & approved)
+    gone = picked - approved
+    if gone:
+        loc["candidates"] = [x for x in loc.get("candidates") or [] if x.get("file") not in gone]
+        loc = store.save_location(sid, loc, bump=False)
+    return {"location": loc, "removed": len(gone), "kept": kept}
+
+
 @app.post("/api/s/{sid}/locations/{lid}/approve")
 def loc_approve(sid: str, lid: str, body: dict = Body(...)):
     loc = store.get_location(sid, lid) or _404("location")

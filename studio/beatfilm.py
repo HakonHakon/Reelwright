@@ -255,7 +255,7 @@ def fact_checks(b: dict, sc: dict, names: dict) -> list[dict]:
             out.append({"q": f"Is {name} looking straight into the camera?", "expect": True, "auto": True})
         if (f.get("feeling") or "").strip():
             out.append({"q": f"Does {name}'s face look {_visible_feeling(f['feeling'])}?", "expect": True, "auto": True})
-        if (f.get("where") or "").strip():
+        if (f.get("where") or "").strip() and b.get("framing", "wide") in ("wide", "full", "medium"):
             out.append({"q": f"Is {name} {f['where'].strip().rstrip('.')}?", "expect": True, "auto": True})
     return out
 
@@ -298,7 +298,8 @@ def style_checks(style: dict) -> list[dict]:
     different film)."""
     look = (style or {}).get("look", "").lower()
     if any(w in look for w in ("photoreal", "live-action", "live action", "real human")):
-        return [{"q": PHOTO_Q, "expect": True, "auto": True}]
+        return [{"q": PHOTO_Q, "expect": True, "auto": True, "soft": True}]   # ranks only: Codex calls most AI
+                                                                              # pictures airbrushed
     return []
 
 
@@ -378,9 +379,8 @@ Rules:
 - `facts`: one entry per person in the picture: `looks_at` = the character id their EYES are on (also when that
   person is outside a close-up's frame), or "camera" only if the story wants eye contact with the viewer, or "" for
   nowhere in particular (eating, reading, looking out of a window); `feeling` = one or two words for what their face
-  shows (calm, unaware, shocked, proud, sad...); `where` = where they stand in THIS picture in screen terms, the
-  part of the story that matters ("standing inside the open doorway on the LEFT, in the background behind Maryam",
-  "in the foreground on the RIGHT by the counter"). These become fixed checks automatically ("Are Maryam's eyes looking
+  shows (calm, unaware, shocked, proud, sad...); `where` = ONLY the place they stand, a few words ("inside the
+  open doorway", "by the counter on the right"); no framing, no gaze, no pose; "" in close-ups. These become fixed checks automatically ("Are Maryam's eyes looking
   at Hakon, not at the camera?", "Does her face look shocked?"), so be exact: someone who has noticed another
   person looks at them; someone who has not noticed does not.
 - `checks`: 1-3 extra yes/no questions for what facts cannot say: actions, props ("Is the man standing
@@ -822,6 +822,22 @@ def _apply_likeness(cx, cand: dict, path: str, present: list[str]) -> dict:
     return cand
 
 
+def repair_prompt(checks: list[dict], cand: dict) -> str:
+    """An edit instruction that fixes only what a candidate failed."""
+    want = {c["q"]: c.get("expect", True) for c in checks}
+    fixes = []
+    for q in cand.get("failed") or []:
+        if q.startswith("Face: "):
+            name = q[6:].split(" does not")[0]
+            fixes.append(f"make {name}'s face look exactly like the same person in image 2")
+        elif q == EYE_CONTACT_Q:
+            fixes.append("nobody looks into the camera: turn every person's eyes away from the lens")
+        else:
+            fixes.append(("make this true: " if want.get(q, True) else "make this false: ") + q.rstrip("?"))
+    return ("Edit image 1. Fix only the following, and keep everything else exactly the same (room, camera, light, "
+            "people, faces, clothes, poses): " + "; ".join(fixes) + ". Photorealistic film still, no text.")
+
+
 def make_keyframe(cx: _Ctx, sc: dict, i: int, force=False) -> dict:
     b = sc["beats"][i]
     kf = b["keyframe"]
@@ -837,9 +853,19 @@ def make_keyframe(cx: _Ctx, sc: dict, i: int, force=False) -> dict:
     kf.update(candidates=[] if force else kf.get("candidates") or [], status="drawing", prompt=prompt)
     for rnd in range(int(conf["rounds"])):
         cx.job.check()
-        cx.say(f"{b['id']}: drawing {conf['candidates']} pictures (try {rnd + 1}) - {b['text'][:80]}")
-        paths = gen_edit(cx.s, prompt, images, cx.seed + 101 * (i + 1) + 7 * rnd, cx.size["image"],
-                         conf["candidates"], os.path.join(cx.dir, sc["id"]), f"{b['id']}_r{rnd}_{cx.seed}")
+        best = pick(kf["candidates"])
+        if rnd and best:
+            # Repair the closest picture instead of drawing new ones: fixing one or two things in an otherwise
+            # right picture succeeds far more often than a fresh draw getting everything right at once.
+            fix = repair_prompt(checks, best)
+            cx.say(f"{b['id']}: repairing the closest picture (try {rnd + 1}) - {fix[:160]}")
+            paths = gen_edit(cx.s, fix, [cx.abs(best["file"])] + images[1:2], cx.seed + 101 * (i + 1) + 7 * rnd,
+                             cx.size["image"], conf["candidates"], os.path.join(cx.dir, sc["id"]),
+                             f"{b['id']}_r{rnd}_{cx.seed}")
+        else:
+            cx.say(f"{b['id']}: drawing {conf['candidates']} pictures (try {rnd + 1}) - {b['text'][:80]}")
+            paths = gen_edit(cx.s, prompt, images, cx.seed + 101 * (i + 1) + 7 * rnd, cx.size["image"],
+                             conf["candidates"], os.path.join(cx.dir, sc["id"]), f"{b['id']}_r{rnd}_{cx.seed}")
         res = _check_images(cx, [(p, checks) for p in paths])
         for p, r in zip(paths, res):
             sc_ = _apply_likeness(cx, score(checks, r["answers"]), p, b.get("present") or [])

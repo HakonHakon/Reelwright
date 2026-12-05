@@ -290,3 +290,13 @@ def test_a_face_that_drifts_from_the_actor_fails(monkeypatch):
     cx = type("Cx", (), {"names": {"hakon": "Hakon", "maryam": "Maryam"}})()
     cand = beatfilm._apply_likeness(cx, {"passed": True, "score": 1.0, "failed": []}, "x.png", ["hakon", "maryam"])
     assert not cand["passed"] and cand["failed"] == ["Face: Hakon does not look like the actor (0.12)"]
+
+
+def test_retries_repair_the_closest_picture(project, engines):
+    sid, eid = project
+    calls, answers = engines
+    answers["fail_first_round"].add("SC1_B3")
+    beatfilm.job_keyframes(Job(), sid, eid)
+    b3 = [c for c in calls["edit"] if c["stem"].startswith("SC1_B3")]
+    assert len(b3) == 2 and "_r0_" in b3[1]["images"][0] and b3[1]["prompt"].startswith("Edit image 1. Fix only")
+    assert "make this true: Are Maryam's eyes looking at Hakon" in b3[1]["prompt"]

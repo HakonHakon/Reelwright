@@ -1,0 +1,166 @@
+// Reelwright - Film tab: the beat film. Write what happens -> beats -> checked keyframes -> video -> cut.
+"use strict";
+
+const FILM_FRAMINGS = ["wide", "full", "medium", "medium close-up", "close-up"];
+
+function filmCounts(f) {
+  let beats = 0, passed = 0, failing = 0, clips = 0, clipsDone = 0;
+  for (const sc of f.scenes || []) {
+    sc.beats.forEach((b, i) => {
+      beats++;
+      if (b.keyframe?.status === "passed" || b.keyframe?.approved) passed++;
+      else if (b.keyframe?.selected) failing++;
+      const next = sc.beats[i + 1];
+      if ((next && !next.cut) || (b.duration || 0) >= 0.4) { clips++; if (b.clip?.file) clipsDone++; }
+    });
+  }
+  return { beats, passed, failing, clips, clipsDone };
+}
+
+function checksToText(checks) {
+  return (checks || []).map((c) => `${c.expect === false ? "no" : "yes"}: ${c.q}`).join("\n");
+}
+
+function factsToText(facts) {
+  return (facts || []).map((f) => `${f.who} -> ${f.looks_at || "-"}${f.feeling ? ": " + f.feeling : ""}`).join("\n");
+}
+
+function textToFacts(text) {
+  return text.split("\n").map((l) => l.match(/^\s*([\w-]+)\s*->\s*([\w-]*)\s*(?::\s*(.*))?$/)).filter(Boolean)
+    .map((m) => ({ who: m[1], looks_at: m[2] === "-" ? "" : m[2], feeling: (m[3] || "").trim() }));
+}
+
+function textToChecks(text) {
+  return text.split("\n").map((l) => l.trim()).filter(Boolean).map((l) => {
+    const m = l.match(/^(yes|no)\s*[:\-]\s*(.+)$/i);
+    return m ? { q: m[2].trim(), expect: m[1].toLowerCase() === "yes" } : { q: l, expect: true };
+  });
+}
+
+function beatCard(ctx, sc, b, i) {
+  const kf = b.keyframe || {}, sel = (kf.candidates || []).find((c) => c.file === kf.selected);
+  const names = (ids) => (ids || []).map((id) => ctx.chars[id]?.name || id).join(", ") || "nobody";
+  const status = kf.approved ? `<span class="chip good">approved</span>`
+    : kf.status === "passed" ? `<span class="chip good">checks passed</span>`
+    : kf.selected ? `<span class="chip bad">checks failing</span>` : `<span class="chip">not drawn</span>`;
+  const answers = sel?.answers || {};
+  const checks = Object.keys(answers).length ? Object.entries(answers).map(([q, a]) => {
+    // The automatic checks expect "no"; show them as the fact that was checked.
+    const auto = { "Is there any written text, caption, logo or watermark in the image?": "No text, logo or watermark",
+      "Is any person's gaze directed straight into the camera lens (eye contact with the viewer)?": "Nobody looks into the camera" };
+    const exp = (b.checks || []).find((c) => c.q === q)?.expect ?? !auto[q];
+    const ok = a === exp;
+    const label = auto[q] || q.replace(/\s*Count every person, even partly visible\.$/, "");
+    return `<li class="${ok ? "ok" : "no"}">${ok ? "✓" : "✗"} ${esc(label)}</li>`;
+  }).join("") : (b.checks || []).map((c) => `<li>· ${esc(c.q)} <span class="muted">(${c.expect ? "yes" : "no"})</span></li>`).join("");
+  const clip = b.clip || {};
+  const nextSame = sc.beats[i + 1] && !sc.beats[i + 1].cut;
+  const move = nextSame ? `moves to beat ${i + 2} in ${(b.duration || 2).toFixed(1)}s` : (b.duration >= 0.4 ? `holds ${b.duration.toFixed(1)}s` : "no clip (the next beat cuts)");
+  return `<article class="beat card" data-beat="${esc(b.id)}">
+    <div class="beat-head"><b>${i + 1}. ${esc(b.text || "")}</b>
+      <div class="row small"><span class="chip">${b.cut ? "new shot" : "same shot"}</span><span class="chip">${esc(b.framing)}</span>
+      <span class="chip">${esc(names(b.present))}</span>${status}</div></div>
+    <div class="beat-body">
+      <div class="beat-pic">${kf.selected ? `<img src="${media(kf.selected)}" data-zoom="${media(kf.selected)}" alt="Keyframe ${i + 1}">` : `<div class="beat-empty">no picture yet</div>`}</div>
+      <div class="beat-info">
+        <ul class="beat-checks">${checks}</ul>
+        <div class="small muted">Video: ${esc(move)}${b.motion ? ` · ${esc(b.motion)}` : ""}</div>
+        ${clip.file ? `<video class="beat-clip" src="${media(clip.file)}" controls playsinline preload="metadata" muted loop></video>
+          <div class="small muted">${clip.trim ? `trimmed at ${clip.trim}s (the picture drifted from the beat)` : ""}${clip.status === "check" ? " ⚠ mid-move frames failed a check" : ""}</div>` : ""}
+        ${(b.dialogue || []).map((d) => `<div class="small">🗨 <b>${esc(ctx.chars[d.speaker]?.name || d.speaker)}</b>: ${esc(d.line)}</div>`).join("")}
+      </div>
+    </div>
+    ${(kf.candidates || []).length > 1 ? `<details class="beat-cands"><summary>${kf.candidates.length} pictures drawn · pick another</summary>
+      <div class="cand-row">${kf.candidates.map((c) => `<button class="cand ${c.file === kf.selected ? "on" : ""} ${c.passed ? "pass" : "fail"}" data-pick="${esc(c.file)}" title="${esc(c.passed ? "passed" : "failed: " + (c.failed || []).join("; "))}"><img src="${media(c.file)}" alt=""><span>${c.passed ? "✓" : "✗"}</span></button>`).join("")}</div></details>` : ""}
+    <details class="beat-edit"><summary>Edit beat</summary>
+      <div class="form-grid">
+        <div class="full"><label>What happens</label><input data-f="text" value="${esc(b.text || "")}"></div>
+        <div class="full"><label>Picture (an edit of the previous picture${b.cut ? "; this beat starts a new shot" : ""})</label><textarea data-f="frame_prompt" rows="3">${esc(b.frame_prompt || "")}</textarea></div>
+        <div class="full"><label>Who looks at whom, one per line: <code>maryam -&gt; hakon: shocked</code> (eyes on whom: feeling; <code>-</code> for nobody)</label><textarea data-f="facts" rows="2">${esc(factsToText(b.facts))}</textarea></div>
+        <div class="full"><label>Other checks, one per line: <code>yes: question</code> or <code>no: question</code></label><textarea data-f="checks" rows="3">${esc(checksToText(b.checks))}</textarea></div>
+        <div class="full"><label>Movement in the video that starts here</label><textarea data-f="motion" rows="2">${esc(b.motion || "")}</textarea></div>
+        <div><label>Seconds</label><input data-f="duration" type="number" min="0" max="5" step="0.5" value="${b.duration || 0}"></div>
+        <div><label>Framing</label><select data-f="framing">${FILM_FRAMINGS.map((x) => `<option ${x === b.framing ? "selected" : ""}>${x}</option>`).join("")}</select></div>
+        <div class="full row"><button data-save>Save</button><button data-redraw>Save and redraw from here</button><button data-remake ${kf.selected ? "" : "disabled"}>Remake this video</button></div>
+      </div></details>
+  </article>`;
+}
+
+async function tabFilm(el, ctx) {
+  const f = ctx.e.film || { scenes: [] }, n = filmCounts(f), base = ctx.base;
+  const busy = (await GET("/api/jobs")).some((j) => j.kind === "film" && ["queued", "running"].includes(j.status) && j.params?.eid === ctx.eid && j.params?.sid === ctx.sid);
+  const out = f.output || {};
+  el.innerHTML = `
+    <section class="card film-brief">
+      <h2>What happens</h2>
+      <p class="muted small">Write the film in a few sentences: who, where, what they do, how they react. The planner splits it into beats: moments
+        you could photograph. Every beat gets a picture that must pass yes/no checks ("is she looking at him?") before any video is made,
+        and the video only moves from one approved picture to the next. Everything runs on this PC.</p>
+      <textarea id="film-brief" rows="5" placeholder="Maryam sips coffee in her kitchen. Hakon walks in behind her in a pink sports bra...">${esc(f.brief || ctx.e.story || "")}</textarea>
+      <div class="row" style="margin-top:8px"><button id="film-plan" ${busy ? "disabled" : ""}>${f.scenes?.length ? "Re-plan beats" : "Plan beats"}</button>
+        <button class="primary" id="film-make" ${busy ? "disabled" : ""}>Make film</button>
+        <span class="muted small grow">${busy ? "Working… progress is in Activity." : "Make film runs everything: plan, pictures, checks, video, music and the cut."}</span></div>
+    </section>
+    ${out.file ? `<section class="final-film"><h2>Film · ${fmtSec(out.seconds || 0)}</h2>
+      <video class="film-video" playsinline preload="metadata" controls src="${media(out.file)}"></video>
+      <div class="row"><a href="${media(out.file)}" download>film.mp4</a></div></section>` : ""}
+    ${f.scenes?.length ? `<div class="card row film-steps">
+      <span class="chip ${n.passed === n.beats ? "good" : "accent"}">pictures ${n.passed}/${n.beats} passed</span>
+      ${n.failing ? `<span class="chip bad">${n.failing} failing</span>` : ""}
+      <span class="chip ${n.clipsDone === n.clips ? "good" : ""}">video ${n.clipsDone}/${n.clips}</span>
+      <span class="grow"></span>
+      <button id="film-kf" ${busy ? "disabled" : ""}>Draw pictures</button>
+      <button id="film-clips" ${busy || !n.beats ? "disabled" : ""}>Make video</button>
+      <button id="film-cut" ${busy || !n.clipsDone ? "disabled" : ""}>Cut film</button></div>` : ""}
+    ${(f.scenes || []).map((sc) => `<section class="film-scene" data-scene="${esc(sc.id)}">
+      <h2>${esc(sc.title)}</h2>
+      <div class="scene-set">${sc.plate?.selected ? `<img src="${media(sc.plate.selected)}" data-zoom="${media(sc.plate.selected)}" alt="Empty set">` : ""}
+        <div><p class="small"><b>Set:</b> ${esc(sc.location)}</p><p class="small"><b>Blocking:</b> ${esc(sc.blocking || "")}</p>
+        <p class="small">${(sc.cast || []).map((c) => `<b>${esc(ctx.chars[c.id]?.name || c.id)}</b> wears ${esc(c.wardrobe)}`).join(" · ")}</p></div></div>
+      <div class="beats">${sc.beats.map((b, i) => beatCard(ctx, sc, b, i)).join("")}</div></section>`).join("")}`;
+
+  const job = async (step, body = {}) => {
+    try { await POST(`${base}/film/${step}`, body); toast("Started. Progress is in Activity."); pollJobs(); route(); }
+    catch (err) { toast(String(err.message || err), true); }
+  };
+  const saveBrief = () => POST(`${base}/film_edit`, { brief: $("#film-brief").value });
+  $("#film-plan").onclick = async () => {
+    if (f.scenes?.length && !(await ask("Re-plan the beats? Pictures and video made so far are replaced.", "Re-plan", true))) return;
+    await saveBrief(); job("plan", { brief: $("#film-brief").value });
+  };
+  $("#film-make").onclick = async () => {
+    const brief = $("#film-brief").value.trim();
+    const changed = brief !== (f.brief || "").trim();
+    if (!brief) return toast("Write what happens first", true);
+    job("make", changed || !f.scenes?.length ? { brief } : {});
+  };
+  if ($("#film-kf")) {
+    $("#film-kf").onclick = () => job("keyframes");
+    $("#film-clips").onclick = () => job("clips");
+    $("#film-cut").onclick = () => job("cut");
+  }
+  el.onclick = async (e) => {
+    const t = e.target;
+    if (t.dataset.zoom) return zoom(t.dataset.zoom);
+    const card = t.closest("[data-beat]");
+    if (!card) return;
+    const bid = card.dataset.beat;
+    const pickBtn = t.closest("[data-pick]");
+    if (pickBtn) {
+      await POST(`${base}/film_edit`, { beat: bid, select: pickBtn.dataset.pick });
+      toast("Picture chosen. Make the video again for the clips that use it.");
+      return route();
+    }
+    if (t.dataset.save !== undefined || t.dataset.redraw !== undefined) {
+      const v = (k) => card.querySelector(`[data-f="${k}"]`).value;
+      try {
+        await POST(`${base}/film_edit`, { beat: bid, set: { text: v("text"), frame_prompt: v("frame_prompt"), motion: v("motion"),
+          duration: Math.max(0, Math.min(5, +v("duration") || 0)), framing: v("framing"), checks: textToChecks(v("checks")), facts: textToFacts(v("facts")) } });
+      } catch (err) { return toast(String(err.message || err), true); }
+      if (t.dataset.redraw !== undefined) return job("keyframes", { beat_ids: [bid], force: true });
+      toast("Saved"); return route();
+    }
+    if (t.dataset.remake !== undefined) return job("clips", { beat_ids: [bid], force: true });
+  };
+  App.refreshers.push(route);
+}

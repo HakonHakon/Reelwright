@@ -1,7 +1,9 @@
 // Reelwright - episode views: story, shots, frames, animatic, takes, cut.
 "use strict";
 
-const TABS = [["story", "1. Story", null, "Story"], ["shots", "2. Shot list", "shots", "Shots"], ["frames", "3. Multi-shot video", "frames", "Create"],
+// "Film" is the beat film (film.js): checked keyframes, then video between them. The numbered stages after it are
+// the older per-shot workflow, kept for manual work.
+const TABS = [["film", "Film", null, "Film"], ["story", "1. Story", null, "Story"], ["shots", "2. Shot list", "shots", "Shots"], ["frames", "3. Multi-shot video", "frames", "Create"],
   ["animatic", "4. Animatic", "animatic", "Animatic"], ["takes", "5. Takes", "takes", "Takes"], ["cut", "6. Cut", null, "Cut"]];
 const FRAMINGS = ["extreme wide", "wide", "full", "medium wide", "medium", "medium close-up", "close-up", "extreme close-up", "over-the-shoulder", "two-shot", "insert"];
 const POSITIONS = ["left", "right", "center", "background", "foreground"];
@@ -31,7 +33,7 @@ function planNotices(e) {
 // The panel is drawn at its final height straight away (last result, or a placeholder of the same height) and
 // filled in when the readiness check returns, so nothing below it jumps while the page is in use.
 const ELEMENTS_HTML = {};
-const ELEMENT_TABS = ["story", "shots", "frames"];   // where references are approved; Takes/Cut keep the editor's space
+const ELEMENT_TABS = ["story", "shots", "frames"];   // the Film tab shows its own cast and set   // where references are approved; Takes/Cut keep the editor's space
 const ELEMENTS_PLACEHOLDER = `<details class="card"><summary><b>Elements</b> <span class="chip">…</span>
   <span class="muted small">Characters and locations are kept consistent by their reference images.</span></summary></details>`;
 async function paintElements(host, ctx) {
@@ -69,7 +71,8 @@ const DIRECTOR_FIELDS = { action: "What happens", camera: "Camera", framing: "Fr
   video_model: "Video model", video_mode: "Video mode", location_id: "Location", time_of_day: "Time of day", light: "Light", characters: "Cast",
   image_prompt_extra: "Frame notes", motion_prompt_extra: "Motion notes", sound: "Sound", notes: "Notes", start_mode: "Starts from",
   appearance: "Appearance", acting_notes: "Acting notes", default_outfit: "Default outfit", outfit: "Outfit",
-  look: "Look", grade: "Colour grade", negative: "Avoid" };
+  look: "Look", grade: "Colour grade", negative: "Avoid",
+  text: "What happens", frame_prompt: "Picture", motion: "Movement", duration: "Seconds", checks: "Checks" };
 const DIRECTOR_EXAMPLES = ["Make shot 3 a close-up", "Maryam wears the red dress from scene 2 on", "We are 6 seconds too long"];
 const MOVIE_DIRECTOR_EXAMPLES = ["The current frame is too dark; make the lighting warmer", "The take changes the character's face; keep the approved look", "I want a quieter, slower camera move"];
 function directorTarget(ctx, a) {
@@ -85,6 +88,11 @@ function directorTarget(ctx, a) {
   if (a.type === "edit_character") return { key: `char:${t}`, label: ctx.chars[t]?.name || t, sub: "Character", entity: ctx.chars[t] };
   if (a.type === "edit_location") return { key: `loc:${t}`, label: ctx.locs[t]?.name || t, sub: "Location", entity: ctx.locs[t] };
   if (a.type === "edit_style") return { key: "style", label: "Project style", sub: "Every new frame", entity: ctx.d.bible?.style };
+  if (["edit_beat", "redraw_beat", "remake_beat_video"].includes(a.type)) {
+    const beat = (ctx.e.film?.scenes || []).flatMap((sc) => sc.beats).find((b) => b.id === t);
+    return { key: `beat:${t}`, label: `Beat ${t}`, sub: beat?.text, entity: beat };
+  }
+  if (a.type === "make_film") return { key: "film", label: "Film", sub: "Everything still missing, then the cut" };
   const [kind, id] = t.split(":");
   return { key: `el:${t}`, label: (kind === "location" ? ctx.locs[id] : ctx.chars[id])?.name || id || t, sub: kind === "location" ? "Location" : "Character" };
 }
@@ -329,15 +337,15 @@ async function viewEpisode(view, sid, eid, tab) {
   view.innerHTML = `<div id="ep-head"></div><div id="director-panel"></div><div id="tab"></div>`;
   const paintHead = () => {
     const e = ctx.e, g = e.gates || {};
-    const done = { story: e.shots.length > 0 || (e.scenes || []).length > 0, shots: !!g.shots, frames: !!g.frames, animatic: !!g.animatic, takes: !!g.takes, cut: !!(e.outputs && e.outputs.final) };
+    const done = { film: !!e.film?.output?.file, story: e.shots.length > 0 || (e.scenes || []).length > 0, shots: !!g.shots, frames: !!g.frames, animatic: !!g.animatic, takes: !!g.takes, cut: !!(e.outputs && e.outputs.final) };
     const nDone = Object.values(done).filter(Boolean).length;
     $("#ep-head").innerHTML = `
     <div class="page-head"><div class="grow"><h1>${esc(e.title)}</h1>
-      <div class="row sub"><span class="chip">${e.shots.length} shots</span><span class="chip">runtime ${fmtSec(e._runtime)}</span><span class="chip">est. render ${fmtSec(e._estimate_s)} at ${e._settings.takes_per_shot} takes/shot</span><span class="chip ${nDone === 6 ? "good" : "accent"}">${nDone}/6 stages done</span></div></div></div>
+      <div class="row sub"><span class="chip">${e.shots.length} shots</span><span class="chip">runtime ${fmtSec(e._runtime)}</span><span class="chip">est. render ${fmtSec(e._estimate_s)} at ${e._settings.takes_per_shot} takes/shot</span><span class="chip ${nDone === TABS.length ? "good" : "accent"}">${nDone}/${TABS.length} stages done</span></div></div></div>
     ${planNotices(e)}
     ${ELEMENT_TABS.includes(tab) ? `<div id="ep-elements">${ELEMENTS_HTML[ctx.eid] ?? ELEMENTS_PLACEHOLDER}</div>` : ""}
     <nav class="tabs" aria-label="Episode stages">${TABS.map(([k, label, gate, short], i) => `<a href="#/s/${sid}/e/${eid}/${k}" class="${k === tab ? "on" : ""} ${done[k] ? "done" : ""}" ${k === tab ? 'aria-current="page"' : ""}><span class="n">${done[k] ? ic("check") : i + 1}</span><span class="tl">${label.replace(/^\d+\.\s*/, "")}</span><span class="ts">${short}</span>${gate && g[gate] ? `<span class="gate chip good">approved</span>` : ""}</a>`).join("")}</nav>
-    <div class="progress"><div style="width:${Math.round((nDone / 6) * 100)}%"></div></div>`;
+    <div class="progress"><div style="width:${Math.round((nDone / TABS.length) * 100)}%"></div></div>`;
     paintElements($("#ep-elements"), ctx);
     // The Director button lives in the sticky top bar, so it stays in reach however far the page is scrolled.
     const toggle = $("#director-toggle");
@@ -355,7 +363,7 @@ async function viewEpisode(view, sid, eid, tab) {
   paintDirector($("#director-panel"), ctx);
   if (!movieDirectorPage) document.body.classList.add("has-stepper");  // phones: the stage stepper takes the bottom bar
   const el = $("#tab");
-  const fn = { story: tabStory, shots: tabShots, frames: tabFrames, animatic: tabAnimatic, takes: tabTakes, cut: tabCut }[tab] || tabStory;
+  const fn = { film: tabFilm, story: tabStory, shots: tabShots, frames: tabFrames, animatic: tabAnimatic, takes: tabTakes, cut: tabCut }[tab] || tabStory;
   if (!movieDirectorPage) await fn(el, ctx);
   else {
     Director.moviePoll = setInterval(async () => {

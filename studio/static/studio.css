@@ -1559,3 +1559,31 @@ body.movie-director-mode .dir-compose textarea { max-height: 220px; }
   #take-library .take-cands.portrait .cand { flex-basis: min(240px, 70vw); max-width: min(240px, 70vw); }
   #take-library .take-cands .cand-pop { left: auto; right: 0; }
 }
+
+/* Film tab (beat film) */
+.film-brief textarea { width: 100%; }
+.film-steps { flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+.film-scene { margin-top: 18px; }
+.scene-set { display: flex; gap: 12px; align-items: flex-start; margin-bottom: 10px; }
+.scene-set img { width: 120px; border-radius: 8px; cursor: zoom-in; flex: none; }
+.scene-set p { margin: 0 0 6px; }
+.beats { display: grid; gap: 12px; }
+.beat { padding: 12px; }
+.beat-head { display: flex; flex-direction: column; gap: 6px; margin-bottom: 10px; }
+.beat-body { display: grid; grid-template-columns: minmax(140px, 220px) 1fr; gap: 12px; }
+.beat-pic img { width: 100%; border-radius: 8px; cursor: zoom-in; display: block; }
+.beat-empty { aspect-ratio: 9 / 16; border: 1px dashed var(--rule-2); border-radius: 8px; display: grid; place-items: center; color: var(--faint); }
+.beat-checks { list-style: none; padding: 0; margin: 0 0 8px; font-size: 13px; }
+.beat-checks li { margin: 2px 0; }
+.beat-checks li.ok { color: var(--ok); }
+.beat-checks li.no { color: var(--bad); }
+.beat-clip { width: 100%; max-width: 260px; border-radius: 8px; margin-top: 8px; display: block; }
+.beat-cands summary, .beat-edit summary { cursor: pointer; margin-top: 10px; }
+.cand-row { display: flex; gap: 8px; overflow-x: auto; padding: 8px 0; }
+.cand { position: relative; padding: 0; border: 2px solid transparent; border-radius: 8px; background: none; flex: none; }
+.cand img { width: 72px; border-radius: 6px; display: block; }
+.cand.on { border-color: var(--ink); }
+.cand span { position: absolute; top: 2px; right: 4px; font-weight: 700; text-shadow: 0 0 3px #000; }
+.cand.pass span { color: var(--ok); }
+.cand.fail span { color: var(--bad); }
+@media (max-width: 640px) { .beat-body { grid-template-columns: 1fr; } .beat-pic img, .beat-empty { max-width: 260px; } }

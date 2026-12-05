@@ -1,0 +1,253 @@
+"""Beat film: beats become checked keyframes, video only moves between approved pictures (engines mocked)."""
+import os
+
+import pytest
+from fastapi.testclient import TestClient
+from PIL import Image
+
+from studio import beatfilm, jobs, settings, store
+from studio.app import app
+
+
+def _beat(text, cut=False, duration=0.0, present=("maryam",), checks=()):
+    return {"text": text, "cut": cut, "framing": "wide", "frame_prompt": text, "motion": text + " moves",
+            "duration": duration, "present": list(present), "checks": [{"q": q, "expect": e} for q, e in checks]}
+
+
+@pytest.fixture
+def project(tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "DATA_ROOT", str(tmp_path))
+    monkeypatch.setattr(settings, "SETTINGS_PATH", str(tmp_path / "settings.json"))
+    sid = store.create_series("Kitchen")["id"]
+    for name in ("Maryam", "Hakon"):
+        c = store.new_character(name, appearance=f"{name} look")
+        ref = os.path.join(store.char_dir(sid, c["id"]), "refs", "full_body.png")
+        os.makedirs(os.path.dirname(ref), exist_ok=True)
+        Image.new("RGB", (8, 8)).save(ref)
+        c["refs"] = [store.rel(ref)]
+        store.save_character(sid, c, bump=False)
+    eid = store.create_episode(sid, "Pink Kitchen")["id"]
+    film = beatfilm.normalize({"brief": "b", "scenes": [{
+        "title": "Kitchen", "location": "a kitchen with a doorway on the left", "blocking": "she is right",
+        "cast": [{"id": "maryam", "wardrobe": "grey hoodie"}, {"id": "hakon", "wardrobe": "pink"}],
+        "beats": [_beat("alone", cut=True, duration=3, checks=[("Is she sipping?", True)]),
+                  _beat("he is in the door", duration=2, present=("maryam", "hakon")),
+                  _beat("she looks at him", present=("maryam", "hakon"), checks=[("Is she looking at him?", True)]),
+                  _beat("close-up", cut=True, duration=1.6)]}]})
+    film["scenes"][0]["beats"][1]["new_in_frame"] = ["hakon"]
+
+    def apply(ep):
+        ep["film"] = film
+    store.update_episode(sid, eid, apply)
+    return sid, eid
+
+
+class Job:
+    def __init__(self):
+        self.log, self.progress = [], [0, 0]
+
+    def say(self, m):
+        self.log.append(m)
+
+    def check(self):
+        pass
+
+
+@pytest.fixture
+def engines(monkeypatch, tmp_path):
+    """Fake GPU: pictures are tiny PNGs named by call; the vision model answers from `answers`."""
+    calls = {"edit": [], "clips": [], "vision": []}
+    answers = {"fail_first_round": set()}
+
+    def write(dest_dir, stem, n):
+        os.makedirs(dest_dir, exist_ok=True)
+        out = []
+        for i in range(n):
+            p = os.path.join(dest_dir, f"{stem}_{i}.png")
+            Image.new("RGB", (8, 8)).save(p)
+            out.append(p)
+        return out
+
+    monkeypatch.setattr(beatfilm, "gen_plate", lambda s, prompt, seed, size, n, d, stem: write(d, stem, n))
+
+    def gen_edit(s, prompt, images, seed, size, n, d, stem):
+        calls["edit"].append({"stem": stem, "images": list(images), "prompt": prompt})
+        return write(d, stem, n)
+    monkeypatch.setattr(beatfilm, "gen_edit", gen_edit)
+
+    def vision(s, image, checks):
+        calls["vision"].append((os.path.basename(image), [c["q"] for c in checks]))
+        name = os.path.basename(image)
+        bad = any(name.startswith(b) and "_r0_" in name for b in answers["fail_first_round"])
+        return [(not c.get("expect", True)) if bad else c.get("expect", True) for c in checks]
+    monkeypatch.setattr(beatfilm, "vision", vision)
+    monkeypatch.setattr(beatfilm, "free_gpu", lambda s: None)
+    monkeypatch.setattr(beatfilm, "unload_vision", lambda s: None)
+
+    def render_clip(s, prompt, first, last, seconds, size, seed, dest, loras=None):
+        calls["clips"].append({"first": first, "last": last, "seconds": seconds, "dest": dest})
+        os.makedirs(os.path.dirname(dest), exist_ok=True)
+        open(dest, "wb").write(b"mp4")
+        return dest
+    monkeypatch.setattr(beatfilm, "render_clip", render_clip)
+    monkeypatch.setattr(beatfilm, "duration_of", lambda p: 2.0)
+
+    def frame_at(video, t, dest):
+        Image.new("RGB", (8, 8)).save(dest)
+        return dest
+    monkeypatch.setattr(beatfilm, "frame_at", frame_at)
+    return calls, answers
+
+
+def test_clip_plan_moves_between_keyframes_and_holds_only_when_asked(project):
+    sid, eid = project
+    sc = store.get_episode(sid, eid)["film"]["scenes"][0]
+    plan = beatfilm.clip_plan(sc)
+    assert [(p["beat"], p["mode"], p["to"]) for p in plan] == [
+        ("SC1_B1", "flf", "SC1_B2"), ("SC1_B2", "flf", "SC1_B3"), ("SC1_B4", "hold", None)]
+
+
+def test_keyframes_chain_edits_and_check_every_picture(project, engines):
+    sid, eid = project
+    calls, _ = engines
+    beatfilm.job_keyframes(Job(), sid, eid)
+    film = store.get_episode(sid, eid)["film"]
+    beats = film["scenes"][0]["beats"]
+    assert film["scenes"][0]["plate"]["selected"]
+    assert all(b["keyframe"]["status"] == "passed" for b in beats)
+    # Beat 1 starts from the empty set plus her photo; beat 2 from beat 1's picture plus his (he is new);
+    # beat 3 only from beat 2's picture; the close-up (a new shot) from beat 3's picture plus her photo.
+    imgs = [c["images"] for c in calls["edit"]]
+    assert "plate" in imgs[0][0] and "maryam" in imgs[0][1]
+    assert imgs[1][0] == store.abs_media(beats[0]["keyframe"]["selected"]) and "hakon" in imgs[1][1]
+    assert imgs[2] == [store.abs_media(beats[1]["keyframe"]["selected"])]
+    assert imgs[3][0] == store.abs_media(beats[2]["keyframe"]["selected"]) and "maryam" in imgs[3][1]
+    # Every picture is asked the beat's own checks plus the automatic count and text checks.
+    asked = [qs for name, qs in calls["vision"] if name.startswith("SC1_B3")]
+    assert asked and "Is she looking at him?" in asked[0] and any("exactly 2 people" in q for q in asked[0])
+    assert "Maryam look" in calls["edit"][0]["prompt"] and "grey hoodie" in calls["edit"][0]["prompt"]
+
+
+def test_a_beat_that_fails_its_checks_is_drawn_again(project, engines):
+    sid, eid = project
+    calls, answers = engines
+    answers["fail_first_round"].add("SC1_B3")
+    job = Job()
+    beatfilm.job_keyframes(job, sid, eid)
+    kf = store.get_episode(sid, eid)["film"]["scenes"][0]["beats"][2]["keyframe"]
+    assert kf["status"] == "passed" and "_r1_" in kf["selected"]
+    assert len(kf["candidates"]) == 8 and sum(c["passed"] for c in kf["candidates"]) == 4
+    assert any("failed: Is she looking at him?" in m for m in job.log)
+
+
+def test_clips_use_both_approved_pictures_and_cut_drops_the_shared_frame(project, engines, monkeypatch):
+    sid, eid = project
+    calls, _ = engines
+    beatfilm.job_keyframes(Job(), sid, eid)
+    beatfilm.job_clips(Job(), sid, eid)
+    film = store.get_episode(sid, eid)["film"]
+    b = film["scenes"][0]["beats"]
+    assert [bool(c["last"]) for c in calls["clips"]] == [True, True, False]
+    assert calls["clips"][0]["last"] == store.abs_media(b[1]["keyframe"]["selected"])
+    segs = beatfilm.segments(film)
+    assert [s["beat"] for s in segs] == ["SC1_B1", "SC1_B2", "SC1_B4"]
+    assert segs[0]["start"] == 0 and segs[1]["start"] > 0 and segs[2]["start"] == 0
+    # Made again only when a picture it was made from changed.
+    calls["clips"].clear()
+    beatfilm.job_clips(Job(), sid, eid)
+    assert calls["clips"] == []
+
+
+def test_hold_clips_are_trimmed_where_the_picture_drifts():
+    assert beatfilm.trim_point([(0.5, True), (0.9, True), (1.3, False), (1.7, True)]) == 0.9
+    assert beatfilm.trim_point([(0.5, False)]) == 0.8
+    assert beatfilm.trim_point([(0.5, True), (0.9, True)]) is None
+
+
+def test_redrawing_a_beat_redraws_the_rest_of_its_scene(project):
+    sid, eid = project
+    film = store.get_episode(sid, eid)["film"]
+    assert beatfilm.dependents(film, ["SC1_B2"]) == ["SC1_B2", "SC1_B3", "SC1_B4"]
+
+
+def test_film_edit_validates_and_picks_pictures(project, engines):
+    sid, eid = project
+    beatfilm.job_keyframes(Job(), sid, eid)
+    client = TestClient(app)
+    url = f"/api/s/{sid}/e/{eid}/film_edit"
+    r = client.post(url, json={"beat": "SC1_B3", "set": {"checks": [{"q": "Is she shocked?", "expect": True}],
+                                                         "duration": 1.5}})
+    assert r.status_code == 200
+    b = beatfilm.find_beat(store.get_episode(sid, eid)["film"], "SC1_B3")[2]
+    assert b["checks"] == [{"q": "Is she shocked?", "expect": True}] and b["duration"] == 1.5
+    assert client.post(url, json={"beat": "SC1_B3", "set": {"present": ["nobody"]}}).status_code == 400
+    assert client.post(url, json={"beat": "SC1_B3", "set": {"cut": "yes"}}).status_code == 400
+    assert client.post(url, json={"beat": "SC1_B3", "select": "series/other.png"}).status_code == 400
+    other = b["keyframe"]["candidates"][-1]["file"]
+    assert client.post(url, json={"beat": "SC1_B3", "select": other}).status_code == 200
+    kf = beatfilm.find_beat(store.get_episode(sid, eid)["film"], "SC1_B3")[2]["keyframe"]
+    assert kf["selected"] == other and kf["approved"]
+
+
+def test_film_steps_queue_jobs_and_refuse_a_second_one(project, monkeypatch):
+    sid, eid = project
+    client = TestClient(app)
+    submitted = []
+    monkeypatch.setattr(jobs.QUEUE, "submit", lambda kind, title, fn, **p: submitted.append((kind, fn, p))
+                        or type("J", (), {"id": "x", "public": lambda self: {"id": "x"}})())
+    monkeypatch.setattr(jobs.QUEUE, "list", lambda: [])
+    r = client.post(f"/api/s/{sid}/e/{eid}/film/keyframes", json={"beat_ids": ["SC1_B2"], "force": True})
+    assert r.status_code == 200
+    assert submitted[0][0] == "film" and submitted[0][2]["beat_ids"] == ["SC1_B2"]
+    assert client.post(f"/api/s/{sid}/e/{eid}/film/nope", json={}).status_code == 404
+    monkeypatch.setattr(jobs.QUEUE, "list", lambda: [
+        {"kind": "film", "status": "running", "params": {"sid": sid, "eid": eid}}])
+    assert client.post(f"/api/s/{sid}/e/{eid}/film/clips", json={}).status_code == 409
+
+
+def test_director_fixes_a_beat_and_redraws_it(project, monkeypatch):
+    from studio import director
+    sid, eid = project
+    started = []
+    actions = [{"type": "edit_beat", "target": "SC1_B3", "field": "checks",
+                "value": "yes: Are her eyes looking toward the LEFT edge of the frame, away from the camera?"},
+               {"type": "redraw_beat", "target": "SC1_B3", "field": "", "value": ""}]
+    for a in actions:
+        director.check(sid, eid, a)
+    with pytest.raises(director.Invalid):
+        director.check(sid, eid, {"type": "edit_beat", "target": "SC9_B1", "field": "text", "value": "x"})
+    with pytest.raises(director.Invalid):
+        director.check(sid, eid, {"type": "edit_beat", "target": "SC1_B3", "field": "checks", "value": "look left"})
+
+    def store_actions(ep):
+        ep.setdefault("director", {})["messages"] = [{"role": "assistant", "content": "",
+                                                      "actions": [{**a, "id": f"p{i}", "status": "proposed"}
+                                                                  for i, a in enumerate(actions)]}]
+    store.update_episode(sid, eid, store_actions)
+    director.apply(sid, eid, "p0")
+    b = beatfilm.find_beat(store.get_episode(sid, eid)["film"], "SC1_B3")[2]
+    assert b["checks"] == [{"q": "Are her eyes looking toward the LEFT edge of the frame, away from the camera?",
+                            "expect": True}]
+    director.apply(sid, eid, "p1", submit_film=lambda step, **p: started.append((step, p)) or "job")
+    assert started == [("keyframes", {"beat_ids": ["SC1_B3"], "force": True})]
+    ctx = director.context(sid, eid)
+    assert '"SC1_B3"' in ctx and "failed_checks" in ctx
+
+
+def test_gaze_and_feelings_become_fixed_eye_checks():
+    names = {"maryam": "Maryam", "hakon": "Hakon"}
+    sc = {"positions": [{"id": "maryam", "side": "right"}, {"id": "hakon", "side": "left"}]}
+    wide = {"present": ["maryam", "hakon"], "frame_prompt": "she turns",
+            "facts": [{"who": "maryam", "looks_at": "hakon", "feeling": "shocked"},
+                      {"who": "hakon", "looks_at": "maryam", "feeling": "proud"}]}
+    qs = [c["q"] for c in beatfilm.all_checks(wide, names, sc)]
+    assert "Are Maryam's eyes looking at Hakon (not at the camera, not elsewhere)?" in qs
+    assert any("Maryam's face look eyes wide open and mouth open" in q for q in qs)
+    assert beatfilm.EYE_CONTACT_Q in qs
+    close = {"present": ["maryam"], "frame_prompt": "close-up", "facts": [{"who": "maryam", "looks_at": "hakon"}]}
+    assert any("toward the LEFT edge of the frame (where Hakon is)" in c["q"]
+               for c in beatfilm.all_checks(close, names, sc))
+    selfie = {"present": ["maryam"], "frame_prompt": "x", "facts": [{"who": "maryam", "looks_at": "camera"}]}
+    assert beatfilm.EYE_CONTACT_Q not in [c["q"] for c in beatfilm.all_checks(selfie, names, sc)]
+    assert beatfilm.text_to_facts("maryam -> hakon: shocked\nhakon -> -: proud") == [
+        {"who": "maryam", "looks_at": "hakon", "feeling": "shocked"}, {"who": "hakon", "looks_at": "", "feeling": "proud"}]

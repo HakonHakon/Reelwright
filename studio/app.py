@@ -19,7 +19,7 @@ from fastapi.responses import FileResponse, HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
 from PIL import Image
 
-from . import character_library, shot_craft
+from . import beatfilm, character_library, shot_craft
 from . import comfy as comfy_mod
 from . import movie_director
 from . import agnes, assistant, beats, director, elements, blocking, expressions, motion_library, chatgpt_plan, claude_bridge, cloud, dialogue, elevenlabs, higgsfield, jobs, llm, media, planner, prompts, store, providers, timeline, voices, openart, openart_mcp, openart_images
@@ -1906,9 +1906,12 @@ def director_apply(sid: str, eid: str, body: dict = Body(...)):
     def replan(scene_id):
         _ensure_idle(sid, eid)
         return _submit("replan", f"Re-plan {scene_id} (Director)", jobs.job_replan_scene, sid=sid, eid=eid, scene_id=scene_id)
+
+    def film(step, **params):
+        return film_step(sid, eid, step, params)
     try:
         action = director._find(_ep(sid, eid), str(body.get("id") or ""))
-        result = director.apply(sid, eid, str(body.get("id") or ""), submit_replan=replan)
+        result = director.apply(sid, eid, str(body.get("id") or ""), submit_replan=replan, submit_film=film)
     except KeyError:
         raise HTTPException(404, "That proposal no longer exists.") from None
     except director.Invalid as exc:
@@ -3854,6 +3857,120 @@ def ep_reference_render(sid: str, eid: str, body: dict = Body(default={})):
                 return job.public()
         return _submit("reference_render", f"Reference film · {e['title']}", jobs.job_reference_rebuild,
                        sid=sid, eid=eid, shot_ids=ids, recover_prompt=recover_prompt, recover_shot=recover_shot)
+
+
+# ── Beat film: plan beats -> checked keyframes -> video between keyframes -> cut (studio/beatfilm.py) ──
+
+def _film_episode(sid, eid):
+    ep = store.get_episode(sid, eid) or _404("episode")
+    return ep
+
+
+def _film_busy(sid, eid):
+    for j in jobs.QUEUE.list():
+        if j.get("kind") == "film" and j.get("status") in ("queued", "running") \
+                and (j.get("params") or {}).get("sid") == sid and (j.get("params") or {}).get("eid") == eid:
+            raise HTTPException(409, "This film is already being worked on; wait for that job or cancel it")
+
+
+def _film_ids(body, key="beat_ids"):
+    ids = body.get(key) or []
+    if not isinstance(ids, list) or not all(isinstance(x, str) for x in ids):
+        raise HTTPException(400, f"{key} must be a list of ids")
+    return ids
+
+
+@app.post("/api/s/{sid}/e/{eid}/film/{step}")
+def film_step(sid: str, eid: str, step: str, body: dict = Body(default={})):
+    """Queue one stage of the beat film: plan, plates, keyframes, clips, cut, or make (all of them)."""
+    ep = _film_episode(sid, eid)
+    steps = {"plan": (beatfilm.job_plan, "Plan beats"), "make": (beatfilm.job_make, "Make film"),
+             "plates": (beatfilm.job_plates, "Draw sets"), "keyframes": (beatfilm.job_keyframes, "Draw keyframes"),
+             "clips": (beatfilm.job_clips, "Make video"), "cut": (beatfilm.job_cut, "Cut film")}
+    if step not in steps:
+        _404("film step")
+    _film_busy(sid, eid)
+    fn, title = steps[step]
+    params = {"sid": sid, "eid": eid}
+    if step in ("plan", "make"):
+        brief = str(body.get("brief") or "").strip()
+        if step == "plan" and not brief and not (ep.get("film") or {}).get("brief"):
+            raise HTTPException(400, "Write what happens in the film first")
+        params["brief"] = brief
+    elif step in ("keyframes", "clips"):
+        params.update(beat_ids=_film_ids(body), force=bool(body.get("force")))
+    elif step == "plates":
+        params["scene_id"] = str(body.get("scene_id") or "") or None
+    elif step == "cut":
+        params["music"] = body.get("music", True) is not False
+    if step not in ("plan", "make") and not (ep.get("film") or {}).get("scenes"):
+        raise HTTPException(400, "Plan the beats first")
+    return _submit("film", f"{title} {eid}", fn, **params)
+
+
+FILM_BEAT_FIELDS = {"text": str, "frame_prompt": str, "motion": str, "framing": str, "duration": (int, float),
+                    "cut": bool, "present": list, "new_in_frame": list, "checks": list, "dialogue": list,
+                    "facts": list}
+FILM_SCENE_FIELDS = {"title": str, "location": str, "blocking": str, "cast": list}
+
+
+@app.post("/api/s/{sid}/e/{eid}/film_edit")
+def film_edit(sid: str, eid: str, body: dict = Body(default={})):
+    """Edit the brief, a scene or a beat, or pick a keyframe / set picture by hand.
+    {brief} | {scene: id, set: {...}} | {beat: id, set: {...}} | {beat: id, select: file} |
+    {scene: id, plate: file} | {beat: id, approve: bool}"""
+    _film_episode(sid, eid)
+    chars = set(store.bible(sid)["characters"])
+    result = {}
+
+    def apply(ep):
+        film = beatfilm.normalize(ep.get("film"))
+        if "brief" in body:
+            film["brief"] = str(body["brief"])[:6000]
+        if body.get("beat"):
+            try:
+                sc, _, b = beatfilm.find_beat(film, body["beat"])
+            except KeyError:
+                raise HTTPException(404, "beat not found") from None
+            for k, v in (body.get("set") or {}).items():
+                if k not in FILM_BEAT_FIELDS or not isinstance(v, FILM_BEAT_FIELDS[k]) or isinstance(v, bool) != (k == "cut"):
+                    raise HTTPException(400, f"cannot set {k}")
+                if k in ("present", "new_in_frame") and not set(v) <= chars:
+                    raise HTTPException(400, f"unknown character in {k}")
+                if k == "framing" and v not in beatfilm.FRAMINGS:
+                    raise HTTPException(400, "unknown framing")
+                if k == "facts":
+                    v = [{"who": str(f.get("who", "")), "looks_at": str(f.get("looks_at", "")),
+                          "feeling": str(f.get("feeling", ""))[:60]} for f in v if isinstance(f, dict)]
+                    if not {f["who"] for f in v} <= chars or not {f["looks_at"] for f in v} <= chars | {"", "camera"}:
+                        raise HTTPException(400, "facts name an unknown character")
+                if k == "checks":
+                    v = [{"q": str(c.get("q", ""))[:300], "expect": bool(c.get("expect", True))}
+                         for c in v if isinstance(c, dict) and str(c.get("q", "")).strip()]
+                b[k] = v
+            if "select" in body:
+                files = {c["file"] for c in b["keyframe"].get("candidates") or []}
+                if body["select"] not in files:
+                    raise HTTPException(400, "not one of this beat's pictures")
+                b["keyframe"]["selected"] = body["select"]
+                b["keyframe"]["approved"] = True
+            if "approve" in body:
+                b["keyframe"]["approved"] = bool(body["approve"])
+        elif body.get("scene"):
+            sc = next((x for x in film["scenes"] if x["id"] == body["scene"]), None) or _404("scene")
+            for k, v in (body.get("set") or {}).items():
+                if k not in FILM_SCENE_FIELDS or not isinstance(v, FILM_SCENE_FIELDS[k]):
+                    raise HTTPException(400, f"cannot set {k}")
+                sc[k] = v
+            if "plate" in body:
+                if body["plate"] not in {c["file"] for c in sc["plate"].get("candidates") or []}:
+                    raise HTTPException(400, "not one of this scene's set pictures")
+                sc["plate"]["selected"] = body["plate"]
+        ep["film"] = beatfilm.normalize(film)
+        result["film"] = ep["film"]
+    _film_busy(sid, eid)
+    store.update_episode(sid, eid, apply)
+    return result
 
 
 @app.post("/api/s/{sid}/e/{eid}/frames")

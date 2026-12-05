@@ -1,0 +1,911 @@
+"""Beat film: the local production flow that gets the story right.
+
+A scene is a list of BEATS. A beat is a moment you could photograph: who is in frame, where, who looks at whom, how
+they feel. Each beat becomes a checked keyframe before any video is made:
+
+  plan (LLM)  ->  empty set plate  ->  keyframe per beat  ->  video between keyframes  ->  cut + sound
+                  Z-Image              Qwen 2511 edits,       Wan 2.2 first-last-frame
+                                       local vision checks    (or a short i2v hold, trimmed by the checks)
+
+Why: a video model given one picture and a sentence improvises (people look at the camera, entrances happen from
+the wrong side). Here the story lives in the keyframes, each keyframe is edited from the one before it (same room,
+clothes and faces), every keyframe must pass yes/no checks from a local vision model ("is she looking at him?"), and
+the video model only has to move from one approved picture to the next.
+
+Episode data lives in episode["film"] (see `normalize`). Engines are module-level functions so tests can replace them.
+"""
+from __future__ import annotations
+
+import base64
+import copy
+import json
+import os
+import re
+import shutil
+import subprocess
+import time
+
+import requests
+
+from . import llm, settings as settings_mod, store, workflows
+from .comfy import Comfy
+
+FPS_OUT = 32                        # Wan 16 fps doubled by RIFE
+WAN_FPS = 16
+MAX_CLIP_S = 5.0                    # Wan 2.2: 81 frames
+MIN_CLIP_S = 0.4
+CANDIDATES = 4
+ROUNDS = 3                          # keyframe attempts before a beat is reported as failing
+FRAMINGS = ["wide", "full", "medium", "medium close-up", "close-up"]
+
+
+# ── settings ───────────────────────────────────────────────────────────
+
+def cfg(s: dict) -> dict:
+    """Beat-film settings with defaults (settings.json "film" overrides any of them)."""
+    return {"vision_model": "qwen3.6:27b", "candidates": CANDIDATES, "rounds": ROUNDS, **(s.get("film") or {})}
+
+
+def sizes(aspect: str) -> dict:
+    """Keyframe and video sizes for an aspect ratio. Video stays at 480p: correct beats matter more than pixels."""
+    if aspect == "16:9":
+        return {"image": (1344, 768), "video": (832, 480)}
+    if aspect == "1:1":
+        return {"image": (1024, 1024), "video": (640, 640)}
+    return {"image": (768, 1344), "video": (480, 832)}
+
+
+# ── data model ─────────────────────────────────────────────────────────
+
+def _slug(text: str, fallback: str) -> str:
+    s = re.sub(r"[^a-z0-9]+", "_", (text or "").lower()).strip("_")
+    return s[:40] or fallback
+
+
+def normalize(film: dict | None) -> dict:
+    """Fill ids and defaults; keep everything already made (keyframes, clips) untouched."""
+    film = copy.deepcopy(film or {})
+    film.setdefault("version", 1)
+    film.setdefault("brief", "")
+    film.setdefault("scenes", [])
+    film.setdefault("output", {})
+    for si, sc in enumerate(film["scenes"], 1):
+        sc["id"] = sc.get("id") or f"SC{si}"
+        sc.setdefault("title", sc["id"])
+        sc.setdefault("location", "")
+        sc.setdefault("plate", {"candidates": [], "selected": None})
+        sc.setdefault("cast", [])
+        sc.setdefault("blocking", "")
+        sc.setdefault("positions", [])
+        for bi, b in enumerate(sc.setdefault("beats", []), 1):
+            b["id"] = b.get("id") or f"{sc['id']}_B{bi}"
+            b["cut"] = True if bi == 1 else bool(b.get("cut"))
+            b.setdefault("text", "")
+            b.setdefault("framing", "wide")
+            b.setdefault("frame_prompt", "")
+            b.setdefault("motion", "")
+            b["duration"] = round(max(0.0, min(MAX_CLIP_S, float(b.get("duration") or 0))), 2)
+            b.setdefault("present", [])
+            b.setdefault("new_in_frame", [])
+            b.setdefault("checks", [])
+            b.setdefault("facts", [])
+            b.setdefault("dialogue", [])
+            b.setdefault("keyframe", {"candidates": [], "selected": None, "approved": False, "status": ""})
+            b.setdefault("clip", {})
+    return film
+
+
+def beats(film: dict):
+    """(scene, index, beat) for every beat in film order."""
+    for sc in film["scenes"]:
+        for i, b in enumerate(sc["beats"]):
+            yield sc, i, b
+
+
+def find_beat(film: dict, bid: str):
+    for sc, i, b in beats(film):
+        if b["id"] == bid:
+            return sc, i, b
+    raise KeyError(bid)
+
+
+def clip_plan(sc: dict) -> list[dict]:
+    """How each beat's clip is made.
+
+    A beat whose next beat continues the same camera setup (cut=False) moves from its keyframe to the next one
+    (first-last-frame): both ends are approved pictures, so the action cannot go anywhere else. The last beat of a
+    setup holds for its duration (image-to-video from its keyframe), checked frame by frame and trimmed where the
+    picture stops matching the beat. A duration under MIN_CLIP_S means "no clip": the keyframe only ends the
+    previous movement."""
+    out = []
+    bs = sc["beats"]
+    for i, b in enumerate(bs):
+        nxt = bs[i + 1] if i + 1 < len(bs) else None
+        dur = float(b.get("duration") or 0)
+        if nxt is not None and not nxt["cut"]:
+            out.append({"beat": b["id"], "mode": "flf", "to": nxt["id"], "seconds": max(1.0, dur or 2.0)})
+        elif dur >= MIN_CLIP_S:
+            out.append({"beat": b["id"], "mode": "hold", "to": None, "seconds": dur})
+    return out
+
+
+CAMERA_LOOK = re.compile(r"(?<!never )(?<!not )\b(looks?|looking|stares?|staring|gazes?) (straight |directly )?"
+                         r"(into|at|to) the (camera|lens|viewer)", re.IGNORECASE)
+EYE_CONTACT_Q = "Is any person's gaze directed straight into the camera lens (eye contact with the viewer)?"
+
+
+def default_checks(b: dict, names: dict) -> list[dict]:
+    """Checks every keyframe gets on top of the planner's: how many people, nobody looking into the lens (image
+    models love eye contact; a reaction aimed at the camera reads as aimed at nobody), and no lettering."""
+    n = len(b.get("present") or [])
+    who = ", ".join(names.get(c, c) for c in b.get("present") or []) or "nobody"
+    out = [{"q": f"Are exactly {n} people visible in the frame ({who})? Count every person, even partly visible.",
+            "expect": True, "auto": True}]
+    to_camera = any((f.get("looks_at") or "") == "camera" for f in b.get("facts") or [])
+    if n and not to_camera and not CAMERA_LOOK.search(b.get("frame_prompt") or ""):
+        out.append({"q": EYE_CONTACT_Q, "expect": False, "auto": True})
+    out.append({"q": "Is there any written text, caption, logo or watermark in the image?", "expect": False, "auto": True})
+    return out
+
+
+FEELINGS = {   # feeling words -> what the face must visibly show (the vision model judges visible facts, not moods)
+    ("shock", "shocked", "stunned", "astonished", "surprised", "horrified", "disbelief"):
+        "eyes wide open and mouth open in shock (not smiling, not calm)",
+    ("happy", "joy", "joyful", "delighted", "proud", "pleased", "amused", "grinning", "smug"):
+        "smiling",
+    ("calm", "relaxed", "content", "peaceful", "unaware", "neutral"): "relaxed and calm (not shocked, mouth closed)",
+    ("sad", "upset", "hurt", "grief", "crying"): "sad (not smiling)",
+    ("angry", "furious", "annoyed", "irritated"): "angry, frowning (not smiling)",
+    ("scared", "afraid", "fearful", "terrified"): "frightened, eyes wide (not smiling)",
+}
+
+
+def _visible_feeling(feeling: str) -> str:
+    f = (feeling or "").lower()
+    for words, face in FEELINGS.items():
+        if any(re.search(rf"\b{w}\b", f) for w in words):
+            return face
+    return f"clearly {f}"
+
+
+def fact_checks(b: dict, sc: dict, names: dict) -> list[dict]:
+    """Fixed-wording checks built from the beat's facts (who looks at whom, how they feel), so a check never depends
+    on how the planner phrased it. Gaze is always about the EYES: a head turned toward someone while the eyes look
+    into the camera fails."""
+    present = set(b.get("present") or [])
+    side = {p.get("id"): (p.get("side") or "").lower() for p in sc.get("positions") or []}
+    out = []
+    for f in b.get("facts") or []:
+        who = f.get("who")
+        if who not in present:
+            continue
+        name = names.get(who, who)
+        target = (f.get("looks_at") or "").strip()
+        if target in names and target != who:
+            tname = names[target]
+            if target in present:
+                q = f"Are {name}'s eyes looking at {tname} (not at the camera, not elsewhere)?"
+            elif side.get(target) in ("left", "right"):
+                q = (f"Are {name}'s eyes looking toward the {side[target].upper()} edge of the frame (where {tname} is), "
+                     f"away from the camera?")
+            else:
+                q = f"Are {name}'s eyes looking off to the side of the frame, away from the camera?"
+            out.append({"q": q, "expect": True, "auto": True})
+        elif target == "camera":
+            out.append({"q": f"Is {name} looking straight into the camera?", "expect": True, "auto": True})
+        if (f.get("feeling") or "").strip():
+            out.append({"q": f"Does {name}'s face look {_visible_feeling(f['feeling'])}?", "expect": True, "auto": True})
+    return out
+
+
+def facts_to_text(facts: list[dict]) -> str:
+    """'maryam -> hakon: shocked' lines (who -> looks at: feeling), the editable form of a beat's facts."""
+    return "\n".join(f"{f.get('who')} -> {f.get('looks_at') or '-'}: {f.get('feeling') or ''}".rstrip(": ")
+                     for f in facts or [])
+
+
+def text_to_facts(text: str) -> list[dict]:
+    out = []
+    for line in (text or "").splitlines():
+        m = re.match(r"\s*([\w-]+)\s*->\s*([\w-]*)\s*(?::\s*(.*))?$", line)
+        if m:
+            out.append({"who": m.group(1), "looks_at": "" if m.group(2) in ("", "-") else m.group(2),
+                        "feeling": (m.group(3) or "").strip()[:60]})
+    return out
+
+
+def all_checks(b: dict, names: dict, sc: dict | None = None) -> list[dict]:
+    return ([c for c in b.get("checks") or [] if (c.get("q") or "").strip()] + fact_checks(b, sc or {}, names)
+            + default_checks(b, names))
+
+
+# ── planning ───────────────────────────────────────────────────────────
+
+PLAN_SCHEMA = {
+    "type": "object", "required": ["scenes"],
+    "properties": {"title": {"type": "string"}, "scenes": {"type": "array", "items": {
+        "type": "object", "required": ["title", "location", "cast", "blocking", "beats"],
+        "properties": {
+            "title": {"type": "string"},
+            "location": {"type": "string"},
+            "cast": {"type": "array", "items": {"type": "object", "required": ["id", "wardrobe"], "properties": {
+                "id": {"type": "string"}, "wardrobe": {"type": "string"}}}},
+            "blocking": {"type": "string"},
+            "positions": {"type": "array", "items": {"type": "object", "required": ["id", "side"], "properties": {
+                "id": {"type": "string"}, "side": {"type": "string", "enum": ["left", "right", "center"]}}}},
+            "beats": {"type": "array", "items": {
+                "type": "object",
+                "required": ["text", "cut", "framing", "present", "frame_prompt", "motion", "duration", "facts",
+                             "checks"],
+                "properties": {
+                    "text": {"type": "string"}, "cut": {"type": "boolean"},
+                    "framing": {"type": "string", "enum": FRAMINGS},
+                    "present": {"type": "array", "items": {"type": "string"}},
+                    "new_in_frame": {"type": "array", "items": {"type": "string"}},
+                    "frame_prompt": {"type": "string"}, "motion": {"type": "string"},
+                    "duration": {"type": "number"},
+                    "facts": {"type": "array", "items": {"type": "object", "required": ["who", "looks_at", "feeling"],
+                                                         "properties": {"who": {"type": "string"},
+                                                                        "looks_at": {"type": "string"},
+                                                                        "feeling": {"type": "string"}}}},
+                    "checks": {"type": "array", "items": {"type": "object", "required": ["q", "expect"], "properties": {
+                        "q": {"type": "string"}, "expect": {"type": "boolean"}}}},
+                    "dialogue": {"type": "array", "items": {"type": "object", "required": ["speaker", "line"],
+                                                            "properties": {"speaker": {"type": "string"},
+                                                                           "line": {"type": "string"},
+                                                                           "emotion": {"type": "string"}}}},
+                }}},
+        }}}},
+}
+
+PLAN_SYSTEM = """You turn a short film idea into BEATS that a local image model draws and a local vision model checks.
+
+A beat is one moment you could photograph. The video model only moves between consecutive beat pictures, so every
+story point that matters (who enters, from where, who looks at whom, the reaction) must be its own beat.
+
+Rules:
+- Scenes: one location each. `location` describes the EMPTY set (no people) including every door, window or object a
+  beat needs (e.g. "an open doorway on the LEFT in the background"). Photographic, specific, one paragraph.
+- `blocking`: fix screen positions once for the wide setup: who stands where (LEFT / RIGHT / CENTER, foreground or
+  background), where entrances come from. Close-ups keep that geometry: a character standing on the RIGHT looks
+  toward the LEFT edge of frame at someone on the LEFT, and vice versa (180-degree rule).
+- `cut`: false keeps the same static camera as the previous beat (the picture is an edit of the previous one: only
+  what changes is described). true starts a new camera setup (a different framing of the same room). The first beat
+  of every scene has cut true.
+- A close-up or medium shot that leaves someone out: say so in its frame_prompt ("Close-up of the woman alone; the
+  man is outside the frame") so the edit drops them.
+- `frame_prompt`: an instruction for an image EDIT model, written as an edit of the previous beat's picture when cut
+  is false ("The woman turns her head to the LEFT and looks at the man in the doorway... keep everything else the
+  same"), or a full description of the new framing when cut is true. Name screen directions, gaze targets, emotions
+  as visible facts (eyes wide, mouth open), hands and props. Never ask for text on screen.
+- `motion`: what physically happens in the video that STARTS at this beat (until the next beat, or during the hold).
+  One clear action, static camera unless a move matters.
+- `duration`: seconds of that video. Beats followed by a cut=false beat: 1.5-4 s (the time the action takes). The
+  last beat of a setup: 0 if the next cut follows at once, or 1-3 s to hold on a reaction. Never above 5.
+- `present`: character ids visible in this beat's picture. `new_in_frame`: ids that were NOT in the previous picture.
+- `positions`: every cast member's screen side in the scene's wide setup (left, right or center).
+- `facts`: one entry per person in the picture: `looks_at` = the character id their EYES are on (also when that
+  person is outside a close-up's frame), or "camera" only if the story wants eye contact with the viewer, or "" for
+  nowhere in particular (eating, reading, looking out of a window); `feeling` = one or two words for what their face
+  shows (calm, unaware, shocked, proud, sad...). These become fixed checks automatically ("Are Maryam's eyes looking
+  at Hakon, not at the camera?", "Does her face look shocked?"), so be exact: someone who has noticed another
+  person looks at them; someone who has not noticed does not.
+- `checks`: 1-3 extra yes/no questions for what facts cannot say: positions, actions, props ("Is the man standing
+  inside the doorway on the LEFT?" -> true; "Is she holding the mug below her chin?" -> true). Never ask about gaze,
+  feelings, people counts, eye contact or text: those are added automatically.
+- Wardrobe stays the same for the whole scene; write it once per cast member, concrete colours.
+- Dialogue only when the brief has speech; speaker is a character id.
+- Keep the film to the brief's length; a beat is usually 1-4 s of screen time.
+Answer with JSON only."""
+
+
+def plan(s: dict, brief: str, cast: list[dict], style: dict, aspect: str) -> dict:
+    """Ask the planner model for scenes and beats. `cast` items: {id, name, appearance}."""
+    who = "\n".join(f"- id `{c['id']}`: {c['name']}: {c.get('appearance') or ''}" for c in cast) or "- (no saved cast)"
+    user = (f"Film idea:\n{brief.strip()}\n\nCast (use these ids):\n{who}\n\nPicture style: {style.get('look', '')}\n"
+            f"Frame: {aspect}, static camera unless the story needs a move.")
+    out = llm.chat(s, "planner", PLAN_SYSTEM, user, PLAN_SCHEMA, temperature=0.4)
+    known = {c["id"] for c in cast}
+    for sc in out.get("scenes") or []:
+        sc["cast"] = [c for c in sc.get("cast") or [] if c.get("id") in known]
+        for b in sc.get("beats") or []:
+            b["present"] = [c for c in b.get("present") or [] if c in known]
+            b["new_in_frame"] = [c for c in b.get("new_in_frame") or [] if c in known]
+            b["dialogue"] = [d for d in b.get("dialogue") or [] if d.get("speaker") in known and d.get("line")]
+            b["facts"] = [{**f, "looks_at": f.get("looks_at") if f.get("looks_at") in known | {"camera"} else ""}
+                          for f in b.get("facts") or [] if f.get("who") in known]
+        sc["positions"] = [p for p in sc.get("positions") or [] if p.get("id") in known]
+    return normalize({"brief": brief, "title": out.get("title") or "", "scenes": out.get("scenes") or []})
+
+
+# ── engines (replaced in tests) ────────────────────────────────────────
+
+def _comfy(s):
+    return Comfy(s["comfy_host"])
+
+
+def _save(c, res, kind, dest_dir, stem):
+    os.makedirs(dest_dir, exist_ok=True)
+    out = []
+    for i, item in enumerate(res[kind]):
+        ext = os.path.splitext(item["filename"])[1]
+        out.append(c.download(item, os.path.join(dest_dir, f"{stem}_{i}{ext}")))
+    return out
+
+
+def gen_plate(s, prompt, seed, size, n, dest_dir, stem):
+    c = _comfy(s)
+    wf = workflows.zimage_image(s, prompt, seed, size[0], size[1], batch=n, prefix=f"film/{stem}")
+    return _save(c, c.run(wf), "images", dest_dir, stem)
+
+
+def gen_edit(s, prompt, images, seed, size, n, dest_dir, stem):
+    c = _comfy(s)
+    names = [c.upload(p, f"film_{os.path.basename(os.path.dirname(p))}_{os.path.basename(p)}") for p in images[:3]]
+    wf = workflows.qwen2511_image(s, prompt, seed, size[0], size[1], batch=n, ref_images=names, prefix=f"film/{stem}")
+    return _save(c, c.run(wf), "images", dest_dir, stem)
+
+
+def render_clip(s, prompt, first, last, seconds, size, seed, dest, loras=None):
+    """Wan 2.2 (first-last-frame when `last` is given), 16 fps doubled to 32 by RIFE. Returns the mp4 path."""
+    c = _comfy(s)
+    s2 = copy.deepcopy(s)
+    s2["wan"]["width"], s2["wan"]["height"] = int(size[0]), int(size[1])
+    frames = max(17, min(81, int(round(seconds * WAN_FPS / 4)) * 4 + 1))
+    stem = os.path.splitext(os.path.basename(dest))[0]
+    wf = workflows.wan_i2v(s2, prompt, c.upload(first, f"film_{stem}_a.png"), frames, seed, character_loras=loras,
+                           prefix=f"film/{stem}", interp_model=s2["wan"].get("interp_model"))
+    if last:
+        wf["13"] = {"class_type": "LoadImage", "inputs": {"image": c.upload(last, f"film_{stem}_b.png")}}
+        wf["12"]["class_type"] = "WanFirstLastFrameToVideo"
+        wf["12"]["inputs"]["end_image"] = ["13", 0]
+    res = c.run(wf)
+    os.makedirs(os.path.dirname(dest), exist_ok=True)
+    c.download(res["videos"][0], dest)
+    return dest
+
+
+def free_gpu(s):
+    try:
+        _comfy(s).free()
+    except Exception:
+        pass
+
+
+def vision(s, image: str, checks: list[dict]) -> list[bool | None]:
+    """Answer each yes/no check about one picture with the local vision model (one call, JSON booleans)."""
+    model = cfg(s)["vision_model"]
+    qs = "\n".join(f"q{i + 1}: {c['q']}" for i, c in enumerate(checks))
+    hint = "{" + ", ".join(f'"q{i + 1}": true' for i in range(len(checks))) + "}"
+    body = {"model": model, "stream": False, "think": False, "format": "json", "keep_alive": "2m",
+            "options": {"temperature": 0},
+            "messages": [{"role": "user", "images": [base64.b64encode(open(image, "rb").read()).decode()],
+                          "content": "Look at this film frame and answer each question strictly from what is visible "
+                                     "(true = yes, false = no).\n" + qs + "\nAnswer ONLY with JSON like " + hint}]}
+    r = requests.post(f"{s['ollama_host'].rstrip('/')}/api/chat", json=body, timeout=600)
+    r.raise_for_status()
+    try:
+        data = json.loads(r.json()["message"]["content"])
+    except (ValueError, KeyError):
+        return [None] * len(checks)
+    out = []
+    for i in range(len(checks)):
+        v = data.get(f"q{i + 1}")
+        out.append(v if isinstance(v, bool) else None)
+    return out
+
+
+def unload_vision(s):
+    try:
+        requests.post(f"{s['ollama_host'].rstrip('/')}/api/generate",
+                      json={"model": cfg(s)["vision_model"], "keep_alive": 0}, timeout=60)
+    except requests.RequestException:
+        pass
+
+
+def frame_at(video: str, t: float, dest: str) -> str:
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", f"{max(0.0, t):.3f}", "-i", video, "-frames:v", "1", dest],
+                   check=True)
+    return dest
+
+
+def duration_of(path: str) -> float:
+    out = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", path],
+                         capture_output=True, text=True).stdout.strip()
+    try:
+        return float(out)
+    except ValueError:
+        return 0.0
+
+
+# ── scoring ────────────────────────────────────────────────────────────
+
+def score(checks: list[dict], answers: list) -> dict:
+    """{passed, score, failed:[questions]} for one picture."""
+    failed = [c["q"] for c, a in zip(checks, answers) if a is not c.get("expect", True)]
+    ok = len(checks) - len(failed)
+    return {"passed": not failed, "score": round(ok / max(1, len(checks)), 3), "failed": failed}
+
+
+def pick(candidates: list[dict]) -> dict | None:
+    """Best candidate: passing first, then the highest score, then the earliest."""
+    if not candidates:
+        return None
+    return sorted(candidates, key=lambda c: (not c.get("passed"), -float(c.get("score") or 0)))[0]
+
+
+def trim_point(samples: list[tuple[float, bool]], min_keep: float = 0.8) -> float | None:
+    """Where a hold clip stops matching its beat: the last passing sample time before the first failing sample,
+    or None if every sample passes. Never shorter than min_keep (the start is the approved keyframe)."""
+    last_ok = 0.0
+    for t, ok in samples:
+        if not ok:
+            return max(min_keep, last_ok)
+        last_ok = t
+    return None
+
+
+# ── prompts ────────────────────────────────────────────────────────────
+
+def _look(style: dict) -> str:
+    return (style.get("look") or "photorealistic live-action film still").strip().rstrip(".")
+
+
+def plate_prompt(sc: dict, style: dict) -> str:
+    return (f"{_look(style)}. {sc['location'].strip()} The place is completely empty: no people, no animals, no "
+            f"figures in mirrors or doorways. Static camera at eye level, the whole set visible. No text, no letters.")
+
+
+def keyframe_prompt(sc: dict, b: dict, chars: dict, wardrobe: dict, first_of_scene: bool) -> str:
+    """The image-edit instruction for one beat, with identity and wardrobe spelled out."""
+    lines = [b["frame_prompt"].strip()]
+    for cid in b.get("present") or []:
+        c = chars.get(cid) or {}
+        bits = [f"{c.get('name') or cid}: {c.get('appearance') or ''}".strip()]
+        if wardrobe.get(cid):
+            bits.append(f"wearing {wardrobe[cid]}")
+        lines.append(" ".join(bits) + ".")
+    for f in b.get("facts") or []:
+        who = (chars.get(f.get("who")) or {}).get("name") or f.get("who")
+        t = f.get("looks_at") or ""
+        if t in chars:
+            lines.append(f"{who}'s eyes look at {(chars[t] or {}).get('name') or t}, not at the camera.")
+        if f.get("feeling"):
+            lines.append(f"{who}'s face: {_visible_feeling(f['feeling'])}.")
+    # The scene's blocking is NOT included: it names people who are not in this picture yet (an entrance through a
+    # doorway drew a stranger standing in it). The planner already wrote the positions into frame_prompt.
+    if b["cut"]:
+        keep = (f"This is a NEW camera setup: reframe as a {b['framing']} shot of the same room and light as image 1. "
+                "Keep faces and clothes the same.")
+        cast_ids = [c.get("id") for c in sc.get("cast") or []]
+        others = [c for c in cast_ids if c not in (b.get("present") or [])]
+        if others and not first_of_scene:
+            keep += " " + ", ".join((chars.get(c) or {}).get("name") or c for c in others) + \
+                    " from image 1 is outside this frame and must not appear."
+    else:
+        keep = "Keep the room, camera angle, light and everyone's face and clothes exactly as in image 1."
+    lines.append(keep)
+    n = len(b.get("present") or [])
+    who = ", ".join((chars.get(c) or {}).get("name") or c for c in b.get("present") or [])
+    lines.append(f"Photorealistic film still, {b['framing']} shot. Exactly {n} {'person' if n == 1 else 'people'} "
+                 f"in the picture ({who}); nobody else anywhere: doorways, windows, hallways and the background are "
+                 f"empty of people. Nobody looks into the camera unless stated. No text.")
+    return " ".join(x for x in lines if x)
+
+
+def clip_prompt(b: dict, style: dict) -> str:
+    return f"{b['motion'].strip()} Static camera unless stated. {_look(style)}."
+
+
+# ── jobs ───────────────────────────────────────────────────────────────
+
+class _Ctx:
+    """What a film job needs: settings, sizes, cast, and the episode's film (saved after every step)."""
+
+    def __init__(self, job, sid, eid):
+        self.job, self.sid, self.eid = job, sid, eid
+        self.s = settings_mod.load()
+        self.bible = store.bible(sid)
+        self.style = self.bible.get("style") or {}
+        self.size = sizes(self.style.get("aspect") or "9:16")
+        self.chars = dict(self.bible.get("characters") or {})
+        self.names = {k: v.get("name") or k for k, v in self.chars.items()}
+        self.dir = os.path.join(store.ep_dir(sid, eid), "film")
+        self.film = normalize(store.get_episode(sid, eid).get("film"))
+        self.seed = int(time.time()) % 100000
+
+    def save(self):
+        film = self.film
+
+        def apply(ep):
+            ep["film"] = film
+        store.update_episode(self.sid, self.eid, apply)
+
+    def say(self, msg):
+        self.job.say(msg)
+
+    def abs(self, rel):
+        return store.abs_media(rel)
+
+    def ref_photos(self, cid: str, k: int = 2) -> list[str]:
+        """Up to k reference photos of a character, full body first."""
+        c = self.chars.get(cid) or {}
+        refs = [r for r in c.get("refs") or [] if os.path.exists(store.abs_media(r))]
+        body = [r for r in refs if "full" in r or "body" in r]
+        ordered = body + [r for r in refs if r not in body]
+        if not ordered:
+            ordered = [x["file"] for x in c.get("sheet") or [] if x.get("file")]
+        return [store.abs_media(r) for r in ordered[:k]]
+
+
+def _check_images(cx: _Ctx, items: list[tuple[str, list[dict]]]) -> list[dict]:
+    """Run the vision checks on several pictures (one GPU swap)."""
+    free_gpu(cx.s)
+    out = []
+    for path, checks in items:
+        cx.job.check()
+        out.append({"answers": vision(cx.s, path, checks)})
+    unload_vision(cx.s)
+    return out
+
+
+def make_plates(cx: _Ctx, force=False):
+    for sc in cx.film["scenes"]:
+        if sc["plate"].get("selected") and not force:
+            continue
+        cx.say(f"{sc['id']}: drawing the empty set...")
+        paths = gen_plate(cx.s, plate_prompt(sc, cx.style), cx.seed + 1, cx.size["image"], cfg(cx.s)["candidates"],
+                          os.path.join(cx.dir, sc["id"]), "plate")
+        checks = [{"q": "Is there any person, human figure or silhouette anywhere in the image?", "expect": False},
+                  {"q": "Is there any written text, logo or watermark?", "expect": False}]
+        res = _check_images(cx, [(p, checks) for p in paths])
+        cands = [{"file": store.rel(p), **score(checks, r["answers"])} for p, r in zip(paths, res)]
+        sc["plate"] = {"candidates": cands, "selected": (pick(cands) or {}).get("file")}
+        cx.save()
+
+
+def _beat_inputs(cx: _Ctx, sc: dict, i: int) -> list[str]:
+    """Images for a beat's edit: image 1 is the previous picture (or the plate), then references of who is new."""
+    b = sc["beats"][i]
+    prev = None
+    if i > 0:
+        prev = sc["beats"][i - 1]["keyframe"].get("selected")
+    if b["cut"]:
+        base = prev or sc["plate"].get("selected")
+    else:
+        base = prev
+    images = [cx.abs(base)] if base else []
+    newcomers = b.get("new_in_frame") or ([] if i else b.get("present") or [])
+    if b["cut"] and i > 0:     # a new framing: keep faces right with a reference of whoever it centres on
+        newcomers = newcomers or (b.get("present") or [])[:1]
+    per = 1 if len(newcomers) > 1 else 2
+    for cid in newcomers:
+        images += cx.ref_photos(cid, per)
+    return images[:3]
+
+
+def make_keyframe(cx: _Ctx, sc: dict, i: int, force=False) -> dict:
+    b = sc["beats"][i]
+    kf = b["keyframe"]
+    if kf.get("selected") and not force:
+        return kf
+    checks = all_checks(b, cx.names, sc)
+    wardrobe = {c["id"]: c.get("wardrobe", "") for c in sc.get("cast") or []}
+    prompt = keyframe_prompt(sc, b, cx.chars, wardrobe, i == 0)
+    images = _beat_inputs(cx, sc, i)
+    if not images:
+        raise ValueError(f"{b['id']}: no picture to start from (the scene has no plate)")
+    conf = cfg(cx.s)
+    kf.update(candidates=[] if force else kf.get("candidates") or [], status="drawing", prompt=prompt)
+    for rnd in range(int(conf["rounds"])):
+        cx.job.check()
+        cx.say(f"{b['id']}: drawing {conf['candidates']} pictures (try {rnd + 1}) - {b['text'][:80]}")
+        paths = gen_edit(cx.s, prompt, images, cx.seed + 101 * (i + 1) + 7 * rnd, cx.size["image"],
+                         conf["candidates"], os.path.join(cx.dir, sc["id"]), f"{b['id']}_r{rnd}_{cx.seed}")
+        res = _check_images(cx, [(p, checks) for p in paths])
+        for p, r in zip(paths, res):
+            sc_ = score(checks, r["answers"])
+            kf["candidates"].append({"file": store.rel(p), **sc_,
+                                     "answers": {c["q"]: a for c, a in zip(checks, r["answers"])}})
+            cx.say(f"   {os.path.basename(p)}: " + ("passed" if sc_["passed"] else "failed: " + "; ".join(sc_["failed"])[:200]))
+        best = pick(kf["candidates"])
+        kf["selected"] = best["file"] if best else None
+        kf["status"] = "passed" if best and best["passed"] else "failing"
+        kf["approved"] = False
+        cx.save()
+        if kf["status"] == "passed":
+            break
+    if kf["status"] != "passed":
+        cx.say(f"⚠ {b['id']}: no picture passed every check; the closest one is used. Edit the beat or its checks "
+               f"and redraw it.")
+    return kf
+
+
+def dependents(film: dict, beat_ids) -> list[str]:
+    """The beats to redraw with these: every later beat is an edit of the picture before it, so a redrawn beat
+    takes the rest of its scene with it (the room, clothes and faces flow down the chain)."""
+    out = []
+    for sc in film["scenes"]:
+        hit = False
+        for b in sc["beats"]:
+            hit = hit or b["id"] in beat_ids
+            if hit:
+                out.append(b["id"])
+    return out
+
+
+def _progress(cx: _Ctx, done: int, total: int):
+    if hasattr(cx.job, "progress"):
+        cx.job.progress = [done, total]
+
+
+def make_keyframes(cx: _Ctx, beat_ids=None, force=False):
+    """Draw missing keyframes; with beat_ids, redraw those and every later beat of their scenes."""
+    make_plates(cx)
+    redo = set(dependents(cx.film, beat_ids)) if beat_ids else set()
+    todo = [(sc, i) for sc in cx.film["scenes"] for i, b in enumerate(sc["beats"]) if not redo or b["id"] in redo]
+    for n, (sc, i) in enumerate(todo):
+        _progress(cx, n, len(todo))
+        b = sc["beats"][i]
+        make_keyframe(cx, sc, i, force=force or b["id"] in redo)
+    _progress(cx, len(todo), len(todo))
+
+
+def make_clips(cx: _Ctx, beat_ids=None, force=False):
+    jobs_ = []
+    for sc in cx.film["scenes"]:
+        by = {b["id"]: b for b in sc["beats"]}
+        for cp in clip_plan(sc):
+            b = by[cp["beat"]]
+            if beat_ids and b["id"] not in beat_ids:
+                continue
+            if b["clip"].get("file") and not force and b["clip"].get("from") == _clip_key(b, by.get(cp["to"])):
+                continue
+            first = b["keyframe"].get("selected")
+            last = by[cp["to"]]["keyframe"].get("selected") if cp["to"] else None
+            if not first or (cp["to"] and not last):
+                cx.say(f"⚠ {b['id']}: keyframes missing, no video made")
+                continue
+            jobs_.append((sc, b, cp, first, last, by.get(cp["to"])))
+    for n, (sc, b, cp, first, last, nb) in enumerate(jobs_, 1):
+        cx.job.check()
+        _progress(cx, n - 1, len(jobs_))
+        cx.say(f"[{n}/{len(jobs_)}] {b['id']}: {'moving to ' + cp['to'] if cp['to'] else 'holding'} "
+               f"for {cp['seconds']:.1f}s - {b['motion'][:80]}")
+        dest = os.path.join(cx.dir, sc["id"], f"{b['id']}_clip_{cx.seed}.mp4")
+        render_clip(cx.s, clip_prompt(b, cx.style), cx.abs(first), cx.abs(last) if last else None, cp["seconds"],
+                    cx.size["video"], cx.seed + n, dest)
+        b["clip"] = {"file": store.rel(dest), "mode": cp["mode"], "to": cp["to"], "seconds": cp["seconds"],
+                     "from": _clip_key(b, nb), "trim": None, "checks": []}
+        cx.save()
+    # Check the movement against the beats (one GPU swap for all clips).
+    if jobs_:
+        _check_clips(cx, [(sc, b, nb) for sc, b, _, _, _, nb in jobs_])
+
+
+def _clip_key(b, nb):
+    return [b["keyframe"].get("selected"), (nb or {}).get("keyframe", {}).get("selected") if nb else None]
+
+
+def _check_clips(cx: _Ctx, items):
+    free_gpu(cx.s)
+    for sc, b, nb in items:
+        clip = b["clip"]
+        path = cx.abs(clip["file"])
+        dur = duration_of(path) or clip["seconds"]
+        if clip["mode"] == "hold":
+            checks = all_checks(b, cx.names, sc)
+            times = [round(t, 2) for t in _frange(0.5, dur - 0.05, 0.4)]
+        else:   # moving between two approved pictures: only sanity in the middle (no text)
+            checks = default_checks(nb or b, cx.names)[-1:]
+            times = [round(dur * f, 2) for f in (0.35, 0.65)]
+        samples = []
+        for t in times:
+            cx.job.check()
+            img = frame_at(path, t, path.replace(".mp4", f"_t{t:.2f}.jpg"))
+            ok = score(checks, vision(cx.s, img, checks))
+            samples.append((t, ok["passed"]))
+            clip["checks"].append({"t": t, **ok, "frame": store.rel(img)})
+        if clip["mode"] == "hold":
+            cut = trim_point(samples)
+            clip["trim"] = round(cut, 2) if cut is not None else None
+            if cut is not None:
+                cx.say(f"   {b['id']}: the picture drifts from the beat after {cut:.1f}s; trimmed there")
+        bad = [c for c in clip["checks"] if not c["passed"]]
+        clip["status"] = "passed" if not bad or clip["mode"] == "hold" else "check"
+        if bad and clip["mode"] != "hold":
+            cx.say(f"   ⚠ {b['id']}: mid-move frames failed ({'; '.join(bad[0]['failed'])[:160]})")
+        cx.save()
+    unload_vision(cx.s)
+
+
+def _frange(a, b, step):
+    t = a
+    while t <= b + 1e-6:
+        yield t
+        t += step
+
+
+def make_voices(cx: _Ctx):
+    """Voice every dialogue line (VoiceStudio, the studio's per-character voices). Placed at its beat's start."""
+    from . import dialogue
+    lines = [(b, d) for _, _, b in beats(cx.film) for d in b.get("dialogue") or []]
+    if not lines:
+        return
+    cache = {}
+    for b, d in lines:
+        cx.job.check()
+        ref, ref_text = dialogue.voice_reference(cx.job, cx.s, cx.sid, d["speaker"])
+        hit, _ = dialogue.voice_line(cx.job, cx.s, cx.sid, cx.eid, ref, ref_text, d["line"], d.get("emotion", ""),
+                                     cache)
+        d["audio"] = hit["file"]
+        d["audio_s"] = hit.get("duration")
+    cx.save()
+
+
+def segments(film: dict) -> list[dict]:
+    """The cut: every clip in order with in/out points. A first-last-frame clip that continues the previous clip of
+    the same setup drops its first frame (it is the previous clip's last frame)."""
+    out = []
+    for sc in film["scenes"]:
+        prev_to = None
+        for b in sc["beats"]:
+            clip = b.get("clip") or {}
+            if not clip.get("file"):
+                continue
+            start = 1.0 / FPS_OUT if prev_to == b["id"] else 0.0
+            end = clip.get("trim") or None
+            out.append({"beat": b["id"], "file": clip["file"], "start": start, "end": end})
+            prev_to = clip.get("to")
+    return out
+
+
+def cut(cx: _Ctx, music: bool = True):
+    segs = segments(cx.film)
+    if not segs:
+        raise ValueError("No video clips yet: make the keyframes and the video first")
+    out_dir = os.path.join(cx.dir, "out")
+    os.makedirs(out_dir, exist_ok=True)
+    w, h = cx.size["video"]
+    inputs, chains = [], []
+    for i, sg in enumerate(segs):
+        inputs += ["-i", cx.abs(sg["file"])]
+        trim = f"trim=start={sg['start']:.4f}" + (f":end={sg['end']:.3f}" if sg["end"] else "")
+        chains.append(f"[{i}:v]{trim},setpts=PTS-STARTPTS,fps={FPS_OUT},scale={w}:{h},setsar=1[v{i}]")
+    graph = ";".join(chains) + ";" + "".join(f"[v{i}]" for i in range(len(segs))) + \
+        f"concat=n={len(segs)}:v=1:a=0,format=yuv420p[v]"
+    silent = os.path.join(out_dir, f"picture_{cx.seed}.mp4")
+    subprocess.run(["ffmpeg", "-v", "error", "-y", *inputs, "-filter_complex", graph, "-map", "[v]",
+                    "-c:v", "libx264", "-crf", "18", silent], check=True)
+    total = duration_of(silent)
+    # Beat start times on the cut, for dialogue placement.
+    starts, t = {}, 0.0
+    for sg in segs:
+        starts[sg["beat"]] = t
+        t += ((sg["end"] or duration_of(cx.abs(sg["file"]))) - sg["start"])
+    audio = []
+    for _, _, b in beats(cx.film):
+        for d in b.get("dialogue") or []:
+            if d.get("audio") and b["id"] in starts:
+                audio.append((cx.abs(d["audio"]), starts[b["id"]] + 0.2))
+    score_file = (cx.film.get("music") or {}).get("file")
+    if music and not score_file:
+        score_file = make_music(cx, total)
+    final = os.path.join(out_dir, f"film_{cx.seed}.mp4")
+    mix_in, mix = ["-i", silent], []
+    k = 1
+    if score_file:
+        mix_in += ["-i", cx.abs(score_file)]
+        vol = 0.35 if audio else 0.8
+        mix.append(f"[{k}:a]atrim=0:{total:.3f},volume={vol},afade=t=out:st={max(0, total - 0.8):.2f}:d=0.8[a{k}]")
+        k += 1
+    for path, at in audio:
+        mix_in += ["-i", path]
+        mix.append(f"[{k}:a]adelay={int(at * 1000)}|{int(at * 1000)}[a{k}]")
+        k += 1
+    if mix:
+        graph = ";".join(mix) + ";" + "".join(f"[a{i}]" for i in range(1, k)) + \
+            f"amix=inputs={k - 1}:normalize=0,atrim=0:{total:.3f}[a]"
+        subprocess.run(["ffmpeg", "-v", "error", "-y", *mix_in, "-filter_complex", graph, "-map", "0:v", "-map",
+                        "[a]", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", final], check=True)
+    else:
+        shutil.copy(silent, final)
+    cx.film["output"] = {"file": store.rel(final), "seconds": round(duration_of(final), 2), "made": time.time()}
+    cx.save()
+    cx.say(f"Film: {store.rel(final)} ({cx.film['output']['seconds']}s)")
+    return final
+
+
+def make_music(cx: _Ctx, seconds: float) -> str | None:
+    """A short ACE-Step score for the cut (local). Mood from the brief; skipped if ACE-Step is not installed."""
+    c = _comfy(cx.s)
+    if not c.has_node("TextEncodeAceStepAudio1.5"):
+        return None
+    tags = (cx.film.get("music") or {}).get("tags") or "light cinematic underscore, warm, gentle, film score"
+    dur = max(6.0, round(seconds + 1, 1))
+    wf = {
+        "1": {"class_type": "UNETLoader", "inputs": {"unet_name": "acestep_v1.5_turbo.safetensors", "weight_dtype": "default"}},
+        "2": {"class_type": "ModelSamplingAuraFlow", "inputs": {"model": ["1", 0], "shift": 3}},
+        "3": {"class_type": "DualCLIPLoader", "inputs": {"clip_name1": "qwen_0.6b_ace15.safetensors",
+                                                        "clip_name2": "qwen_1.7b_ace15.safetensors", "type": "ace", "device": "default"}},
+        "4": {"class_type": "VAELoader", "inputs": {"vae_name": "ace_1.5_vae.safetensors"}},
+        "5": {"class_type": "TextEncodeAceStepAudio1.5", "inputs": {
+            "clip": ["3", 0], "tags": tags + ", instrumental, no vocals", "lyrics": "[Instrumental]", "seed": cx.seed,
+            "bpm": 100, "duration": dur, "timesignature": "4", "language": "en", "keyscale": "C major",
+            "generate_audio_codes": True, "cfg_scale": 2.0, "temperature": 0.85, "top_p": 0.9, "top_k": 0, "min_p": 0.0}},
+        "6": {"class_type": "ConditioningZeroOut", "inputs": {"conditioning": ["5", 0]}},
+        "7": {"class_type": "EmptyAceStep1.5LatentAudio", "inputs": {"seconds": dur, "batch_size": 1}},
+        "8": {"class_type": "KSampler", "inputs": {"model": ["2", 0], "positive": ["5", 0], "negative": ["6", 0],
+                                                  "latent_image": ["7", 0], "seed": cx.seed, "steps": 8, "cfg": 1,
+                                                  "sampler_name": "euler", "scheduler": "simple", "denoise": 1}},
+        "9": {"class_type": "VAEDecodeAudio", "inputs": {"samples": ["8", 0], "vae": ["4", 0]}},
+        "10": {"class_type": "SaveAudio", "inputs": {"audio": ["9", 0], "filename_prefix": "film/score"}},
+    }
+    cx.say(f"Scoring {dur:.0f}s of music ({tags})...")
+    try:
+        res = c.run(wf)
+    except Exception as exc:
+        cx.say(f"⚠ no music: {exc}")
+        return None
+    dest = os.path.join(cx.dir, "out", f"score_{cx.seed}.flac")
+    c.download(res["audios"][0], dest)
+    cx.film["music"] = {**(cx.film.get("music") or {}), "file": store.rel(dest), "tags": tags}
+    cx.save()
+    return store.rel(dest)
+
+
+# ── job entry points (jobs.QUEUE.submit) ───────────────────────────────
+
+def job_plan(job, sid, eid, brief=""):
+    s = settings_mod.load()
+    b = store.bible(sid)
+    ep = store.get_episode(sid, eid)
+    brief = (brief or (ep.get("film") or {}).get("brief") or ep.get("story") or "").strip()
+    if not brief:
+        raise ValueError("Write what happens in the film first")
+    cast = [{"id": c["id"], "name": c.get("name") or c["id"], "appearance": c.get("appearance") or ""}
+            for c in (b.get("characters") or {}).values()]
+    job.say(f"Planning beats with {llm.describe(s, 'planner')}...")
+    film = plan(s, brief, cast, b.get("style") or {}, (b.get("style") or {}).get("aspect") or "9:16")
+
+    def apply(e):
+        e["film"] = film
+    store.update_episode(sid, eid, apply)
+    n = sum(len(sc["beats"]) for sc in film["scenes"])
+    job.say(f"{len(film['scenes'])} scene(s), {n} beats.")
+
+
+def job_keyframes(job, sid, eid, beat_ids=None, force=False):
+    cx = _Ctx(job, sid, eid)
+    make_keyframes(cx, beat_ids=beat_ids or None, force=force)
+
+
+def job_plates(job, sid, eid, scene_id=None):
+    cx = _Ctx(job, sid, eid)
+    for sc in cx.film["scenes"]:
+        if not scene_id or sc["id"] == scene_id:
+            sc["plate"]["selected"] = None
+    make_plates(cx)
+
+
+def job_clips(job, sid, eid, beat_ids=None, force=False):
+    cx = _Ctx(job, sid, eid)
+    make_clips(cx, beat_ids=beat_ids or None, force=force)
+
+
+def job_cut(job, sid, eid, music=True):
+    cx = _Ctx(job, sid, eid)
+    make_voices(cx)
+    cut(cx, music=music)
+
+
+def job_make(job, sid, eid, brief=""):
+    """Everything: plan (if there are no beats yet), set, keyframes, video, voices, cut."""
+    ep = store.get_episode(sid, eid)
+    if brief or not (ep.get("film") or {}).get("scenes"):
+        job_plan(job, sid, eid, brief)
+    cx = _Ctx(job, sid, eid)
+    make_keyframes(cx)
+    make_clips(cx)
+    make_voices(cx)
+    cut(cx)

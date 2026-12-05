@@ -21,7 +21,9 @@ MAX_REPLY = 2000
 MAX_ACTIONS = 30
 
 ACTION_TYPES = ["edit_shot", "delete_shot", "split_shot", "replan_scene", "edit_character", "edit_location",
-                "add_library_character", "lock_element", "unlock_element", "edit_style"]
+                "add_library_character", "lock_element", "unlock_element", "edit_style",
+                "edit_beat", "redraw_beat", "remake_beat_video", "make_film"]
+BEAT_FIELDS = ["text", "frame_prompt", "motion", "duration", "framing", "checks", "facts"]   # beat film (studio/beatfilm.py)
 SHOT_FIELDS = ["action", "camera", "framing", "duration_s", "frame_source", "engine", "video_model", "video_mode", "location_id",
                "time_of_day", "light", "characters", "image_prompt_extra", "motion_prompt_extra", "sound", "notes", "start_mode",
                "sings", "voiceover", "motion_preset", "expression"]
@@ -45,7 +47,8 @@ SCHEMA = {
             "type": {"type": "string", "enum": ACTION_TYPES},
             "target": {"type": "string", "description": "shot id(s) comma-separated or 'all' for edit_shot; a shot id "
                        "for delete_shot or split_shot; a scene id for replan_scene; a character or location id; "
-                       "'character:<id>' or 'location:<id>' for lock/unlock; 'project' for edit_style"},
+                       "'character:<id>' or 'location:<id>' for lock/unlock; 'project' for edit_style; a beat id (e.g. "
+                       "SC1_B3) for edit_beat, redraw_beat and remake_beat_video; 'film' for make_film"},
             "field": {"type": "string", "description": "the field to change for edit_* actions; for an outfit: "
                       "'outfit:<outfit key>'; empty otherwise"},
             "value": {"type": "string", "description": "the new value as text (numbers as text; characters as "
@@ -145,6 +148,21 @@ def system_prompt(autopilot: bool = False) -> str:
         "illustration (keep text, watermark, logo); for animation, the opposite. Remove the old medium's words from "
         "location descriptions too (edit_location description), since they reach every prompt. Existing frames keep "
         "the old look until redrawn.\n"
+        "- BEAT FILM (film in PROJECT, the Film tab): the main way to make a film on this PC. Each scene is a list of "
+        "beats; a beat is a moment you could photograph. Every beat gets a keyframe that must pass yes/no checks from a "
+        "local vision model; each keyframe is an edit of the previous one (same room, faces, clothes); the video then "
+        "only moves from one approved keyframe to the next (or holds on the last one, trimmed where it drifts). When a "
+        "beat is wrong (someone looks at the camera instead of at the other person, enters from the wrong side, the "
+        "reaction is missing), fix the beat, not the video: edit_beat field frame_prompt (an image-edit instruction in "
+        "screen directions: 'turns her head to the LEFT and looks at the man in the doorway, eyes wide') and field "
+        "checks (one per line, 'yes: question' or 'no: question', about visible facts such as 'yes: Are the woman's "
+        "eyes looking toward the LEFT edge of the frame, away from the camera?'), then redraw_beat for that beat "
+        "(it redraws the rest of the scene too, since later beats are edits of it). A missing story moment is a new "
+        "beat: say so and suggest re-planning. Field facts (one line per person: 'maryam -> hakon: shocked' = whose "
+        "EYES are on whom, and what the face shows; '-' for nobody, 'camera' only for deliberate eye contact) is the "
+        "most reliable fix for gaze and reactions: it creates fixed checks that judge the eyes, not the head. Field motion is the movement in the video that starts at the beat, "
+        "duration its seconds (0 = no clip, at most 5). remake_beat_video remakes one beat's clip; make_film runs "
+        "everything still missing and cuts the film. These run on this PC and cost nothing.\n"
         "- Keep hard moments non-graphic (shadows, sound, reactions).\n"
         "- In feature-film movie mode, this chat is the production control surface. The server runs the next safe "
         "generation/review step automatically; do not tell the user to visit Frames or Takes for routine production. "
@@ -286,8 +304,76 @@ def context(sid: str, eid: str) -> str:
                    for sc in e.get("scenes") or []],
         "shots": [shot(sh) for sh in sorted(e.get("shots") or [], key=lambda x: x.get("order", 0))],
         "warnings": (e.get("assistant") or {}).get("warnings") or [],
+        "film": _film_context(e),
     }
     return json.dumps(project, ensure_ascii=False)
+
+
+def _film_context(e: dict) -> list | None:
+    film = e.get("film")
+    if not film or not film.get("scenes"):
+        return None
+    out = []
+    for sc in film["scenes"]:
+        beats = []
+        for b in sc.get("beats") or []:
+            kf = b.get("keyframe") or {}
+            sel = next((c for c in kf.get("candidates") or [] if c.get("file") == kf.get("selected")), {})
+            clip = b.get("clip") or {}
+            beats.append({"id": b["id"], "text": (b.get("text") or "")[:200], "cut": b.get("cut"),
+                          "framing": b.get("framing"), "present": b.get("present"),
+                          "frame_prompt": (b.get("frame_prompt") or "")[:400], "motion": (b.get("motion") or "")[:200],
+                          "duration": b.get("duration"),
+                          "facts": beatfilm_facts(b),
+                          "checks": [f"{'yes' if c.get('expect', True) else 'no'}: {c.get('q')}" for c in b.get("checks") or []],
+                          "picture": kf.get("status") or ("none" if not kf.get("selected") else ""),
+                          "failed_checks": (sel.get("failed") or [])[:4],
+                          "video": ("made" + (f", trimmed at {clip['trim']}s" if clip.get("trim") else "")) if clip.get("file") else "none"})
+        out.append({"id": sc["id"], "title": sc.get("title"), "set": (sc.get("location") or "")[:300],
+                    "blocking": (sc.get("blocking") or "")[:300], "beats": beats})
+    return out
+
+
+def beatfilm_facts(b: dict) -> str:
+    from . import beatfilm
+    return beatfilm.facts_to_text(b.get("facts"))
+
+
+def _beat(e: dict, target: str) -> dict:
+    for sc in (e.get("film") or {}).get("scenes") or []:
+        for b in sc.get("beats") or []:
+            if b.get("id") == target:
+                return b
+    raise Invalid(f"no beat {target!r} in this film")
+
+
+def _beat_value(field: str, value: str):
+    if field == "duration":
+        try:
+            return round(max(0.0, min(5.0, float(value))), 2)
+        except ValueError:
+            raise Invalid("duration must be a number of seconds") from None
+    if field == "framing":
+        from . import beatfilm
+        if value.strip() not in beatfilm.FRAMINGS:
+            raise Invalid(f"framing must be one of {', '.join(beatfilm.FRAMINGS)}")
+        return value.strip()
+    if field == "facts":
+        from . import beatfilm
+        facts = beatfilm.text_to_facts(value)
+        if not facts:
+            raise Invalid("facts are lines like 'maryam -> hakon: shocked' (who -> whom their eyes are on: feeling)")
+        return facts
+    if field == "checks":
+        out = []
+        for line in value.splitlines():
+            m = re.match(r"\s*(yes|no)\s*[:\-]\s*(.+)", line, re.IGNORECASE)
+            if m:
+                out.append({"q": m.group(2).strip()[:300], "expect": m.group(1).lower() == "yes"})
+        if not out:
+            raise Invalid("checks are lines like 'yes: Is she looking at him?'")
+        return out
+    return value.strip()[:2000]
 
 
 # ── Validation: a proposal is checked when it is made and again when it is applied ────────────────
@@ -485,6 +571,23 @@ def check(sid: str, eid: str, action: dict) -> str:
         if field == "look" and not value.strip():
             raise Invalid("the look cannot be empty")
         return f"Set the project {field} to {value.strip()[:80]!r} (frames drawn from now on)"
+    if kind == "edit_beat":
+        if field not in BEAT_FIELDS:
+            raise Invalid(f"beats have no editable field {field!r} (use {', '.join(BEAT_FIELDS)})")
+        _beat(e, target)
+        _beat_value(field, value)
+        return f"Beat {target}: set {field} to {value.strip()[:80]!r}"
+    if kind == "redraw_beat":
+        _beat(e, target)
+        return f"Redraw beat {target}'s picture and the beats after it in its scene, then their video"
+    if kind == "remake_beat_video":
+        if not (_beat(e, target).get("keyframe") or {}).get("selected"):
+            raise Invalid(f"beat {target} has no picture yet")
+        return f"Make beat {target}'s video again"
+    if kind == "make_film":
+        if not (e.get("film") or {}).get("scenes"):
+            raise Invalid("this episode has no beat film yet; write the brief in the Film tab")
+        return "Make everything still missing in the film and cut it"
     raise Invalid(f"unknown action {kind!r}")
 
 
@@ -554,8 +657,9 @@ def _find(e: dict, proposal_id: str) -> dict:
     raise KeyError(proposal_id)
 
 
-def apply(sid: str, eid: str, proposal_id: str, submit_replan=None) -> dict:
-    """Apply one stored proposal. submit_replan(scene_id) queues the re-plan job (it calls the planner model)."""
+def apply(sid: str, eid: str, proposal_id: str, submit_replan=None, submit_film=None) -> dict:
+    """Apply one stored proposal. submit_replan(scene_id) queues the re-plan job (it calls the planner model);
+    submit_film(step, **params) queues a beat-film job (local GPU)."""
     e = store.get_episode(sid, eid)
     action = dict(_find(e, proposal_id))
     if action.get("status") == "applied":
@@ -626,6 +730,21 @@ def apply(sid: str, eid: str, proposal_id: str, submit_replan=None) -> dict:
         elements.set_locked(sid, el_kind, el_id, kind == "lock_element")
     elif kind == "edit_style":
         store.save_style(sid, {**store.get_style(sid), field: value.strip()[:STYLE_FIELDS[field]]})
+    elif kind == "edit_beat":
+        new = _beat_value(field, value)
+
+        def edit_beat(ep):
+            _beat(ep, target)[field] = new
+        store.update_episode(sid, eid, edit_beat)
+    elif kind in ("redraw_beat", "remake_beat_video", "make_film"):
+        if submit_film is None:
+            raise Invalid("film jobs cannot be started here")
+        if kind == "redraw_beat":
+            result["job"] = submit_film("keyframes", beat_ids=[target], force=True)
+        elif kind == "remake_beat_video":
+            result["job"] = submit_film("clips", beat_ids=[target], force=True)
+        else:
+            result["job"] = submit_film("make")
 
     def mark(ep):
         _find(ep, proposal_id)["status"] = "applied"

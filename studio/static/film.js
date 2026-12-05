@@ -43,7 +43,9 @@ function textToChecks(text) {
 function beatCard(ctx, sc, b, i) {
   const kf = b.keyframe || {}, sel = (kf.candidates || []).find((c) => c.file === kf.selected);
   const names = (ids) => (ids || []).map((id) => ctx.chars[id]?.name || id).join(", ") || "nobody";
-  const status = kf.approved ? `<span class="chip good">approved</span>`
+  const status = kf.status === "stuck" ? `<span class="chip bad">stopped here: needs you</span>`
+    : kf.status === "drawing" ? `<span class="chip accent">drawing…</span>`
+    : kf.approved ? `<span class="chip good">approved</span>`
     : kf.status === "passed" ? `<span class="chip good">checks passed</span>`
     : kf.selected ? `<span class="chip bad">checks failing</span>` : `<span class="chip">not drawn</span>`;
   const answers = sel?.answers || {};
@@ -72,6 +74,7 @@ function beatCard(ctx, sc, b, i) {
         <div class="small muted">Video: ${esc(move)}${b.motion ? ` · ${esc(b.motion)}` : ""}</div>
         ${clip.file ? `<video class="beat-clip" src="${media(clip.file)}" controls playsinline preload="metadata" muted loop></video>
           <div class="small muted">${clip.trim ? `trimmed at ${clip.trim}s (the picture drifted from the beat)` : ""}${clip.status === "check" ? " ⚠ mid-move frames failed a check" : ""}</div>` : ""}
+        ${(b.director_notes || []).slice(-2).map((n) => `<div class="small director-note"><b>Director:</b> ${esc(n.diagnosis)}${n.give_up && n.question ? ` <b>${esc(n.question)}</b>` : ""}${n.changed ? ` <span class="muted">Restaged ${n.changed.start_from === "set" ? "from the empty set" : "from the previous picture"}.</span>` : ""}</div>`).join("")}
         ${(b.dialogue || []).map((d) => `<div class="small">🗨 <b>${esc(ctx.chars[d.speaker]?.name || d.speaker)}</b>: ${esc(d.line)}</div>`).join("")}
       </div>
     </div>
@@ -85,6 +88,7 @@ function beatCard(ctx, sc, b, i) {
         <div class="full"><label>Other checks, one per line: <code>yes: question</code> or <code>no: question</code></label><textarea data-f="checks" rows="3">${esc(checksToText(b.checks))}</textarea></div>
         <div class="full"><label>Movement in the video that starts here</label><textarea data-f="motion" rows="2">${esc(b.motion || "")}</textarea></div>
         <div><label>Seconds</label><input data-f="duration" type="number" min="0" max="5" step="0.5" value="${b.duration || 0}"></div>
+        <div><label>Start from</label><select data-f="start_from"><option value="previous" ${b.start_from !== "set" ? "selected" : ""}>the previous picture</option><option value="set" ${b.start_from === "set" ? "selected" : ""}>the empty set (a full restaging)</option></select></div>
         <div><label>Framing</label><select data-f="framing">${FILM_FRAMINGS.map((x) => `<option ${x === b.framing ? "selected" : ""}>${x}</option>`).join("")}</select></div>
         <div class="full row"><button data-save>Save</button><button data-redraw>Save and redraw from here</button><button data-remake ${kf.selected ? "" : "disabled"}>Remake this video</button></div>
       </div></details>
@@ -160,7 +164,7 @@ async function tabFilm(el, ctx) {
       const v = (k) => card.querySelector(`[data-f="${k}"]`).value;
       try {
         await POST(`${base}/film_edit`, { beat: bid, set: { text: v("text"), frame_prompt: v("frame_prompt"), motion: v("motion"),
-          duration: Math.max(0, Math.min(5, +v("duration") || 0)), framing: v("framing"), checks: textToChecks(v("checks")), facts: textToFacts(v("facts")) } });
+          duration: Math.max(0, Math.min(5, +v("duration") || 0)), framing: v("framing"), start_from: v("start_from"), checks: textToChecks(v("checks")), facts: textToFacts(v("facts")) } });
       } catch (err) { return toast(String(err.message || err), true); }
       if (t.dataset.redraw !== undefined) return job("keyframes", { beat_ids: [bid], force: true });
       toast("Saved"); return route();

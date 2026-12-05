@@ -1587,3 +1587,5 @@ body.movie-director-mode .dir-compose textarea { max-height: 220px; }
 .cand.pass span { color: var(--ok); }
 .cand.fail span { color: var(--bad); }
 @media (max-width: 640px) { .beat-body { grid-template-columns: 1fr; } .beat-pic img, .beat-empty { max-width: 260px; } }
+
+.director-note { margin-top: 6px; padding: 6px 8px; border-left: 3px solid var(--edge); background: var(--paper-2); border-radius: 4px; }

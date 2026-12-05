@@ -1,5 +1,5 @@
 "use strict";
-const CACHE = "reelwright-mobile-v48";
+const CACHE = "reelwright-mobile-v49";
 const SHELL = ["/static/offline.html", "/static/studio.css", "/static/studio.js", "/static/timeline.js", "/static/episode.js", "/static/film.js", "/static/app-install.js", "/static/manifest.webmanifest", "/static/icons/icon-192.png", "/static/icons/icon-512.png", "/static/icons/apple-touch-icon.png"];
 self.addEventListener("install", event => {
   event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(SHELL)).then(() => self.skipWaiting()));

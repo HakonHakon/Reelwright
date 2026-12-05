@@ -58,7 +58,7 @@ class Job:
 def engines(monkeypatch, tmp_path):
     """Fake GPU: pictures are tiny PNGs named by call; the vision model answers from `answers`."""
     calls = {"edit": [], "clips": [], "vision": []}
-    answers = {"fail_first_round": set()}
+    answers = {"fail_first_round": set(), "always_fail": set()}
 
     def write(dest_dir, stem, n):
         os.makedirs(dest_dir, exist_ok=True)
@@ -79,7 +79,7 @@ def engines(monkeypatch, tmp_path):
     def vision(s, image, checks):
         calls["vision"].append((os.path.basename(image), [c["q"] for c in checks]))
         name = os.path.basename(image)
-        bad = any(name.startswith(b) and "_r0_" in name for b in answers["fail_first_round"])
+        bad = any(name.startswith(b) and ("a0r0_" in name or b in answers["always_fail"]) for b in answers["fail_first_round"])
         return [(not c.get("expect", True)) if bad else c.get("expect", True) for c in checks]
     monkeypatch.setattr(beatfilm, "vision", vision)
     monkeypatch.setattr(beatfilm, "checker_ref", lambda s: "ollama:test")
@@ -142,7 +142,7 @@ def test_a_beat_that_fails_its_checks_is_drawn_again(project, engines):
     job = Job()
     beatfilm.job_keyframes(job, sid, eid)
     kf = store.get_episode(sid, eid)["film"]["scenes"][0]["beats"][2]["keyframe"]
-    assert kf["status"] == "passed" and "_r1_" in kf["selected"]
+    assert kf["status"] == "passed" and "a0r1_" in kf["selected"]
     assert len(kf["candidates"]) == 8 and sum(c["passed"] for c in kf["candidates"]) == 4
     assert any("failed: Are Maryam and Hakon placed so that Maryam can actually see Hakon" in m for m in job.log)
 
@@ -298,7 +298,7 @@ def test_retries_repair_the_closest_picture(project, engines):
     answers["fail_first_round"].add("SC1_B3")
     beatfilm.job_keyframes(Job(), sid, eid)
     b3 = [c for c in calls["edit"] if c["stem"].startswith("SC1_B3")]
-    assert len(b3) == 2 and "_r0_" in b3[1]["images"][0] and b3[1]["prompt"].startswith("Edit image 1. Fix only")
+    assert len(b3) == 2 and "a0r0_" in b3[1]["images"][0] and b3[1]["prompt"].startswith("Edit image 1. Fix only")
     assert "make this true: Are Maryam's eyes looking at Hakon" in b3[1]["prompt"]
 
 
@@ -323,3 +323,29 @@ def test_looking_at_someone_behind_you_means_turning_around():
     assert not any(q.startswith("Are Maryam's eyes") for q in qs)          # her eyes cannot be seen from behind
     reverse = {"present": ["maryam"], "frame_prompt": "", "facts": [{"who": "maryam", "looks_at": "hakon", "facing": "camera"}]}
     assert any("just past the camera" in c["q"] for c in beatfilm.all_checks(reverse, names, {}))
+
+
+def test_a_failing_beat_goes_to_the_director_then_production_stops(project, engines, monkeypatch):
+    sid, eid = project
+    calls, answers = engines
+    answers["fail_first_round"].add("SC1_B3")
+    answers["always_fail"].add("SC1_B3")
+    asked = []
+
+    def director(s, user, images):
+        asked.append(user)
+        return {"diagnosis": "She faces the camera; he is behind her.", "frame_prompt": "She has turned round.",
+                "facts": [{"who": "maryam", "looks_at": "hakon", "feeling": "shocked", "where": "", "facing": "away"}],
+                "start_from": "set", "give_up": len(asked) > 1, "question": "Should she drop the mug?"}
+    monkeypatch.setattr(beatfilm, "_director_llm", director)
+    with pytest.raises(beatfilm.BeatStuck) as stop:
+        beatfilm.job_keyframes(Job(), sid, eid)
+    assert "Stopped at beat SC1_B3" in str(stop.value) and "Should she drop the mug?" in str(stop.value)
+    ep = store.get_episode(sid, eid)
+    b3, b4 = ep["film"]["scenes"][0]["beats"][2:4]
+    assert b3["keyframe"]["status"] == "stuck" and b3["start_from"] == "set" and b3["frame_prompt"] == "She has turned round."
+    assert not b4["keyframe"].get("selected")                       # nothing after the stuck beat was drawn
+    assert any("kept failing" in (m.get("content") or "") for m in ep["director"]["messages"])
+    # The restaged beat is drawn from the empty set (not the previous picture).
+    restaged = [c for c in calls["edit"] if c["stem"].startswith("SC1_B3_a1r0")][0]
+    assert "plate" in restaged["images"][0]

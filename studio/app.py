@@ -3912,7 +3912,7 @@ def film_step(sid: str, eid: str, step: str, body: dict = Body(default={})):
 
 FILM_BEAT_FIELDS = {"text": str, "frame_prompt": str, "motion": str, "framing": str, "duration": (int, float),
                     "cut": bool, "present": list, "new_in_frame": list, "checks": list, "dialogue": list,
-                    "facts": list}
+                    "facts": list, "start_from": str}
 FILM_SCENE_FIELDS = {"title": str, "location": str, "blocking": str, "cast": list}
 
 
@@ -3939,6 +3939,8 @@ def film_edit(sid: str, eid: str, body: dict = Body(default={})):
                     raise HTTPException(400, f"cannot set {k}")
                 if k in ("present", "new_in_frame") and not set(v) <= chars:
                     raise HTTPException(400, f"unknown character in {k}")
+                if k == "start_from" and v not in ("previous", "set"):
+                    raise HTTPException(400, "start_from is previous or set")
                 if k == "framing" and v not in beatfilm.FRAMINGS:
                     raise HTTPException(400, "unknown framing")
                 if k == "facts":

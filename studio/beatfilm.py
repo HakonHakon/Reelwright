@@ -837,7 +837,7 @@ def _beat_inputs(cx: _Ctx, sc: dict, i: int) -> list[str]:
     prev_present = set(sc["beats"][i - 1].get("present") or []) if i > 0 else set()
     present = list(b.get("present") or [])
     plate = sc["plate"].get("selected")
-    if i == 0 or not prev:
+    if i == 0 or not prev or b.get("start_from") == "set":
         base, need = plate, present
     elif not b["cut"]:
         base, need = prev, [c for c in present if c not in prev_present] or (b.get("new_in_frame") or [])
@@ -902,34 +902,35 @@ def repair_prompt(checks: list[dict], cand: dict) -> str:
             "people, faces, clothes, poses): " + "; ".join(fixes) + ". Photorealistic film still, no text.")
 
 
-def make_keyframe(cx: _Ctx, sc: dict, i: int, force=False) -> dict:
+class BeatStuck(RuntimeError):
+    """A beat that the Director could not get right: production stops there until someone fixes it."""
+
+
+def _draw_rounds(cx: _Ctx, sc: dict, i: int, kf: dict, checks: list[dict]):
+    """Up to `rounds` tries: a fresh draw, then repairs of the closest picture."""
     b = sc["beats"][i]
-    kf = b["keyframe"]
-    if kf.get("selected") and not force:
-        return kf
-    checks = all_checks(b, cx.names, sc) + style_checks(cx.style)
     wardrobe = {c["id"]: c.get("wardrobe", "") for c in sc.get("cast") or []}
     prompt = keyframe_prompt(sc, b, cx.chars, wardrobe, i == 0)
     images = _beat_inputs(cx, sc, i)
     if not images:
         raise ValueError(f"{b['id']}: no picture to start from (the scene has no plate)")
     conf = cfg(cx.s)
-    kf.update(candidates=[] if force else kf.get("candidates") or [], status="drawing", prompt=prompt)
+    kf["prompt"] = prompt
     for rnd in range(int(conf["rounds"])):
         cx.job.check()
         best = pick(kf["candidates"])
+        tag = f"{b['id']}_a{kf.get('attempt', 0)}r{rnd}_{cx.seed}"
         if rnd and best:
             # Repair the closest picture instead of drawing new ones: fixing one or two things in an otherwise
             # right picture succeeds far more often than a fresh draw getting everything right at once.
             fix = repair_prompt(checks, best)
             cx.say(f"{b['id']}: repairing the closest picture (try {rnd + 1}) - {fix[:160]}")
             paths = gen_edit(cx.s, fix, [cx.abs(best["file"])] + images[1:2], cx.seed + 101 * (i + 1) + 7 * rnd,
-                             cx.size["image"], conf["candidates"], os.path.join(cx.dir, sc["id"]),
-                             f"{b['id']}_r{rnd}_{cx.seed}")
+                             cx.size["image"], conf["candidates"], os.path.join(cx.dir, sc["id"]), tag)
         else:
             cx.say(f"{b['id']}: drawing {conf['candidates']} pictures (try {rnd + 1}) - {b['text'][:80]}")
-            paths = gen_edit(cx.s, prompt, images, cx.seed + 101 * (i + 1) + 7 * rnd, cx.size["image"],
-                             conf["candidates"], os.path.join(cx.dir, sc["id"]), f"{b['id']}_r{rnd}_{cx.seed}")
+            paths = gen_edit(cx.s, prompt, images, cx.seed + 101 * (i + 1) + 7 * rnd + 31 * kf.get("attempt", 0),
+                             cx.size["image"], conf["candidates"], os.path.join(cx.dir, sc["id"]), tag)
         res = _check_images(cx, [(p, checks) for p in paths])
         for p, r in zip(paths, res):
             sc_ = _apply_likeness(cx, score(checks, r["answers"]), p, b.get("present") or [])
@@ -942,11 +943,145 @@ def make_keyframe(cx: _Ctx, sc: dict, i: int, force=False) -> dict:
         kf["approved"] = False
         cx.save()
         if kf["status"] == "passed":
+            return True
+    return False
+
+
+DIRECTOR_SYSTEM = """You are the film's Director. A beat's picture keeps failing its checks. Look at the closest
+picture (image 1) and the picture it was made from (image 2), read which checks failed, and fix the BEAT so the
+image model can get it right. Think like a director staging actors in a real room:
+- Depth: to look at someone you must face them. A person facing the camera cannot see someone standing behind them;
+  they must turn around (facing away from the camera, or side-on toward them).
+- Image editing keeps what it is given: when the previous picture holds a pose that is far from the new one (she
+  faces the camera, she must now face the back of the room), start from the empty set and the costumes instead
+  (start_from "set") and describe the whole new picture.
+- Write frame_prompt as a complete, concrete picture: where each person stands, which way each body faces, where
+  each pair of eyes points, hands, props and expressions, in screen directions (LEFT/RIGHT of the picture,
+  foreground/background).
+- Keep the story of the beat. Change facts only when they are physically impossible or contradict the story (for
+  example 'facing right' for someone who must look at a person on the left).
+- give_up only when the beat cannot work as written; then ask the user one short question."""
+
+DIRECTOR_SCHEMA = {"type": "object", "required": ["diagnosis", "frame_prompt", "facts", "start_from", "give_up",
+                                                  "question"],
+                   "properties": {
+                       "diagnosis": {"type": "string"},
+                       "frame_prompt": {"type": "string"},
+                       "facts": {"type": "array", "items": {"type": "object",
+                                                            "required": ["who", "looks_at", "feeling", "where", "facing"],
+                                                            "properties": {"who": {"type": "string"},
+                                                                           "looks_at": {"type": "string"},
+                                                                           "feeling": {"type": "string"},
+                                                                           "where": {"type": "string"},
+                                                                           "facing": {"type": "string", "enum": [
+                                                                               "camera", "away", "left", "right"]}}}},
+                       "start_from": {"type": "string", "enum": ["previous", "set"]},
+                       "give_up": {"type": "boolean"},
+                       "question": {"type": "string"}}}
+
+
+def _director_llm(s, user, images):
+    return llm.chat(s, "planner", DIRECTOR_SYSTEM, user, DIRECTOR_SCHEMA, images=images, temperature=0.3)
+
+
+def director_fix(cx: _Ctx, sc: dict, i: int, kf: dict) -> dict:
+    """Ask the Director to restage a failing beat; apply its changes to the beat. Returns its answer."""
+    b = sc["beats"][i]
+    best = pick(kf["candidates"]) or {}
+    start = (_beat_inputs(cx, sc, i) or [None])[0]
+    prev = sc["beats"][i - 1] if i else None
+    user = json.dumps({
+        "story_so_far": [x["text"] for x in sc["beats"][:i]], "this_beat": b["text"],
+        "next_beat": sc["beats"][i + 1]["text"] if i + 1 < len(sc["beats"]) else "",
+        "scene_blocking": sc.get("blocking"), "cast": {c["id"]: c.get("wardrobe") for c in sc.get("cast") or []},
+        "names": cx.names, "framing": b["framing"], "new_shot": b["cut"],
+        "previous_beat_facts": (prev or {}).get("facts"), "facts": b.get("facts"),
+        "frame_prompt_used": b.get("frame_prompt"), "start_from_now": b.get("start_from") or "previous",
+        "failed_checks": best.get("failed"), "pictures_tried": len(kf.get("candidates") or []),
+    }, ensure_ascii=False)
+    images = [cx.abs(best["file"])] if best.get("file") else []
+    if start:
+        images.append(start)
+    ans = _director_llm(cx.s, "Image 1 = closest failing picture, image 2 = the picture it was edited from.\n" + user,
+                        images)
+    known = set(cx.names)
+    facts = [{**f, "looks_at": f.get("looks_at") if f.get("looks_at") in known | {"camera"} else ""}
+             for f in ans.get("facts") or [] if f.get("who") in known]
+    note = {"at": time.time(), "diagnosis": (ans.get("diagnosis") or "")[:600], "give_up": bool(ans.get("give_up")),
+            "question": (ans.get("question") or "")[:300], "picture": best.get("file")}
+    if not ans.get("give_up"):
+        if (ans.get("frame_prompt") or "").strip():
+            b["frame_prompt"] = ans["frame_prompt"].strip()[:2000]
+        if facts:
+            b["facts"] = facts
+        b["start_from"] = ans.get("start_from") if ans.get("start_from") in ("previous", "set") else "previous"
+        note["changed"] = {"frame_prompt": b["frame_prompt"][:300], "start_from": b["start_from"],
+                           "facts": facts_to_text(b.get("facts"))}
+    b.setdefault("director_notes", []).append(note)
+    _director_message(cx, b, note)
+    cx.save()
+    return note
+
+
+def _director_message(cx: _Ctx, b: dict, note: dict):
+    """Show the Director's work in its chat panel, with the picture it looked at."""
+    if note["give_up"]:
+        text = (f"I stopped at beat {b['id']} ({b['text']}). {note['diagnosis']} "
+                f"{note['question'] or 'Tell me how you want this moment staged.'}")
+    else:
+        text = (f"Beat {b['id']} ({b['text']}) kept failing: {note['diagnosis']} I restaged it "
+                f"({'from the empty set' if b.get('start_from') == 'set' else 'from the previous picture'}): "
+                f"{b['frame_prompt'][:300]} Drawing it again.")
+    turn = {"role": "assistant", "content": text, "actions": [], "choices": [], "at": time.time(),
+            "artifacts": [{"type": "image", "file": note["picture"], "label": f"{b['id']}: closest picture so far"}]
+            if note.get("picture") else []}
+
+    def add(ep):
+        d = ep.setdefault("director", {"messages": []})
+        d["messages"] = ((d.get("messages") or []) + [turn])[-60:]
+    try:
+        store.update_episode(cx.sid, cx.eid, add)
+    except Exception:
+        pass
+
+
+def make_keyframe(cx: _Ctx, sc: dict, i: int, force=False) -> dict:
+    """Draw one beat until its picture passes. When the tries run out, the Director restages the beat and it is drawn
+    again; if that fails too, production STOPS here (BeatStuck): nothing later is drawn on a wrong picture."""
+    b = sc["beats"][i]
+    kf = b["keyframe"]
+    if not force and kf.get("selected") and (kf.get("status") == "passed" or kf.get("approved")):
+        return kf
+    if force or kf.get("status") == "stuck":
+        kf["earlier"] = (kf.get("earlier") or []) + (kf.get("candidates") or [])
+        kf["candidates"] = []
+    kf["status"] = "drawing"
+    attempts = int(cfg(cx.s).get("director_attempts", 2))
+    for attempt in range(attempts + 1):
+        kf["attempt"] = attempt
+        checks = all_checks(b, cx.names, sc) + style_checks(cx.style)
+        if _draw_rounds(cx, sc, i, kf, checks):
+            return kf
+        if attempt == attempts:
             break
-    if kf["status"] != "passed":
-        cx.say(f"⚠ {b['id']}: no picture passed every check; the closest one is used. Edit the beat or its checks "
-               f"and redraw it.")
-    return kf
+        cx.say(f"⚠ {b['id']}: no picture passed. Asking the Director to restage the beat...")
+        try:
+            note = director_fix(cx, sc, i, kf)
+        except llm.LLMError as exc:
+            cx.say(f"   the Director could not be reached: {exc}")
+            break
+        cx.say(f"   Director: {note['diagnosis'][:300]}")
+        if note["give_up"]:
+            break
+        kf["earlier"] = (kf.get("earlier") or []) + kf["candidates"]   # the beat changed: old scores do not apply
+        kf["candidates"] = []
+    kf["status"] = "stuck"
+    cx.save()
+    last = (b.get("director_notes") or [{}])[-1]
+    raise BeatStuck(f"Stopped at beat {b['id']} ({b['text']}): no picture passed its checks"
+                    + (f". Director: {last.get('diagnosis')}" if last.get("diagnosis") else "")
+                    + (f" {last.get('question')}" if last.get("question") else "")
+                    + ". Edit the beat (or pick a picture yourself) and press Make film to continue from here.")
 
 
 def dependents(film: dict, beat_ids) -> list[str]:

@@ -249,6 +249,20 @@ def _visible_feeling(feeling: str) -> str:
     return f"clearly {f}"
 
 
+FACING_TEXT = {
+    "camera": "{who} faces the camera.",
+    "away": "{who} has turned around: we see {who}'s back, facing into the room.",
+    "left": "{who} is turned to face the LEFT side of the picture (seen from the side).",
+    "right": "{who} is turned to face the RIGHT side of the picture (seen from the side).",
+}
+FACING_Q = {   # which way a body faces, as the viewer sees the picture
+    "camera": "Is {name} facing the camera, so we see the front of {name}'s body and face?",
+    "away": "Has {name} turned away from the camera, so we see {name}'s back (or the back of the head)?",
+    "left": "Is {name} turned to face the LEFT side of the picture, so we see {name} from the side?",
+    "right": "Is {name} turned to face the RIGHT side of the picture, so we see {name} from the side?",
+}
+
+
 def fact_checks(b: dict, sc: dict, names: dict) -> list[dict]:
     """Fixed-wording checks built from the beat's facts (who looks at whom, how they feel), so a check never depends
     on how the planner phrased it. Gaze is always about the EYES: a head turned toward someone while the eyes look
@@ -262,24 +276,29 @@ def fact_checks(b: dict, sc: dict, names: dict) -> list[dict]:
             continue
         name = names.get(who, who)
         target = (f.get("looks_at") or "").strip()
+        facing = (f.get("facing") or "").strip().lower()
+        if facing in FACING_Q:
+            out.append({"q": FACING_Q[facing].format(name=name), "expect": True, "auto": True})
         if target in names and target != who:
             tname = names[target]
-            # The head too: eyes sliding sideways in a face that points at the camera read as a glance, not a look.
             if target in present:
-                out.append({"q": f"Is {name}'s face turned toward {tname} (head in profile or three-quarter toward "
-                                 f"{tname}), not facing the camera?", "expect": True, "auto": True})
-            elif side.get(target) in ("left", "right"):
-                out.append({"q": f"Is {name}'s face turned toward the {side[target].upper()} side of the picture (head "
-                                 f"in profile or three-quarter that way), not facing the camera?", "expect": True,
-                            "auto": True})
-            if target in present:
-                q = f"Are {name}'s eyes looking at {tname} (not at the camera, not elsewhere)?"
-            elif side.get(target) in ("left", "right"):
-                q = (f"Are {name}'s eyes looking toward the {side[target].upper()} edge of the frame (where {tname} is), "
-                     f"away from the camera?")
-            else:
-                q = f"Are {name}'s eyes looking off to the side of the frame, away from the camera?"
-            out.append({"q": q, "expect": True, "auto": True})
+                # Depth matters: someone in the foreground facing the camera cannot see a person behind them however
+                # far their head or eyes turn; they have to turn around.
+                out.append({"q": f"Are {name} and {tname} placed so that {name} can actually see {tname}: {name}'s "
+                                 f"face and body turned toward {tname} (if {tname} is behind {name}, deeper in the "
+                                 f"room, {name} has turned around and we see {name}'s back or side)?",
+                            "expect": True, "auto": True})
+                if facing != "away":
+                    out.append({"q": f"Are {name}'s eyes looking at {tname} (not at the camera, not elsewhere)?",
+                                "expect": True, "auto": True})
+            elif facing == "camera":
+                # A reverse shot: the person they look at is behind the camera.
+                out.append({"q": f"Are {name}'s eyes looking just past the camera, slightly off to one side (as at "
+                                 f"someone standing right behind the camera), not straight into the lens?",
+                            "expect": True, "auto": True})
+            elif side.get(target) in ("left", "right") and facing != "away":
+                out.append({"q": f"Are {name}'s face and eyes turned toward the {side[target].upper()} side of the "
+                                 f"picture (where {tname} is), away from the camera?", "expect": True, "auto": True})
         elif target == "camera":
             out.append({"q": f"Is {name} looking straight into the camera?", "expect": True, "auto": True})
         if (f.get("feeling") or "").strip():
@@ -364,8 +383,10 @@ PLAN_SCHEMA = {
                     "frame_prompt": {"type": "string"}, "motion": {"type": "string"},
                     "duration": {"type": "number"},
                     "facts": {"type": "array", "items": {"type": "object",
-                                                         "required": ["who", "looks_at", "feeling", "where"],
+                                                         "required": ["who", "looks_at", "feeling", "where", "facing"],
                                                          "properties": {"who": {"type": "string"},
+                                                                        "facing": {"type": "string", "enum": [
+                                                                            "camera", "away", "left", "right"]},
                                                                         "looks_at": {"type": "string"},
                                                                         "feeling": {"type": "string"},
                                                                         "where": {"type": "string"}}}},
@@ -413,6 +434,16 @@ Rules:
   open doorway", "by the counter on the right"); no framing, no gaze, no pose; "" in close-ups. These become fixed checks automatically ("Are Maryam's eyes looking
   at Hakon, not at the camera?", "Does her face look shocked?"), so be exact: someone who has noticed another
   person looks at them; someone who has not noticed does not.
+  `facing` = which way the body and face point as the viewer sees the picture: camera, away (back to the camera),
+  left or right (side view, facing that side of the picture).
+- DEPTH: to look at someone you must FACE them. A person in the foreground facing the camera cannot see someone
+  standing behind them (deeper in the room), however far the head or eyes turn sideways. When they notice that
+  person, the beat has them TURN AROUND: facing "away" (back to the camera) or "left"/"right" toward them, with
+  their motion written as a full turn of the body ("she turns all the way round to face him"). Never "facing camera"
+  while looking at someone behind them.
+- A reaction close-up of someone who has turned round to face a person behind them is a REVERSE SHOT: a new camera
+  setup on the other side, behind that person, so we see the face: facing "camera", looks_at the other person
+  (the checks then expect the eyes just past the lens), and the frame_prompt says "reverse angle from behind <him>".
 - `checks`: 1-3 extra yes/no questions for what facts cannot say: actions, props ("Is the man standing
   inside the doorway on the LEFT?" -> true; "Is she holding the mug below her chin?" -> true). Never ask about gaze,
   feelings, people counts, eye contact or text: those are added automatically.
@@ -661,6 +692,8 @@ def keyframe_prompt(sc: dict, b: dict, chars: dict, wardrobe: dict, first_of_sce
             lines.append(f"{who}'s eyes look at {(chars[t] or {}).get('name') or t}, not at the camera.")
         if f.get("feeling"):
             lines.append(f"{who}'s face: {_visible_feeling(f['feeling'])}.")
+        if f.get("facing") in FACING_TEXT:
+            lines.append(FACING_TEXT[f["facing"]].format(who=who))
     if wardrobe:
         lines.append("Each added person looks and is dressed exactly like their full-body picture (images 2 and 3); "
                      "nobody takes another person's clothes.")

@@ -144,7 +144,7 @@ def test_a_beat_that_fails_its_checks_is_drawn_again(project, engines):
     kf = store.get_episode(sid, eid)["film"]["scenes"][0]["beats"][2]["keyframe"]
     assert kf["status"] == "passed" and "_r1_" in kf["selected"]
     assert len(kf["candidates"]) == 8 and sum(c["passed"] for c in kf["candidates"]) == 4
-    assert any("failed: Is Maryam's face turned toward Hakon" in m for m in job.log)
+    assert any("failed: Are Maryam and Hakon placed so that Maryam can actually see Hakon" in m for m in job.log)
 
 
 def test_clips_use_both_approved_pictures_and_cut_drops_the_shared_frame(project, engines, monkeypatch):
@@ -252,7 +252,7 @@ def test_gaze_and_feelings_become_fixed_eye_checks():
     assert any("Maryam's face look eyes wide open and mouth open" in q for q in qs)
     assert beatfilm.EYE_CONTACT_Q in qs
     close = {"present": ["maryam"], "frame_prompt": "close-up", "facts": [{"who": "maryam", "looks_at": "hakon"}]}
-    assert any("toward the LEFT edge of the frame (where Hakon is)" in c["q"]
+    assert any("turned toward the LEFT side of the picture (where Hakon is)" in c["q"]
                for c in beatfilm.all_checks(close, names, sc))
     selfie = {"present": ["maryam"], "frame_prompt": "x", "facts": [{"who": "maryam", "looks_at": "camera"}]}
     assert beatfilm.EYE_CONTACT_Q not in [c["q"] for c in beatfilm.all_checks(selfie, names, sc)]
@@ -311,3 +311,15 @@ def test_project_style_picks_the_picture_model(project):
     assert s["film"]["image_engine"] == "local" and beatfilm.image_engine(s) == "local"
     s = beatfilm.with_project_images({}, {"film_images": "agnes:agnes-image-2.1-flash"})
     assert s["film"]["agnes_model"] == "agnes-image-2.1-flash"
+
+
+def test_looking_at_someone_behind_you_means_turning_around():
+    names = {"maryam": "Maryam", "hakon": "Hakon"}
+    turned = {"present": ["maryam", "hakon"], "frame_prompt": "",
+              "facts": [{"who": "maryam", "looks_at": "hakon", "facing": "away", "feeling": "shocked"}]}
+    qs = [c["q"] for c in beatfilm.all_checks(turned, names, {})]
+    assert any(q.startswith("Has Maryam turned away from the camera") for q in qs)
+    assert any("Maryam has turned around and we see Maryam's back or side" in q for q in qs)
+    assert not any(q.startswith("Are Maryam's eyes") for q in qs)          # her eyes cannot be seen from behind
+    reverse = {"present": ["maryam"], "frame_prompt": "", "facts": [{"who": "maryam", "looks_at": "hakon", "facing": "camera"}]}
+    assert any("just past the camera" in c["q"] for c in beatfilm.all_checks(reverse, names, {}))

@@ -3943,7 +3943,8 @@ def film_edit(sid: str, eid: str, body: dict = Body(default={})):
                     raise HTTPException(400, "unknown framing")
                 if k == "facts":
                     v = [{"who": str(f.get("who", "")), "looks_at": str(f.get("looks_at", "")),
-                          "feeling": str(f.get("feeling", ""))[:60], "where": str(f.get("where", ""))[:200]}
+                          "feeling": str(f.get("feeling", ""))[:60], "where": str(f.get("where", ""))[:200],
+                          "facing": str(f.get("facing", "")) if f.get("facing") in ("camera", "away", "left", "right") else ""}
                          for f in v if isinstance(f, dict)]
                     if not {f["who"] for f in v} <= chars or not {f["looks_at"] for f in v} <= chars | {"", "camera"}:
                         raise HTTPException(400, "facts name an unknown character")

@@ -35,6 +35,7 @@ def project(tmp_path, monkeypatch):
                   _beat("she looks at him", present=("maryam", "hakon"), checks=[("Is she looking at him?", True)]),
                   _beat("close-up", cut=True, duration=1.6)]}]})
     film["scenes"][0]["beats"][1]["new_in_frame"] = ["hakon"]
+    film["scenes"][0]["beats"][2]["facts"] = [{"who": "maryam", "looks_at": "hakon", "feeling": "shocked"}]
 
     def apply(ep):
         ep["film"] = film
@@ -81,6 +82,8 @@ def engines(monkeypatch, tmp_path):
         bad = any(name.startswith(b) and "_r0_" in name for b in answers["fail_first_round"])
         return [(not c.get("expect", True)) if bad else c.get("expect", True) for c in checks]
     monkeypatch.setattr(beatfilm, "vision", vision)
+    monkeypatch.setattr(beatfilm, "checker_ref", lambda s: "ollama:test")
+    monkeypatch.setattr(beatfilm, "likeness", lambda cx, path, present: {})    # judge with the (fake) local model
     monkeypatch.setattr(beatfilm, "free_gpu", lambda s: None)
     monkeypatch.setattr(beatfilm, "unload_vision", lambda s: None)
 
@@ -115,17 +118,21 @@ def test_keyframes_chain_edits_and_check_every_picture(project, engines):
     beats = film["scenes"][0]["beats"]
     assert film["scenes"][0]["plate"]["selected"]
     assert all(b["keyframe"]["status"] == "passed" for b in beats)
-    # Beat 1 starts from the empty set plus her photo; beat 2 from beat 1's picture plus his (he is new);
-    # beat 3 only from beat 2's picture; the close-up (a new shot) from beat 3's picture plus her photo.
-    imgs = [c["images"] for c in calls["edit"]]
-    assert "plate" in imgs[0][0] and "maryam" in imgs[0][1]
-    assert imgs[1][0] == store.abs_media(beats[0]["keyframe"]["selected"]) and "hakon" in imgs[1][1]
+    # First each cast member is dressed once (from their photos), then: beat 1 = empty set + her costume picture;
+    # beat 2 = beat 1's picture + his costume (he enters); beat 3 = beat 2's picture only; the close-up of her alone
+    # (a new shot that leaves him out) = the empty set + her costume, so he cannot carry over into it.
+    costumes = {c["id"]: store.abs_media(c["costume"]) for c in film["scenes"][0]["cast"]}
+    assert [c["stem"].split("_r")[0] for c in calls["edit"][:2]] == ["costume_maryam", "costume_hakon"]
+    imgs = [c["images"] for c in calls["edit"][2:]]
+    plate = store.abs_media(film["scenes"][0]["plate"]["selected"])
+    assert imgs[0] == [plate, costumes["maryam"]]
+    assert imgs[1] == [store.abs_media(beats[0]["keyframe"]["selected"]), costumes["hakon"]]
     assert imgs[2] == [store.abs_media(beats[1]["keyframe"]["selected"])]
-    assert imgs[3][0] == store.abs_media(beats[2]["keyframe"]["selected"]) and "maryam" in imgs[3][1]
+    assert imgs[3] == [plate, costumes["maryam"]]
     # Every picture is asked the beat's own checks plus the automatic count and text checks.
     asked = [qs for name, qs in calls["vision"] if name.startswith("SC1_B3")]
     assert asked and "Is she looking at him?" in asked[0] and any("exactly 2 people" in q for q in asked[0])
-    assert "Maryam look" in calls["edit"][0]["prompt"] and "grey hoodie" in calls["edit"][0]["prompt"]
+    assert "Maryam look" in calls["edit"][2]["prompt"] and "grey hoodie" in calls["edit"][2]["prompt"]
 
 
 def test_a_beat_that_fails_its_checks_is_drawn_again(project, engines):
@@ -137,7 +144,7 @@ def test_a_beat_that_fails_its_checks_is_drawn_again(project, engines):
     kf = store.get_episode(sid, eid)["film"]["scenes"][0]["beats"][2]["keyframe"]
     assert kf["status"] == "passed" and "_r1_" in kf["selected"]
     assert len(kf["candidates"]) == 8 and sum(c["passed"] for c in kf["candidates"]) == 4
-    assert any("failed: Is she looking at him?" in m for m in job.log)
+    assert any("failed: Are Maryam's eyes looking at Hakon" in m for m in job.log)
 
 
 def test_clips_use_both_approved_pictures_and_cut_drops_the_shared_frame(project, engines, monkeypatch):
@@ -249,5 +256,37 @@ def test_gaze_and_feelings_become_fixed_eye_checks():
                for c in beatfilm.all_checks(close, names, sc))
     selfie = {"present": ["maryam"], "frame_prompt": "x", "facts": [{"who": "maryam", "looks_at": "camera"}]}
     assert beatfilm.EYE_CONTACT_Q not in [c["q"] for c in beatfilm.all_checks(selfie, names, sc)]
-    assert beatfilm.text_to_facts("maryam -> hakon: shocked\nhakon -> -: proud") == [
-        {"who": "maryam", "looks_at": "hakon", "feeling": "shocked"}, {"who": "hakon", "looks_at": "", "feeling": "proud"}]
+    assert beatfilm.text_to_facts("maryam -> hakon: shocked @ by the counter\nhakon -> -: proud") == [
+        {"who": "maryam", "looks_at": "hakon", "feeling": "shocked", "where": "by the counter"},
+        {"who": "hakon", "looks_at": "", "feeling": "proud", "where": ""}]
+    door = {"present": ["hakon"], "frame_prompt": "", "facts": [{"who": "hakon", "where": "in the doorway on the LEFT"}]}
+    assert "Is Hakon in the doorway on the LEFT?" in [c["q"] for c in beatfilm.all_checks(door, names, sc)]
+
+
+def test_cloud_checker_judges_all_candidates_in_one_call(monkeypatch):
+    calls = []
+
+    def chat(s, role, system, user, schema, images=None, temperature=0.6):
+        calls.append(images)
+        return {"images": [{"n": n, "answers": [n != 2, False]} for n in range(1, len(images) + 1)]}
+    monkeypatch.setattr(beatfilm, "checker_ref", lambda s: "codex:gpt")
+    monkeypatch.setattr(beatfilm.llm, "chat", chat)
+    checks = [{"q": "Are her eyes on him?", "expect": True}, {"q": "Any text?", "expect": False}]
+    out = beatfilm.check_many({}, [(f"/x/{i}.png", checks) for i in range(4)])
+    assert len(calls) == 1 and len(calls[0]) == 4
+    assert out[1] == [False, False] and out[0] == [True, False]
+
+
+def test_every_person_gets_a_costume_check():
+    names = {"maryam": "Maryam", "hakon": "Hakon"}
+    sc = {"cast": [{"id": "maryam", "wardrobe": "white T-shirt and jeans"}, {"id": "hakon", "wardrobe": "pink sports bra"}]}
+    qs = [c["q"] for c in beatfilm.all_checks({"present": ["hakon"], "frame_prompt": ""}, names, sc)]
+    assert any(q.startswith("Is Hakon wearing pink sports bra") for q in qs)
+    assert not any("Maryam wearing" in q for q in qs)
+
+
+def test_a_face_that_drifts_from_the_actor_fails(monkeypatch):
+    monkeypatch.setattr(beatfilm, "likeness", lambda cx, path, present: {"hakon": 0.12, "maryam": 0.61})
+    cx = type("Cx", (), {"names": {"hakon": "Hakon", "maryam": "Maryam"}})()
+    cand = beatfilm._apply_likeness(cx, {"passed": True, "score": 1.0, "failed": []}, "x.png", ["hakon", "maryam"])
+    assert not cand["passed"] and cand["failed"] == ["Face: Hakon does not look like the actor (0.12)"]

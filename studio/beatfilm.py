@@ -42,8 +42,68 @@ FRAMINGS = ["wide", "full", "medium", "medium close-up", "close-up"]
 # ── settings ───────────────────────────────────────────────────────────
 
 def cfg(s: dict) -> dict:
-    """Beat-film settings with defaults (settings.json "film" overrides any of them)."""
-    return {"vision_model": "qwen3.6:27b", "candidates": CANDIDATES, "rounds": ROUNDS, **(s.get("film") or {})}
+    """Beat-film settings with defaults (settings.json "film" overrides any of them).
+    checker: the model that judges pictures. "" = the planner's model when that is a cloud/CLI model (Codex on this
+    PC: 12/12 on a gaze test where the local model got 10/12), else the local vision_model through Ollama."""
+    return {"vision_model": "qwen3.6:27b", "checker": "", "candidates": CANDIDATES, "rounds": ROUNDS,
+            "image_engine": "agnes", "agnes_model": "", **(s.get("film") or {})}
+
+
+def image_engine(s: dict) -> str:
+    """"agnes" (Agnes AI Flash images: free on the trial, reference pictures in) when a key is saved, else "local"
+    (Z-Image for sets, Qwen 2511 for edits)."""
+    if cfg(s)["image_engine"] == "agnes":
+        from . import agnes
+        try:
+            if agnes.status(s).get("ready"):
+                return "agnes"
+        except Exception:
+            pass
+    return "local"
+
+
+def _fit(raw: bytes, size, dest: str) -> str:
+    """Save provider image bytes as PNG at exactly `size` (centre crop to the aspect, then resize)."""
+    import io
+    from PIL import Image
+    im = Image.open(io.BytesIO(raw)).convert("RGB")
+    w, h = size
+    scale = max(w / im.width, h / im.height)
+    im = im.resize((max(w, round(im.width * scale)), max(h, round(im.height * scale))), Image.LANCZOS)
+    left, top = (im.width - w) // 2, (im.height - h) // 2
+    im.crop((left, top, left + w, top + h)).save(dest)
+    return dest
+
+
+def _agnes_images(s, prompt, refs, size, n, dest_dir, stem):
+    """n Agnes pictures in parallel (one request each)."""
+    from concurrent.futures import ThreadPoolExecutor
+    from . import agnes
+    os.makedirs(dest_dir, exist_ok=True)
+    model = cfg(s)["agnes_model"] or agnes.DEFAULT_IMAGE_MODEL
+
+    def one(i):
+        raw = agnes.generate_images(s, model, prompt, 1, size[0], size[1], refs=refs)[0]
+        return _fit(raw, size, os.path.join(dest_dir, f"{stem}_{i}.png"))
+    with ThreadPoolExecutor(max_workers=min(4, n)) as pool:
+        results = list(pool.map(lambda i: _try(one, i), range(n)))
+    paths = [r for r in results if r]
+    if not paths:
+        raise RuntimeError("Agnes AI returned no pictures")
+    return paths
+
+
+def _try(fn, *a):
+    try:
+        return fn(*a)
+    except Exception:
+        return None
+
+
+def checker_ref(s: dict) -> str:
+    """The model reference that judges pictures; "ollama:<model>" means the local vision model."""
+    ref = cfg(s)["checker"] or llm.ref(s, "planner") or ""
+    return ref if ref and not ref.startswith("ollama:") else "ollama:" + cfg(s)["vision_model"]
 
 
 def sizes(aspect: str) -> dict:
@@ -195,28 +255,57 @@ def fact_checks(b: dict, sc: dict, names: dict) -> list[dict]:
             out.append({"q": f"Is {name} looking straight into the camera?", "expect": True, "auto": True})
         if (f.get("feeling") or "").strip():
             out.append({"q": f"Does {name}'s face look {_visible_feeling(f['feeling'])}?", "expect": True, "auto": True})
+        if (f.get("where") or "").strip():
+            out.append({"q": f"Is {name} {f['where'].strip().rstrip('.')}?", "expect": True, "auto": True})
     return out
 
 
 def facts_to_text(facts: list[dict]) -> str:
     """'maryam -> hakon: shocked' lines (who -> looks at: feeling), the editable form of a beat's facts."""
-    return "\n".join(f"{f.get('who')} -> {f.get('looks_at') or '-'}: {f.get('feeling') or ''}".rstrip(": ")
-                     for f in facts or [])
+    return "\n".join((f"{f.get('who')} -> {f.get('looks_at') or '-'}: {f.get('feeling') or ''}".rstrip(": ")
+                      + (f" @ {f['where']}" if f.get("where") else "")) for f in facts or [])
 
 
 def text_to_facts(text: str) -> list[dict]:
     out = []
     for line in (text or "").splitlines():
+        line, _, where = line.partition("@")
         m = re.match(r"\s*([\w-]+)\s*->\s*([\w-]*)\s*(?::\s*(.*))?$", line)
         if m:
             out.append({"who": m.group(1), "looks_at": "" if m.group(2) in ("", "-") else m.group(2),
-                        "feeling": (m.group(3) or "").strip()[:60]})
+                        "feeling": (m.group(3) or "").strip()[:60], "where": where.strip()[:200]})
     return out
 
 
+def wardrobe_checks(b: dict, sc: dict, names: dict) -> list[dict]:
+    """Every person in the picture wears their scene costume (image edits swap outfits between people)."""
+    wear = {c.get("id"): (c.get("wardrobe") or "").strip().rstrip(".") for c in sc.get("cast") or []}
+    out = []
+    for cid in b.get("present") or []:
+        if wear.get(cid):
+            out.append({"q": f"Is {names.get(cid, cid)} wearing {wear[cid]} (the clothes visible in the picture "
+                             f"match; answer false if {names.get(cid, cid)} wears someone else's clothes)?",
+                        "expect": True, "auto": True})
+    return out
+
+
+PHOTO_Q = ("Does the whole picture, including every face, look like a real photograph of real people (not a painting, "
+           "illustration, cartoon, 3D render or airbrushed CGI)?")
+
+
+def style_checks(style: dict) -> list[dict]:
+    """A live-action project rejects pictures that drift into illustration (a smoothed, painted face reads as a
+    different film)."""
+    look = (style or {}).get("look", "").lower()
+    if any(w in look for w in ("photoreal", "live-action", "live action", "real human")):
+        return [{"q": PHOTO_Q, "expect": True, "auto": True}]
+    return []
+
+
 def all_checks(b: dict, names: dict, sc: dict | None = None) -> list[dict]:
-    return ([c for c in b.get("checks") or [] if (c.get("q") or "").strip()] + fact_checks(b, sc or {}, names)
-            + default_checks(b, names))
+    return ([{**c, "soft": True} for c in b.get("checks") or [] if (c.get("q") or "").strip()]
+            + fact_checks(b, sc or {}, names)
+            + wardrobe_checks(b, sc or {}, names) + default_checks(b, names))
 
 
 # ── planning ───────────────────────────────────────────────────────────
@@ -244,10 +333,12 @@ PLAN_SCHEMA = {
                     "new_in_frame": {"type": "array", "items": {"type": "string"}},
                     "frame_prompt": {"type": "string"}, "motion": {"type": "string"},
                     "duration": {"type": "number"},
-                    "facts": {"type": "array", "items": {"type": "object", "required": ["who", "looks_at", "feeling"],
+                    "facts": {"type": "array", "items": {"type": "object",
+                                                         "required": ["who", "looks_at", "feeling", "where"],
                                                          "properties": {"who": {"type": "string"},
                                                                         "looks_at": {"type": "string"},
-                                                                        "feeling": {"type": "string"}}}},
+                                                                        "feeling": {"type": "string"},
+                                                                        "where": {"type": "string"}}}},
                     "checks": {"type": "array", "items": {"type": "object", "required": ["q", "expect"], "properties": {
                         "q": {"type": "string"}, "expect": {"type": "boolean"}}}},
                     "dialogue": {"type": "array", "items": {"type": "object", "required": ["speaker", "line"],
@@ -287,10 +378,12 @@ Rules:
 - `facts`: one entry per person in the picture: `looks_at` = the character id their EYES are on (also when that
   person is outside a close-up's frame), or "camera" only if the story wants eye contact with the viewer, or "" for
   nowhere in particular (eating, reading, looking out of a window); `feeling` = one or two words for what their face
-  shows (calm, unaware, shocked, proud, sad...). These become fixed checks automatically ("Are Maryam's eyes looking
+  shows (calm, unaware, shocked, proud, sad...); `where` = where they stand in THIS picture in screen terms, the
+  part of the story that matters ("standing inside the open doorway on the LEFT, in the background behind Maryam",
+  "in the foreground on the RIGHT by the counter"). These become fixed checks automatically ("Are Maryam's eyes looking
   at Hakon, not at the camera?", "Does her face look shocked?"), so be exact: someone who has noticed another
   person looks at them; someone who has not noticed does not.
-- `checks`: 1-3 extra yes/no questions for what facts cannot say: positions, actions, props ("Is the man standing
+- `checks`: 1-3 extra yes/no questions for what facts cannot say: actions, props ("Is the man standing
   inside the doorway on the LEFT?" -> true; "Is she holding the mug below her chin?" -> true). Never ask about gaze,
   feelings, people counts, eye contact or text: those are added automatically.
 - Wardrobe stays the same for the whole scene; write it once per cast member, concrete colours.
@@ -321,6 +414,14 @@ def plan(s: dict, brief: str, cast: list[dict], style: dict, aspect: str) -> dic
 # ── engines (replaced in tests) ────────────────────────────────────────
 
 def _comfy(s):
+    """ComfyUI, with the GPU cleared of Ollama models first (one 3090: a loaded vision or planner model leaves
+    the image and video models too little memory)."""
+    try:
+        host = s["ollama_host"].rstrip("/")
+        for m in requests.get(f"{host}/api/ps", timeout=5).json().get("models") or []:
+            requests.post(f"{host}/api/generate", json={"model": m["name"], "keep_alive": 0}, timeout=60)
+    except (requests.RequestException, ValueError, KeyError):
+        pass
     return Comfy(s["comfy_host"])
 
 
@@ -334,12 +435,22 @@ def _save(c, res, kind, dest_dir, stem):
 
 
 def gen_plate(s, prompt, seed, size, n, dest_dir, stem):
+    if image_engine(s) == "agnes":
+        try:
+            return _agnes_images(s, prompt, [], size, n, dest_dir, stem)
+        except Exception:
+            pass                       # the free queue can be full: draw locally instead
     c = _comfy(s)
     wf = workflows.zimage_image(s, prompt, seed, size[0], size[1], batch=n, prefix=f"film/{stem}")
     return _save(c, c.run(wf), "images", dest_dir, stem)
 
 
 def gen_edit(s, prompt, images, seed, size, n, dest_dir, stem):
+    if image_engine(s) == "agnes":
+        try:
+            return _agnes_images(s, prompt, list(images)[:3], size, n, dest_dir, stem)
+        except Exception:
+            pass
     c = _comfy(s)
     names = [c.upload(p, f"film_{os.path.basename(os.path.dirname(p))}_{os.path.basename(p)}") for p in images[:3]]
     wf = workflows.qwen2511_image(s, prompt, seed, size[0], size[1], batch=n, ref_images=names, prefix=f"film/{stem}")
@@ -395,6 +506,51 @@ def vision(s, image: str, checks: list[dict]) -> list[bool | None]:
     return out
 
 
+CHECK_SYSTEM = ("You check film frames for a director before any video is made. Judge only what is visible in each "
+                "picture. Be strict about eyes: where the PUPILS point, not where the head is turned; a head turned "
+                "toward someone with the eyes on the camera is NOT looking at them. Count every person, even partly "
+                "visible or blurred in the background. When unsure, answer the way that makes the picture fail.")
+
+
+def check_many(s, items: list[tuple[str, list[dict]]]) -> list[list]:
+    """Answers for several pictures: [(image, checks)] -> [[True/False/None per check]].
+    With a cloud checker, pictures that share the same checks go in one call (all candidates of a beat at once)."""
+    ref = checker_ref(s)
+    if ref.startswith("ollama:"):
+        free_gpu(s)
+        out = [vision(s, img, checks) for img, checks in items]
+        unload_vision(s)
+        return out
+    out = [None] * len(items)
+    groups = {}
+    for i, (img, checks) in enumerate(items):
+        groups.setdefault(json.dumps([c["q"] for c in checks]), []).append(i)
+    for key, idx in groups.items():
+        qs = json.loads(key)
+        for part in range(0, len(idx), 8):
+            chunk = idx[part:part + 8]
+            schema = {"type": "object", "required": ["images"], "properties": {"images": {"type": "array", "items": {
+                "type": "object", "required": ["n", "answers"], "properties": {
+                    "n": {"type": "integer"},
+                    "answers": {"type": "array", "items": {"type": "boolean"}}}}}}}
+            user = (f"{len(chunk)} images, numbered 1..{len(chunk)} in the order attached. For EACH image answer every "
+                    f"question below with true (yes) or false (no), in this order:\n" +
+                    "\n".join(f"{k + 1}. {q}" for k, q in enumerate(qs)))
+            try:
+                res = llm.chat({**s, "planner": ref}, "planner",
+                               CHECK_SYSTEM, user, schema, images=[items[i][0] for i in chunk], temperature=0)
+                by_n = {r.get("n"): r.get("answers") or [] for r in res.get("images") or []}
+            except llm.LLMError:
+                by_n = {}
+            for k, i in enumerate(chunk):
+                ans = by_n.get(k + 1) or []
+                out[i] = [a if isinstance(a, bool) else None for a in (ans + [None] * len(qs))[:len(qs)]]
+    for i, (img, checks) in enumerate(items):      # the cloud checker failed: judge those locally
+        if out[i] is None or all(a is None for a in out[i]):
+            out[i] = vision(s, img, checks)
+    return out
+
+
 def unload_vision(s):
     try:
         requests.post(f"{s['ollama_host'].rstrip('/')}/api/generate",
@@ -421,10 +577,13 @@ def duration_of(path: str) -> float:
 # ── scoring ────────────────────────────────────────────────────────────
 
 def score(checks: list[dict], answers: list) -> dict:
-    """{passed, score, failed:[questions]} for one picture."""
-    failed = [c["q"] for c, a in zip(checks, answers) if a is not c.get("expect", True)]
-    ok = len(checks) - len(failed)
-    return {"passed": not failed, "score": round(ok / max(1, len(checks)), 3), "failed": failed}
+    """{passed, score, failed, soft_failed} for one picture. Soft checks (the planner's own prop and pose
+    questions) only rank candidates; the fixed checks (eyes, feelings, clothes, people, eye contact, text) decide."""
+    missed = [c for c, a in zip(checks, answers) if a is not c.get("expect", True)]
+    failed = [c["q"] for c in missed if not c.get("soft")]
+    ok = len(checks) - len(missed)
+    return {"passed": not failed, "score": round(ok / max(1, len(checks)), 3), "failed": failed,
+            "soft_failed": [c["q"] for c in missed if c.get("soft")]}
 
 
 def pick(candidates: list[dict]) -> dict | None:
@@ -472,6 +631,9 @@ def keyframe_prompt(sc: dict, b: dict, chars: dict, wardrobe: dict, first_of_sce
             lines.append(f"{who}'s eyes look at {(chars[t] or {}).get('name') or t}, not at the camera.")
         if f.get("feeling"):
             lines.append(f"{who}'s face: {_visible_feeling(f['feeling'])}.")
+    if wardrobe:
+        lines.append("Each added person looks and is dressed exactly like their full-body picture (images 2 and 3); "
+                     "nobody takes another person's clothes.")
     # The scene's blocking is NOT included: it names people who are not in this picture yet (an entrance through a
     # doorway drew a stranger standing in it). The planner already wrote the positions into frame_prompt.
     if b["cut"]:
@@ -539,14 +701,9 @@ class _Ctx:
 
 
 def _check_images(cx: _Ctx, items: list[tuple[str, list[dict]]]) -> list[dict]:
-    """Run the vision checks on several pictures (one GPU swap)."""
-    free_gpu(cx.s)
-    out = []
-    for path, checks in items:
-        cx.job.check()
-        out.append({"answers": vision(cx.s, path, checks)})
-    unload_vision(cx.s)
-    return out
+    """Judge several pictures (one call per check set with the cloud checker, one GPU swap with the local one)."""
+    cx.job.check()
+    return [{"answers": a} for a in check_many(cx.s, items)]
 
 
 def make_plates(cx: _Ctx, force=False):
@@ -564,24 +721,105 @@ def make_plates(cx: _Ctx, force=False):
         cx.save()
 
 
+def _costume_file(sc: dict, cid: str) -> str | None:
+    return next((c.get("costume") for c in sc.get("cast") or [] if c.get("id") == cid and c.get("costume")), None)
+
+
+def make_costumes(cx: _Ctx, sc: dict, force=False):
+    """One checked picture per cast member of the scene: that person, in the scene's clothes, full body on a plain
+    background. People are added to beats from this picture, so the clothes arrive already on the right person
+    (an edit told 'add the man in a pink sports bra' put the pink top on the woman, and his photo's own shirt on him)."""
+    for c in sc.get("cast") or []:
+        if c.get("costume") and not force and os.path.exists(cx.abs(c["costume"])):
+            continue
+        cid, name = c["id"], cx.names.get(c["id"], c["id"])
+        refs = cx.ref_photos(cid, 2)
+        if not refs:
+            continue
+        ch = cx.chars.get(cid) or {}
+        prompt = (f"Full-body photo of the same person as in the images ({name}: {ch.get('appearance') or ''}), "
+                  f"standing upright facing the camera, arms relaxed, on a plain light grey studio background. "
+                  f"Exactly the same face, head and body. Wearing {c.get('wardrobe') or 'the same clothes'}; nothing "
+                  f"from the photos' clothes stays. {_look(cx.style)}. One person only, no text.")
+        checks = [{"q": f"Is the person wearing {(c.get('wardrobe') or '').rstrip('.')}?", "expect": True},
+                  {"q": "Is exactly one person visible, full body from head to feet?", "expect": True},
+                  {"q": "Is there any written text, logo or watermark?", "expect": False}]
+        best = None
+        for rnd in range(int(cfg(cx.s)["rounds"])):
+            cx.job.check()
+            cx.say(f"{sc['id']}: dressing {name} for the scene (try {rnd + 1})")
+            paths = gen_edit(cx.s, prompt, refs, cx.seed + 13 * rnd + 3, cx.size["image"], cfg(cx.s)["candidates"],
+                             os.path.join(cx.dir, sc["id"]), f"costume_{cid}_r{rnd}_{cx.seed}")
+            res = _check_images(cx, [(p, checks) for p in paths])
+            cands = [{"file": store.rel(p), **score(checks, r["answers"])} for p, r in zip(paths, res)]
+            best = pick(([best] if best else []) + cands)
+            if best and best["passed"]:
+                break
+        if best:
+            c["costume"] = best["file"]
+            cx.say(f"   {name}: {'costume ready' if best['passed'] else 'closest costume used: ' + '; '.join(best['failed'])}")
+        cx.save()
+
+
 def _beat_inputs(cx: _Ctx, sc: dict, i: int) -> list[str]:
-    """Images for a beat's edit: image 1 is the previous picture (or the plate), then references of who is new."""
+    """Images for a beat's edit. Image 1 is what the picture is edited from; then the costume pictures of the people
+    it needs.
+    - same shot (cut=False): the previous picture, plus the costume of anyone who enters;
+    - a new shot that keeps everyone of the previous picture: the previous picture (light, room, faces carry over);
+    - a new shot that leaves someone out (a close-up after a two-shot): the empty set plus the costumes of who is in
+      it; edited from the previous picture, the left-out person stayed in every close-up."""
     b = sc["beats"][i]
-    prev = None
-    if i > 0:
-        prev = sc["beats"][i - 1]["keyframe"].get("selected")
-    if b["cut"]:
-        base = prev or sc["plate"].get("selected")
+    prev = sc["beats"][i - 1]["keyframe"].get("selected") if i > 0 else None
+    prev_present = set(sc["beats"][i - 1].get("present") or []) if i > 0 else set()
+    present = list(b.get("present") or [])
+    plate = sc["plate"].get("selected")
+    if i == 0 or not prev:
+        base, need = plate, present
+    elif not b["cut"]:
+        base, need = prev, [c for c in present if c not in prev_present] or (b.get("new_in_frame") or [])
+    elif prev_present <= set(present):
+        base, need = prev, [c for c in present if c not in prev_present] or present[:1]
     else:
-        base = prev
+        base, need = plate, present
     images = [cx.abs(base)] if base else []
-    newcomers = b.get("new_in_frame") or ([] if i else b.get("present") or [])
-    if b["cut"] and i > 0:     # a new framing: keep faces right with a reference of whoever it centres on
-        newcomers = newcomers or (b.get("present") or [])[:1]
-    per = 1 if len(newcomers) > 1 else 2
-    for cid in newcomers:
-        images += cx.ref_photos(cid, per)
+    for cid in need:
+        costume = _costume_file(sc, cid)
+        images += [cx.abs(costume)] if costume else cx.ref_photos(cid, 1)
     return images[:3]
+
+
+LIKENESS_MIN = 0.3      # SFace cosine: below this a face no longer reads as the actor (measured 2026-11-29)
+
+
+def likeness(cx: _Ctx, path: str, present: list[str]) -> dict:
+    """{cid: best face similarity to that actor's photos} for the people in a picture; a person whose face is not
+    found (back of the head, profile) is left out rather than failed."""
+    try:
+        from . import detect
+        refs = {cid: cx.ref_photos(cid, 4) for cid in present}
+        faces = detect.analyze(path, refs).get("faces") or []
+    except Exception:
+        return {}
+    out, used = {}, set()
+    pairs = sorted(((f["sims"].get(cid, -1), k, cid) for k, f in enumerate(faces) for cid in present), reverse=True)
+    for sim, k, cid in pairs:
+        if cid in out or k in used or sim < 0:
+            continue
+        out[cid], used = round(sim, 3), used | {k}
+    return out
+
+
+def _apply_likeness(cx, cand: dict, path: str, present: list[str]) -> dict:
+    sims = likeness(cx, path, present)
+    cand["likeness"] = sims
+    low = [f"Face: {cx.names.get(c, c)} does not look like the actor ({v:.2f})" for c, v in sims.items()
+           if v < LIKENESS_MIN]
+    if low:
+        cand["failed"] = list(cand.get("failed") or []) + low
+        cand["passed"] = False
+    if sims:   # a closer likeness ranks higher among candidates that pass the same checks
+        cand["score"] = round(float(cand.get("score") or 0) + 0.1 * min(sims.values()), 3)
+    return cand
 
 
 def make_keyframe(cx: _Ctx, sc: dict, i: int, force=False) -> dict:
@@ -589,7 +827,7 @@ def make_keyframe(cx: _Ctx, sc: dict, i: int, force=False) -> dict:
     kf = b["keyframe"]
     if kf.get("selected") and not force:
         return kf
-    checks = all_checks(b, cx.names, sc)
+    checks = all_checks(b, cx.names, sc) + style_checks(cx.style)
     wardrobe = {c["id"]: c.get("wardrobe", "") for c in sc.get("cast") or []}
     prompt = keyframe_prompt(sc, b, cx.chars, wardrobe, i == 0)
     images = _beat_inputs(cx, sc, i)
@@ -604,7 +842,7 @@ def make_keyframe(cx: _Ctx, sc: dict, i: int, force=False) -> dict:
                          conf["candidates"], os.path.join(cx.dir, sc["id"]), f"{b['id']}_r{rnd}_{cx.seed}")
         res = _check_images(cx, [(p, checks) for p in paths])
         for p, r in zip(paths, res):
-            sc_ = score(checks, r["answers"])
+            sc_ = _apply_likeness(cx, score(checks, r["answers"]), p, b.get("present") or [])
             kf["candidates"].append({"file": store.rel(p), **sc_,
                                      "answers": {c["q"]: a for c, a in zip(checks, r["answers"])}})
             cx.say(f"   {os.path.basename(p)}: " + ("passed" if sc_["passed"] else "failed: " + "; ".join(sc_["failed"])[:200]))
@@ -642,6 +880,8 @@ def _progress(cx: _Ctx, done: int, total: int):
 def make_keyframes(cx: _Ctx, beat_ids=None, force=False):
     """Draw missing keyframes; with beat_ids, redraw those and every later beat of their scenes."""
     make_plates(cx)
+    for sc in cx.film["scenes"]:
+        make_costumes(cx, sc)
     redo = set(dependents(cx.film, beat_ids)) if beat_ids else set()
     todo = [(sc, i) for sc in cx.film["scenes"] for i, b in enumerate(sc["beats"]) if not redo or b["id"] in redo]
     for n, (sc, i) in enumerate(todo):
@@ -688,7 +928,6 @@ def _clip_key(b, nb):
 
 
 def _check_clips(cx: _Ctx, items):
-    free_gpu(cx.s)
     for sc, b, nb in items:
         clip = b["clip"]
         path = cx.abs(clip["file"])
@@ -700,10 +939,10 @@ def _check_clips(cx: _Ctx, items):
             checks = default_checks(nb or b, cx.names)[-1:]
             times = [round(dur * f, 2) for f in (0.35, 0.65)]
         samples = []
-        for t in times:
-            cx.job.check()
-            img = frame_at(path, t, path.replace(".mp4", f"_t{t:.2f}.jpg"))
-            ok = score(checks, vision(cx.s, img, checks))
+        cx.job.check()
+        imgs = [frame_at(path, t, path.replace(".mp4", f"_t{t:.2f}.jpg")) for t in times]
+        for t, img, ans in zip(times, imgs, check_many(cx.s, [(img, checks) for img in imgs])):
+            ok = score(checks, ans)
             samples.append((t, ok["passed"]))
             clip["checks"].append({"t": t, **ok, "frame": store.rel(img)})
         if clip["mode"] == "hold":
@@ -716,7 +955,6 @@ def _check_clips(cx: _Ctx, items):
         if bad and clip["mode"] != "hold":
             cx.say(f"   ⚠ {b['id']}: mid-move frames failed ({'; '.join(bad[0]['failed'])[:160]})")
         cx.save()
-    unload_vision(cx.s)
 
 
 def _frange(a, b, step):

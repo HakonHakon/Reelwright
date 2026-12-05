@@ -22,12 +22,15 @@ function checksToText(checks) {
 }
 
 function factsToText(facts) {
-  return (facts || []).map((f) => `${f.who} -> ${f.looks_at || "-"}${f.feeling ? ": " + f.feeling : ""}`).join("\n");
+  return (facts || []).map((f) => `${f.who} -> ${f.looks_at || "-"}${f.feeling ? ": " + f.feeling : ""}${f.where ? " @ " + f.where : ""}`).join("\n");
 }
 
 function textToFacts(text) {
-  return text.split("\n").map((l) => l.match(/^\s*([\w-]+)\s*->\s*([\w-]*)\s*(?::\s*(.*))?$/)).filter(Boolean)
-    .map((m) => ({ who: m[1], looks_at: m[2] === "-" ? "" : m[2], feeling: (m[3] || "").trim() }));
+  return text.split("\n").map((l) => {
+    const [head, ...rest] = l.split("@");
+    const m = head.match(/^\s*([\w-]+)\s*->\s*([\w-]*)\s*(?::\s*(.*))?$/);
+    return m && { who: m[1], looks_at: m[2] === "-" ? "" : m[2], feeling: (m[3] || "").trim(), where: rest.join("@").trim() };
+  }).filter(Boolean);
 }
 
 function textToChecks(text) {
@@ -47,10 +50,12 @@ function beatCard(ctx, sc, b, i) {
   const checks = Object.keys(answers).length ? Object.entries(answers).map(([q, a]) => {
     // The automatic checks expect "no"; show them as the fact that was checked.
     const auto = { "Is there any written text, caption, logo or watermark in the image?": "No text, logo or watermark",
-      "Is any person's gaze directed straight into the camera lens (eye contact with the viewer)?": "Nobody looks into the camera" };
+      "Is any person's gaze directed straight into the camera lens (eye contact with the viewer)?": "Nobody looks into the camera",
+      "Does the whole picture, including every face, look like a real photograph of real people (not a painting, illustration, cartoon, 3D render or airbrushed CGI)?": "Looks like a real photograph" };
     const exp = (b.checks || []).find((c) => c.q === q)?.expect ?? !auto[q];
     const ok = a === exp;
-    const label = auto[q] || q.replace(/\s*Count every person, even partly visible\.$/, "");
+    const wear = q.match(/^Is (.+?) wearing /);
+    const label = auto[q] || (wear ? `Clothes: ${wear[1]}` : q.replace(/\s*Count every person, even partly visible\.$/, ""));
     return `<li class="${ok ? "ok" : "no"}">${ok ? "✓" : "✗"} ${esc(label)}</li>`;
   }).join("") : (b.checks || []).map((c) => `<li>· ${esc(c.q)} <span class="muted">(${c.expect ? "yes" : "no"})</span></li>`).join("");
   const clip = b.clip || {};
@@ -63,7 +68,7 @@ function beatCard(ctx, sc, b, i) {
     <div class="beat-body">
       <div class="beat-pic">${kf.selected ? `<img src="${media(kf.selected)}" data-zoom="${media(kf.selected)}" alt="Keyframe ${i + 1}">` : `<div class="beat-empty">no picture yet</div>`}</div>
       <div class="beat-info">
-        <ul class="beat-checks">${checks}</ul>
+        <ul class="beat-checks">${checks}${Object.entries(sel?.likeness || {}).map(([id, v]) => `<li class="${v >= 0.3 ? "ok" : "no"}">${v >= 0.3 ? "✓" : "✗"} Face: ${esc(ctx.chars[id]?.name || id)} (${v.toFixed(2)})</li>`).join("")}</ul>
         <div class="small muted">Video: ${esc(move)}${b.motion ? ` · ${esc(b.motion)}` : ""}</div>
         ${clip.file ? `<video class="beat-clip" src="${media(clip.file)}" controls playsinline preload="metadata" muted loop></video>
           <div class="small muted">${clip.trim ? `trimmed at ${clip.trim}s (the picture drifted from the beat)` : ""}${clip.status === "check" ? " ⚠ mid-move frames failed a check" : ""}</div>` : ""}
@@ -76,7 +81,7 @@ function beatCard(ctx, sc, b, i) {
       <div class="form-grid">
         <div class="full"><label>What happens</label><input data-f="text" value="${esc(b.text || "")}"></div>
         <div class="full"><label>Picture (an edit of the previous picture${b.cut ? "; this beat starts a new shot" : ""})</label><textarea data-f="frame_prompt" rows="3">${esc(b.frame_prompt || "")}</textarea></div>
-        <div class="full"><label>Who looks at whom, one per line: <code>maryam -&gt; hakon: shocked</code> (eyes on whom: feeling; <code>-</code> for nobody)</label><textarea data-f="facts" rows="2">${esc(factsToText(b.facts))}</textarea></div>
+        <div class="full"><label>Each person, one per line: <code>maryam -&gt; hakon: shocked @ by the counter on the RIGHT</code> (eyes on whom: feeling @ where; <code>-</code> for nobody)</label><textarea data-f="facts" rows="2">${esc(factsToText(b.facts))}</textarea></div>
         <div class="full"><label>Other checks, one per line: <code>yes: question</code> or <code>no: question</code></label><textarea data-f="checks" rows="3">${esc(checksToText(b.checks))}</textarea></div>
         <div class="full"><label>Movement in the video that starts here</label><textarea data-f="motion" rows="2">${esc(b.motion || "")}</textarea></div>
         <div><label>Seconds</label><input data-f="duration" type="number" min="0" max="5" step="0.5" value="${b.duration || 0}"></div>

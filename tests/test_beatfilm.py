@@ -422,3 +422,25 @@ def test_geometry_fixes_impossible_looks_and_splits_big_turns():
     talk = {"present": ["maryam", "hakon"], "frame_prompt": "", "facts": [
         {"who": "maryam", "looks_at": "hakon", "facing": "right"}, {"who": "hakon", "looks_at": "maryam", "facing": "left"}]}
     assert any("into each other's eyes" in c["q"] for c in beatfilm.all_checks(talk, names, sc))
+
+
+def test_vivix_clips_spend_within_the_credit_budget(project, engines, monkeypatch):
+    from studio import film_video
+    sid, eid = project
+    calls, _ = engines
+    beatfilm.job_keyframes(Job(), sid, eid)
+    store.save_style(sid, {**store.get_style(sid), "film_video": "vivix", "aspect": "9:16"})
+    made = []
+
+    def vivix(job, s, prompt, first, last, seconds, dest, out_size):
+        made.append((bool(last), out_size))
+        open(dest, "wb").write(b"mp4")
+        return 3.6 if last else seconds
+    monkeypatch.setattr(film_video, "render_vivix", vivix)
+    monkeypatch.setattr(film_video, "vivix_quote", lambda aspect: 25)
+    monkeypatch.setattr(beatfilm, "CREDIT_BUDGET", 60)                # room for two clips, the film needs three
+    with pytest.raises(beatfilm.OverBudget, match="budget of 60 credits"):
+        beatfilm.job_clips(Job(), sid, eid)
+    film = store.get_episode(sid, eid)["film"]
+    assert len(made) == 2 and made[0] == (True, (720, 1280)) and film["credits_spent"] == 50
+    assert calls["clips"] == []                                        # nothing went to the local engines

@@ -61,7 +61,9 @@ DEFAULT_FILM_IMAGES = "agnes:agnes-image-2.5-flash"
 FILM_VIDEO_CHOICES = {
     "ltx": "LTX-2.3 on this PC: natural acting, lips follow the spoken lines, sound (default)",
     "wan": "Wan 2.2 on this PC: silent, voices laid over the picture",
+    "vivix": "Vivix W1 on OpenArt: cloud, 720p, silent; 25 credits per clip (stops at the credit budget)",
 }
+CREDIT_BUDGET = 400          # credits one film job may spend on Vivix before it stops and asks
 DEFAULT_FILM_VIDEO = "ltx"
 
 
@@ -1408,8 +1410,16 @@ def _beat_voice(cx: _Ctx, b: dict) -> str | None:
     return dest
 
 
+class OverBudget(RuntimeError):
+    """The next paid clip would take the film job past its credit budget."""
+
+
 def make_clips(cx: _Ctx, beat_ids=None, force=False):
     engine = cfg(cx.s).get("video_engine") or DEFAULT_FILM_VIDEO
+    spent, budget, price = 0, int(cfg(cx.s).get("credit_budget") or CREDIT_BUDGET), 0
+    if engine == "vivix":
+        from . import film_video
+        price = film_video.vivix_quote("9:16" if cx.size["image"][0] < cx.size["image"][1] else "16:9")
     if engine == "ltx":
         make_voices(cx)          # the spoken lines drive the mouths, so they exist before the video
     jobs_ = []
@@ -1434,7 +1444,18 @@ def make_clips(cx: _Ctx, beat_ids=None, force=False):
                f"for {cp['seconds']:.1f}s - {b['motion'][:80]}")
         dest = os.path.join(cx.dir, sc["id"], f"{b['id']}_clip_{cx.seed}.mp4")
         seconds, voice = cp["seconds"], None
-        if engine == "ltx":
+        if engine == "vivix":
+            from . import film_video
+            if spent + price > budget:
+                raise OverBudget(f"Stopped before {b['id']}: the next Vivix clip ({price} credits) would pass this "
+                                 f"job's budget of {budget} credits ({spent} spent). Make video again to continue.")
+            hi = (720, 1280) if cx.size["video"][0] < cx.size["video"][1] else (1280, 720)
+            seconds = film_video.render_vivix(cx.job, cx.s, clip_prompt(b, cx.style), cx.abs(first),
+                                              cx.abs(last) if last else None, seconds, dest, hi)
+            spent += price
+            cx.film["credits_spent"] = int(cx.film.get("credits_spent") or 0) + price
+            cx.say(f"   Vivix: {price} credits ({spent} this job, budget {budget})")
+        elif engine == "ltx":
             from . import film_video
             voice = _beat_voice(cx, b)
             if voice:                               # the clip lasts as long as the line, plus a breath
@@ -1559,6 +1580,8 @@ def cut(cx: _Ctx, music: bool = True):
     out_dir = os.path.join(cx.dir, "out")
     os.makedirs(out_dir, exist_ok=True)
     w, h = cx.size["video"]
+    if any((b.get("clip") or {}).get("engine") == "vivix" for _, _, b in beats(cx.film)):
+        w, h = (720, 1280) if w < h else (1280, 720)        # Vivix is 720p: do not throw that away in the cut
     inputs, chains = [], []
     for i, sg in enumerate(segs):
         inputs += ["-i", cx.abs(sg["file"])]

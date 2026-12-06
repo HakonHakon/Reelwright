@@ -152,3 +152,48 @@ def prompt_for(beat: dict, names: dict, look: str, speaking: list[str]) -> str:
     parts.append("Natural, lifelike acting: breathing, blinking, small shifts of weight and head, eyes alive. "
                  "Static camera unless stated. Same people, same room, no cuts, no text. " + (look or ""))
     return " ".join(p.strip() for p in parts if p and p.strip())
+
+
+# ── Vivix W1 on OpenArt (cloud, credits) ───────────────────────────────
+
+VIVIX = "vivix-w1"
+VIVIX_SECONDS = 5            # the model's shortest clip
+MAX_SPEEDUP = 1.4            # a move is played at most this much faster to fit its beat (more looks sped up)
+
+
+def vivix_quote(aspect: str) -> int:
+    from . import openart_mcp
+    return int(openart_mcp.model_quote(VIVIX, openart_mcp.quote_params(VIVIX, VIVIX_SECONDS, aspect))
+               ["credits_per_generation"])
+
+
+def fit_clip(s, src: str, dest: str, want: float, move: bool, out_size: tuple[int, int]) -> float:
+    """A 5 s Vivix clip fitted to its beat: a hold is trimmed to `want`; a move (it must land on the next picture)
+    is sped up to `want` but never more than MAX_SPEEDUP. Returns the clip's seconds."""
+    have = VIVIX_SECONDS
+    try:
+        out = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", src],
+                             capture_output=True, text=True).stdout.strip()
+        have = float(out) or have
+    except ValueError:
+        pass
+    w, h = out_size
+    if move:
+        length = max(float(want), have / MAX_SPEEDUP)
+        vf = f"setpts=PTS*{length / have:.4f},scale={w}:{h},setsar=1"
+        _run([_ffmpeg(s), "-y", "-v", "error", "-i", src, "-vf", vf, "-an", "-c:v", "libx264", "-crf", "18", dest])
+    else:
+        length = max(1.0, min(float(want), have))
+        _run([_ffmpeg(s), "-y", "-v", "error", "-i", src, "-t", f"{length:.3f}", "-vf", f"scale={w}:{h},setsar=1",
+              "-an", "-c:v", "libx264", "-crf", "18", dest])
+    return round(length, 2)
+
+
+def render_vivix(job, s, prompt: str, first: str, last: str | None, seconds: float, dest: str,
+                 out_size: tuple[int, int]) -> float:
+    """One beat clip with Vivix W1 through the studio's OpenArt MCP connection (spends credits). Returns seconds."""
+    from . import openart_mcp
+    aspect = "9:16" if out_size[0] < out_size[1] else "16:9" if out_size[0] > out_size[1] else "1:1"
+    work = os.path.join(os.path.dirname(dest), "_vivix")
+    raw, _, _ = openart_mcp.generate(job, first, prompt, VIVIX, VIVIX_SECONDS, aspect, work, end_frame=last or "")
+    return fit_clip(s, raw, dest, seconds, bool(last), out_size)

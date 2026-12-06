@@ -1157,7 +1157,8 @@ const FILM_IMAGE_CHOICES = [
   ["local", "This PC · Z-Image for sets, Qwen Image Edit 2511 for beats"]];
 const FILM_VIDEO_CHOICES = [
   ["ltx", "LTX-2.3 · natural acting, lips follow the spoken lines, sound"],
-  ["wan", "Wan 2.2 · silent, voices laid over the picture"]];
+  ["wan", "Wan 2.2 · silent, voices laid over the picture"],
+  ["vivix", "Vivix W1 on OpenArt · cloud 720p, silent · 25 credits per clip, stops at 400 per job"]];
 async function viewStyle(view, sid) {
   const d = await getSeries(sid);
   const st = d.bible.style;

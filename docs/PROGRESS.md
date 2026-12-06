@@ -151,8 +151,18 @@ Plan: `docs/FILM-TAB-PLAN.md`.
   sections. Old episode tabs remain during this add-first phase.
 - Browser check on The Tap: all six sections rendered at 1440px and 390px, with no browser errors or horizontal
   overflow. `.venv/bin/python -m pytest tests/ -q`: 670 passed, 3 skipped.
-- Next: Phase 2, beat picture history, manual upload, approve-as-is, per-beat engine and pose map view. Continue to
-  ask before any paid run; update this log after each phase.
+- Phase 2 complete: Beats shows current and earlier pictures, accepts an uploaded picture (left unapproved until
+  explicitly approved), can reuse a picture from another beat or cast/library reference, choose the per-beat video
+  engine, and inspect the saved pose map. Video is gated until pictures pass checks or are explicitly approved.
+  Matching Director actions: `pick_picture`, `use_picture`, `approve_picture`, and `set_beat_engine`; the Director
+  context includes available cast/library photo paths. Vivix runs ask for credit approval first.
+- Per-beat engine routing includes the engine in clip freshness checks and preserves older clips whose saved key only
+  contains the two picture paths. No generation was launched and no credits were spent.
+- Phase 2 checks: 35 targeted Director/beat-film tests passed; full suite had 673 passed and 3 skipped plus one
+  existing WebKit mobile timeline timeout. The prescribed isolated rerun passed. The Tap browser check passed at
+  1440px and 390px with no page errors or overflow. `reelwright` was restarted after confirming no jobs were active.
+- Next: Phase 3, clip history, choose/remake/trim clips and build a stills animatic. Continue to ask before any paid
+  run; update this log after each phase.
 
 ## main: Beat film, the Film tab (2026-12-05/06)
 Local-first replacement for per-shot generation; the per-shot stages stay as the numbered tabs. Code:

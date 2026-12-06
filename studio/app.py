@@ -3,6 +3,7 @@
 import json
 from contextlib import nullcontext
 import html
+import io
 import ipaddress
 import math
 import os
@@ -17,7 +18,7 @@ import requests
 from fastapi import Body, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
-from PIL import Image
+from PIL import Image, ImageOps
 
 from . import beatfilm, character_library, film_director, shot_craft
 from . import comfy as comfy_mod
@@ -4116,7 +4117,7 @@ def _set_action_status(sid, eid, aid, status, error=""):
 
 FILM_BEAT_FIELDS = {"text": str, "frame_prompt": str, "motion": str, "framing": str, "duration": (int, float),
                     "cut": bool, "present": list, "new_in_frame": list, "checks": list, "dialogue": list,
-                    "facts": list, "start_from": str}
+                    "facts": list, "start_from": str, "engine": str}
 FILM_SCENE_FIELDS = {"title": str, "location": str, "blocking": str, "cast": list}
 
 
@@ -4124,6 +4125,7 @@ FILM_SCENE_FIELDS = {"title": str, "location": str, "blocking": str, "cast": lis
 def film_edit(sid: str, eid: str, body: dict = Body(default={})):
     """Edit the brief, a scene or a beat, or pick a keyframe / set picture by hand.
     {brief} | {scene: id, set: {...}} | {beat: id, set: {...}} | {beat: id, select: file} |
+    {beat: id, use: source-beat-or-library-photo} |
     {scene: id, plate: file} | {beat: id, approve: bool}"""
     _film_episode(sid, eid)
     chars = set(store.bible(sid)["characters"])
@@ -4161,13 +4163,37 @@ def film_edit(sid: str, eid: str, body: dict = Body(default={})):
                          for c in v if isinstance(c, dict) and str(c.get("q", "")).strip()]
                 b[k] = v
             if "select" in body:
-                files = {c["file"] for c in b["keyframe"].get("candidates") or []}
+                files = {c["file"] for c in [*(b["keyframe"].get("candidates") or []),
+                                               *(b["keyframe"].get("earlier") or [])]}
                 if body["select"] not in files:
                     raise HTTPException(400, "not one of this beat's pictures")
                 b["keyframe"]["selected"] = body["select"]
+                candidate = next((c for c in [*(b["keyframe"].get("candidates") or []),
+                                              *(b["keyframe"].get("earlier") or [])]
+                                  if c["file"] == body["select"]), {})
+                b["keyframe"]["manual"] = body["select"] if candidate.get("manual") else None
                 b["keyframe"]["approved"] = True
+                b["keyframe"]["status"] = "approved"
+            if "use" in body:
+                try:
+                    path, source = film_director._picture_source(sid, film, str(body["use"]))
+                except film_director.Invalid as exc:
+                    raise HTTPException(400, str(exc)) from exc
+                kf = b["keyframe"]
+                pictures = [*(kf.get("candidates") or []), *(kf.get("earlier") or [])]
+                if not any(c.get("file") == path for c in pictures):
+                    kf.setdefault("candidates", []).append({**source, "file": path})
+                kf["selected"], kf["manual"], kf["approved"], kf["status"] = path, path if source.get("manual") else None, True, "approved"
+            if "engine" in (body.get("set") or {}):
+                engine = (body["set"].get("engine") or "").strip().lower()
+                if engine not in ("", "ltx", "wan", "vivix"):
+                    raise HTTPException(400, "unknown beat video engine")
+                b["engine"] = engine
             if "approve" in body:
+                if body["approve"] and not b["keyframe"].get("selected"):
+                    raise HTTPException(400, "this beat has no picture to approve")
                 b["keyframe"]["approved"] = bool(body["approve"])
+                b["keyframe"]["status"] = "approved" if body["approve"] else "failing"
         elif body.get("scene"):
             sc = next((x for x in film["scenes"] if x["id"] == body["scene"]), None) or _404("scene")
             for k, v in (body.get("set") or {}).items():
@@ -4184,6 +4210,50 @@ def film_edit(sid: str, eid: str, body: dict = Body(default={})):
         _film_busy(sid, eid)
     store.update_episode(sid, eid, apply)
     return result
+
+
+@app.post("/api/s/{sid}/e/{eid}/film/{beat_id}/picture")
+async def film_upload_picture(sid: str, eid: str, beat_id: str, file: UploadFile = File(...)):
+    """Upload a manual beat picture. It is selected for review but never treated as approved automatically."""
+    _film_episode(sid, eid)
+    _film_busy(sid, eid)
+    data = await file.read(30 * 1024 * 1024 + 1)
+    if len(data) > 30 * 1024 * 1024:
+        raise HTTPException(413, "Choose a picture smaller than 30 MB")
+    try:
+        with Image.open(io.BytesIO(data)) as source:
+            if source.width * source.height > 40_000_000:
+                raise HTTPException(413, "Choose a picture smaller than 40 megapixels")
+            source.load()
+            image = ImageOps.exif_transpose(source).convert("RGB")
+    except HTTPException:
+        raise
+    except (OSError, ValueError, Image.DecompressionBombError) as exc:
+        raise HTTPException(415, "This picture could not be opened. Try a JPEG, PNG or WebP image.") from exc
+
+    film = beatfilm.normalize(_ep(sid, eid).get("film"))
+    try:
+        sc, _, beat = beatfilm.find_beat(film, beat_id)
+    except KeyError:
+        raise HTTPException(404, "beat not found") from None
+    folder = os.path.join(store.ep_dir(sid, eid), "film", store.slug(sc["id"]), "manual")
+    os.makedirs(folder, exist_ok=True)
+    dest = os.path.join(folder, f"{store.slug(beat_id)}_{time.time_ns()}.png")
+    image.save(dest, format="PNG", optimize=True)
+    rel = store.rel(dest)
+
+    def apply(ep):
+        f = beatfilm.normalize(ep.get("film"))
+        try:
+            _, _, b = beatfilm.find_beat(f, beat_id)
+        except KeyError:
+            raise HTTPException(404, "beat not found") from None
+        kf = b["keyframe"]
+        kf.setdefault("candidates", []).append({"file": rel, "manual": True, "passed": False, "failed": []})
+        kf["selected"], kf["manual"], kf["approved"], kf["status"] = rel, rel, False, "manual"
+        ep["film"] = f
+    store.update_episode(sid, eid, apply)
+    return {"file": rel, "film": store.get_episode(sid, eid).get("film")}
 
 
 @app.post("/api/s/{sid}/e/{eid}/frames")

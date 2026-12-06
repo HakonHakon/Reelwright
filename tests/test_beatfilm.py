@@ -121,6 +121,7 @@ def test_keyframes_chain_edits_and_check_every_picture(project, engines):
     beats = film["scenes"][0]["beats"]
     assert film["scenes"][0]["plate"]["selected"]
     assert all(b["keyframe"]["status"] == "passed" for b in beats)
+    assert all(b["pose_map"] and os.path.isfile(store.abs_media(b["pose_map"])) for b in beats)
     # First each cast member is dressed once (from their photos), then: beat 1 = empty set + her costume picture;
     # beat 2 = beat 1's picture + his costume (he enters); beat 3 = beat 2's picture only; the close-up of her alone
     # (a new shot that leaves him out) = the empty set + her costume, so he cannot carry over into it.
@@ -169,10 +170,29 @@ def test_clips_use_both_approved_pictures_and_cut_drops_the_shared_frame(project
     segs = beatfilm.segments(film)
     assert [s["beat"] for s in segs] == ["SC1_B1", "SC1_B2", "SC1_B4"]
     assert segs[0]["start"] == 0 and segs[1]["start"] > 0 and segs[2]["start"] == 0
-    # Made again only when a picture it was made from changed.
+    # Older clips have two picture paths in `from`; adding engine routing must keep those clips.
+    def legacy_clip_keys(ep):
+        for beat in ep["film"]["scenes"][0]["beats"]:
+            if beat["clip"].get("from"):
+                beat["clip"]["from"] = beat["clip"]["from"][:2]
+    store.update_episode(sid, eid, legacy_clip_keys)
     calls["clips"].clear()
     beatfilm.job_clips(Job(), sid, eid)
     assert calls["clips"] == []
+
+
+def test_video_jobs_use_per_beat_engine_overrides(project, engines):
+    sid, eid = project
+    calls, _ = engines
+    beatfilm.job_keyframes(Job(), sid, eid)
+    def set_engines(ep):
+        beats = ep["film"]["scenes"][0]["beats"]
+        beats[0]["engine"], beats[1]["engine"] = "wan", "ltx"
+    store.update_episode(sid, eid, set_engines)
+    beatfilm.job_clips(Job(), sid, eid)
+    destinations = [os.path.basename(c["dest"]) for c in calls["clips"]]
+    assert "SC1_B1_clip_wan_" in destinations[0]
+    assert "SC1_B2_clip_ltx_" in destinations[1]
 
 
 def test_hold_clips_are_trimmed_where_the_picture_drifts():

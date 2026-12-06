@@ -1127,8 +1127,11 @@ def _draw_rounds(cx: _Ctx, sc: dict, i: int, kf: dict, checks: list[dict]):
     conf = cfg(cx.s)
     pose = _pose_map(cx, sc, b)
     if pose:
+        b["pose_map"] = store.rel(pose)
         images = images + [pose]
         prompt += " " + POSE_NOTE
+    else:
+        b.pop("pose_map", None)
     kf["prompt"] = prompt
     for rnd in range(int(conf["rounds"])):
         cx.job.check()
@@ -1270,6 +1273,7 @@ def make_keyframe(cx: _Ctx, sc: dict, i: int, force=False) -> dict:
     if force or kf.get("status") == "stuck":
         kf["earlier"] = (kf.get("earlier") or []) + (kf.get("candidates") or [])
         kf["candidates"] = []
+        kf.pop("manual", None)
     kf["status"] = "drawing"
     attempts = int(cfg(cx.s).get("director_attempts", 2))
     for attempt in range(attempts + 1):
@@ -1472,13 +1476,8 @@ class OverBudget(RuntimeError):
 
 
 def make_clips(cx: _Ctx, beat_ids=None, force=False):
-    engine = cfg(cx.s).get("video_engine") or DEFAULT_FILM_VIDEO
+    default_engine = cfg(cx.s).get("video_engine") or DEFAULT_FILM_VIDEO
     spent, budget, price = 0, int(cfg(cx.s).get("credit_budget") or CREDIT_BUDGET), 0
-    if engine == "vivix":
-        from . import film_video
-        price = film_video.vivix_quote("9:16" if cx.size["image"][0] < cx.size["image"][1] else "16:9")
-    if engine == "ltx":
-        make_voices(cx)          # the spoken lines drive the mouths, so they exist before the video
     jobs_ = []
     for sc in cx.film["scenes"]:
         by = {b["id"]: b for b in sc["beats"]}
@@ -1486,20 +1485,35 @@ def make_clips(cx: _Ctx, beat_ids=None, force=False):
             b = by[cp["beat"]]
             if beat_ids and b["id"] not in beat_ids:
                 continue
-            if b["clip"].get("file") and not force and b["clip"].get("from") == _clip_key(b, by.get(cp["to"])):
-                continue
+            engine = b.get("engine") or default_engine
+            if b["clip"].get("file") and not force:
+                expected = _clip_key(b, by.get(cp["to"]), engine)
+                previous = b["clip"].get("from") or []
+                same_inputs = previous == expected or (previous == expected[:2]
+                                                       and (b["clip"].get("engine") or default_engine) == engine)
+                if same_inputs:
+                    continue
             first = b["keyframe"].get("selected")
             last = by[cp["to"]]["keyframe"].get("selected") if cp["to"] else None
-            if not first or (cp["to"] and not last):
-                cx.say(f"⚠ {b['id']}: keyframes missing, no video made")
+            ready = first and (b["keyframe"].get("approved") or b["keyframe"].get("status") == "passed")
+            next_ready = not cp["to"] or (last and (by[cp["to"]]["keyframe"].get("approved")
+                                                       or by[cp["to"]]["keyframe"].get("status") == "passed"))
+            if not ready or not next_ready:
+                cx.say(f"⚠ {b['id']}: picture must pass its checks or be approved before video; no video made")
                 continue
-            jobs_.append((sc, b, cp, first, last, by.get(cp["to"])))
-    for n, (sc, b, cp, first, last, nb) in enumerate(jobs_, 1):
+            jobs_.append((sc, b, cp, first, last, by.get(cp["to"]), engine))
+    engines = {item[-1] for item in jobs_}
+    if "vivix" in engines:
+        from . import film_video
+        price = film_video.vivix_quote("9:16" if cx.size["image"][0] < cx.size["image"][1] else "16:9")
+    if "ltx" in engines:
+        make_voices(cx)          # the spoken lines drive the mouths, so they exist before the video
+    for n, (sc, b, cp, first, last, nb, engine) in enumerate(jobs_, 1):
         cx.job.check()
         _progress(cx, n - 1, len(jobs_))
         cx.say(f"[{n}/{len(jobs_)}] {b['id']}: {'moving to ' + cp['to'] if cp['to'] else 'holding'} "
                f"for {cp['seconds']:.1f}s - {b['motion'][:80]}")
-        dest = os.path.join(cx.dir, sc["id"], f"{b['id']}_clip_{cx.seed}.mp4")
+        dest = os.path.join(cx.dir, sc["id"], f"{b['id']}_clip_{engine}_{cx.seed}.mp4")
         for attempt in range(2):
             got = _render_beat_clip(cx, engine, sc, b, nb, cp, first, last, dest, n + 97 * attempt, spent, budget, price)
             spent = got["spent"]
@@ -1512,12 +1526,12 @@ def make_clips(cx: _Ctx, beat_ids=None, force=False):
             cx.say(f"   {b['id']}: {why}; making it again")
         seconds, voice = got["seconds"], got["voice"]
         b["clip"] = {"file": store.rel(dest), "mode": cp["mode"], "to": cp["to"], "seconds": seconds,
-                     "from": _clip_key(b, nb), "trim": None, "checks": [], "engine": engine,
+                     "from": _clip_key(b, nb, engine), "trim": None, "checks": [], "engine": engine,
                      "lipsync": bool(voice), "faces": faces["sims"]}
         cx.save()
     # Check the movement against the beats (one GPU swap for all clips).
     if jobs_:
-        _check_clips(cx, [(sc, b, nb) for sc, b, _, _, _, nb in jobs_])
+        _check_clips(cx, [(sc, b, nb) for sc, b, _, _, _, nb, _ in jobs_])
 
 
 def _render_beat_clip(cx: _Ctx, engine: str, sc, b, nb, cp, first, last, dest, n, spent, budget, price) -> dict:
@@ -1581,8 +1595,9 @@ def _clip_faces(cx: _Ctx, path: str, b: dict, nb: dict | None) -> dict:
     return {"ok": not low, "sims": sims, "worst": worst}
 
 
-def _clip_key(b, nb):
-    return [b["keyframe"].get("selected"), (nb or {}).get("keyframe", {}).get("selected") if nb else None]
+def _clip_key(b, nb, engine=""):
+    return [b["keyframe"].get("selected"), (nb or {}).get("keyframe", {}).get("selected") if nb else None,
+            engine or b.get("engine") or ""]
 
 
 def _check_clips(cx: _Ctx, items):

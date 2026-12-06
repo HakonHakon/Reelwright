@@ -158,7 +158,8 @@ def system_prompt(autopilot: bool = False) -> str:
         "film actions are applied at once and their jobs start immediately (no user click), so propose only what you "
         "mean to do now. Each scene is a list of beats; a beat is a moment you could photograph. Every beat gets a "
         "picture that must pass fixed checks (eyes on whom, facing, feeling, place, clothes, face likeness, people "
-        "count, nobody looking into the camera); each picture is an edit of the previous one (or of the empty set "
+        "count, nobody looking into the camera) or be explicitly approved by the user; never approve a failing picture "
+        "just to continue. Each picture is an edit of the previous one (or of the empty set "
         "when start_from is 'set'); the video only moves between approved pictures. You are shown the pictures "
         "(PICTURES in the message): judge what is really drawn. Fix the BEAT, not the video. Actions:\n"
         "  edit_beat (target beat id; field " + ", ".join(film_director.BEAT_FIELDS) + "): frame_prompt = a full "
@@ -170,7 +171,9 @@ def system_prompt(autopilot: bool = False) -> str:
         "After editing a beat's picture fields, also redraw_beat it (it redraws the rest of its scene).\n"
         "  add_beat (target: the beat to insert after, or a scene id to append; value: what happens, or a JSON object "
         "of beat fields), delete_beat, move_beat (value 'before:<id>', 'after:<id>', 'start', 'end'), pick_picture "
-        "(target beat, value the picture number from that beat's pictures list), redraw_beat, remake_beat_video.\n"
+        "(target beat, value the picture number from that beat's pictures list), use_picture (target beat; value another "
+        "beat id or a photo path in picture_library), approve_picture (target beat: accept its selected picture as is), "
+        "set_beat_engine (target beat; value inherit, ltx, wan or vivix), redraw_beat, remake_beat_video.\n"
         "  edit_scene (target scene id; field title, location = the EMPTY set, blocking, positions 'maryam: right, "
         "hakon: left', wardrobe:<character id>), redraw_set (target scene), redress (target character id, value the "
         "new clothes or empty: draws their costume again and redraws their beats).\n"
@@ -180,7 +183,8 @@ def system_prompt(autopilot: bool = False) -> str:
         "  Picture model: edit_style field film_images (agnes:agnes-image-2.5-flash, agnes:agnes-image-2.1-flash, "
         "agnes:agnes-image-2.0-flash, local); video model: edit_style field film_video (ltx = natural acting and "
         "lip-sync to the spoken lines, wan = silent, vivix = Vivix W1 on OpenArt: cloud 720p, silent, 25 credits per "
-        "clip; only when the user asks for it, since it spends their credits). Nothing else here costs credits.\n"
+        "clip; only when the user asks for it, since it spends their credits). Before any Vivix rendering, ask in "
+        "English for credit approval and wait; selecting Vivix does not approve a render. Nothing else here costs credits.\n"
         "  Staging rules: to look at someone you must face them; someone facing the camera cannot see a person "
         "behind them, they turn round; a reaction close-up after such a turn is a reverse shot.\n"
         "- Keep hard moments non-graphic (shadows, sound, reactions).\n"
@@ -311,7 +315,8 @@ def context(sid: str, eid: str) -> str:
                             "recovery": (movie_state or {}).get("recovery"),
                             "next_frame_shot": frame_next, "next_take_shot": take_next},
         "movie_review": movie_review,
-        "style": {k: (b["style"].get(k) or "")[:300] for k in ("look", "grade", "negative", "aspect", "default_engine")},
+        "style": {k: (b["style"].get(k) or "")[:300] for k in
+                  ("look", "grade", "negative", "aspect", "default_engine", "film_video")},
         "plan_check": e.get("plan_check"), "runtime_seconds": planner.runtime_seconds(e.get("shots") or []),
         "characters": [char(c) for c in b["characters"].values()],
         "locations": [loc(l) for l in b["locations"].values()],
@@ -324,7 +329,7 @@ def context(sid: str, eid: str) -> str:
                    for sc in e.get("scenes") or []],
         "shots": [shot(sh) for sh in sorted(e.get("shots") or [], key=lambda x: x.get("order", 0))],
         "warnings": (e.get("assistant") or {}).get("warnings") or [],
-        "film": film_director.context(e),
+        "film": film_director.context(e, sid),
     }
     return json.dumps(project, ensure_ascii=False)
 

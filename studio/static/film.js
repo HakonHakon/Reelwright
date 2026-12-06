@@ -40,12 +40,16 @@ function textToChecks(text) {
   });
 }
 
-function beatCard(ctx, sc, b, i) {
+function beatCard(ctx, sc, b, i, pictureSources) {
   const kf = b.keyframe || {}, sel = (kf.candidates || []).find((c) => c.file === kf.selected);
+  const pictures = [...(kf.earlier || []), ...(kf.candidates || [])].filter((c, n, all) => c.file && all.findIndex((x) => x.file === c.file) === n);
+  const defaultEngine = ctx.d.bible?.style?.film_video || "ltx";
+  const engineLabel = defaultEngine === "vivix" ? "Vivix W1 · 25 credits/clip" : defaultEngine === "wan" ? "Wan 2.2 · local" : "LTX-2.3 · local";
   const names = (ids) => (ids || []).map((id) => ctx.chars[id]?.name || id).join(", ") || "nobody";
   const status = kf.status === "stuck" ? `<span class="chip bad">stopped here: needs you</span>`
     : kf.status === "drawing" ? `<span class="chip accent">drawing…</span>`
     : kf.approved ? `<span class="chip good">approved</span>`
+    : kf.status === "manual" ? `<span class="chip accent">manual picture · approval needed</span>`
     : kf.status === "passed" ? `<span class="chip good">checks passed</span>`
     : kf.selected ? `<span class="chip bad">checks failing</span>` : `<span class="chip">not drawn</span>`;
   const answers = sel?.answers || {};
@@ -75,8 +79,12 @@ function beatCard(ctx, sc, b, i) {
         ${(b.dialogue || []).map((d) => `<div class="small">🗨 <b>${esc(ctx.chars[d.speaker]?.name || d.speaker)}</b>: ${esc(d.line)}</div>`).join("")}
       </div>
     </div>
-    ${(kf.candidates || []).length > 1 ? `<details class="beat-cands"><summary>${kf.candidates.length} pictures drawn · pick another</summary>
-      <div class="film-cand-row">${kf.candidates.map((c) => `<button class="film-cand ${c.file === kf.selected ? "on" : ""} ${c.passed ? "pass" : "fail"}" data-pick="${esc(c.file)}" title="${esc(c.passed ? "passed" : "failed: " + (c.failed || []).join("; "))}"><img src="${media(c.file)}" alt=""><span>${c.passed ? "✓" : "✗"}</span></button>`).join("")}</div></details>` : ""}
+    ${pictures.length ? `<details class="beat-cands"><summary>${pictures.length} pictures in history · choose one</summary>
+      <div class="film-cand-row">${pictures.map((c) => `<button class="film-cand ${c.file === kf.selected ? "on" : ""} ${c.passed ? "pass" : "fail"}" data-pick="${esc(c.file)}" data-director-action="pick_picture" title="${esc(c.manual ? "manual picture" : c.passed ? "passed checks" : "checks did not pass")}"><img src="${media(c.file)}" alt=""><span>${c.file === kf.selected ? "✓" : c.manual ? "M" : c.passed ? "✓" : "✗"}</span></button>`).join("")}</div></details>` : ""}
+    <div class="row small beat-picture-actions"><label class="film-upload-button">Upload picture<input type="file" accept="image/*" data-picture-upload data-director-action="use_picture" hidden></label>
+      <select data-picture-source aria-label="Use picture from another beat or cast photo"><option value="">Use another picture…</option>${pictureSources.map((x) => `<option value="${esc(x.file)}">${esc(x.label)}</option>`).join("")}</select>
+      <button class="small" data-use-picture data-director-action="use_picture" ${pictureSources.length ? "" : "disabled"}>Use picture</button>
+      ${kf.selected && !kf.approved ? `<button class="small" data-approve-picture data-director-action="approve_picture">Approve as is</button>` : ""}</div>
     <details class="beat-edit"><summary>Edit beat</summary>
       <div class="form-grid">
         <div class="full"><label>What happens</label><input data-f="text" value="${esc(b.text || "")}"></div>
@@ -87,7 +95,9 @@ function beatCard(ctx, sc, b, i) {
         <div><label>Seconds</label><input data-f="duration" type="number" min="0" max="5" step="0.5" value="${b.duration || 0}"></div>
         <div><label>Start from</label><select data-f="start_from"><option value="previous" ${b.start_from !== "set" ? "selected" : ""}>the previous picture</option><option value="set" ${b.start_from === "set" ? "selected" : ""}>the empty set (a full restaging)</option></select></div>
         <div><label>Framing</label><select data-f="framing">${FILM_FRAMINGS.map((x) => `<option ${x === b.framing ? "selected" : ""}>${x}</option>`).join("")}</select></div>
-        <div class="full row"><button data-save>Save</button><button data-redraw>Save and redraw from here</button><button data-remake ${kf.selected ? "" : "disabled"}>Remake this video</button></div>
+        <div><label>Video engine</label><select data-engine data-director-action="set_beat_engine"><option value="" ${!b.engine ? "selected" : ""}>Project default · ${engineLabel}</option>${["ltx", "wan", "vivix"].map((x) => `<option value="${x}" ${b.engine === x ? "selected" : ""}>${x === "ltx" ? "LTX-2.3 · local" : x === "wan" ? "Wan 2.2 · local" : "Vivix W1 · 25 credits/clip"}</option>`).join("")}</select></div>
+        <div class="full row"><button data-save data-director-action="edit_beat">Save</button><button data-redraw data-director-action="redraw_beat">Save and redraw from here</button><button data-remake data-director-action="remake_beat_video" ${kf.selected ? "" : "disabled"}>Remake this video</button></div>
+        <details class="full beat-pose"><summary>Pose map</summary>${b.pose_map ? `<img src="${media(b.pose_map)}" alt="Pose map for ${esc(b.id)}">` : `<p class="muted small">A pose map appears after this beat is staged.</p>`}</details>
       </div></details>
   </article>`;
 }
@@ -98,6 +108,14 @@ async function tabFilm(el, ctx) {
   const section = sections.some(([key]) => key === ctx.filmSection) ? ctx.filmSection : "story";
   const busy = (await GET("/api/jobs")).some((j) => j.kind === "film" && ["queued", "running"].includes(j.status) && j.params?.eid === ctx.eid && j.params?.sid === ctx.sid);
   const out = f.output || {};
+  const pictureSources = [];
+  for (const sc of f.scenes || []) for (const beat of sc.beats || []) {
+    if (beat.keyframe?.selected) pictureSources.push({ file: beat.keyframe.selected, label: `${beat.id} · selected picture` });
+  }
+  for (const char of Object.values(ctx.chars || {})) for (const file of char.refs || []) {
+    pictureSources.push({ file, label: `${char.name} · ${file.split("/").pop()}` });
+  }
+  const defaultVideoEngine = ctx.d.bible?.style?.film_video || "ltx";
   el.innerHTML = `
     <nav class="film-sections" aria-label="Film sections">${sections.map(([key, label]) => `<a href="#/s/${encodeURIComponent(ctx.sid)}/e/${encodeURIComponent(ctx.eid)}/film/${key}" class="${key === section ? "on" : ""}" ${key === section ? 'aria-current="page"' : ""}>${label}</a>`).join("")}</nav>
     ${section === "story" ? `<section class="card film-brief">
@@ -133,9 +151,28 @@ async function tabFilm(el, ctx) {
       <div class="scene-set">${sc.plate?.selected ? `<img src="${media(sc.plate.selected)}" data-zoom="${media(sc.plate.selected)}" alt="Empty set">` : ""}
         <div><p class="small"><b>Set:</b> ${esc(sc.location)}</p><p class="small"><b>Blocking:</b> ${esc(sc.blocking || "")}</p>
         </div></div>
-      <div class="beats">${sc.beats.map((b, i) => beatCard(ctx, sc, b, i)).join("")}</div></section>`).join("") : ""}`;
+      <div class="beats">${sc.beats.map((b, i) => beatCard(ctx, sc, b, i, pictureSources.filter((x) => x.file !== b.keyframe?.selected))).join("")}</div></section>`).join("") : ""}`;
 
   const job = async (step, body = {}) => {
+    if (step === "clips" || step === "make") {
+      const ids = body.beat_ids ? new Set(body.beat_ids) : null;
+      let paid = 0;
+      for (const sc of f.scenes || []) for (let i = 0; i < sc.beats.length; i++) {
+        const b = sc.beats[i], next = sc.beats[i + 1];
+        const needsClip = (next && !next.cut) || (b.duration || 0) >= 0.4;
+        const engine = b.engine || defaultVideoEngine;
+        const last = next && !next.cut ? next.keyframe?.selected : null;
+        const from = b.clip?.from || [];
+        const alreadyCurrent = b.clip?.file && b.clip.engine === engine && from[0] === b.keyframe?.selected && from[1] === last;
+        const willRender = body.force || (step === "make" && body.brief && body.brief.trim() !== (f.brief || "").trim()) || !alreadyCurrent;
+        if (needsClip && willRender && (!ids || ids.has(b.id)) && engine === "vivix") paid++;
+      }
+      const unknownPlan = step === "make" && !f.scenes?.length && defaultVideoEngine === "vivix";
+      if (unknownPlan) paid = 1;
+      const estimate = unknownPlan ? "Vivix uses about 25 credits per clip; the clip count depends on the new plan." :
+        `Vivix may use about ${paid * 25} OpenArt credits for up to ${paid} clips.`;
+      if (paid && !(await ask(`${estimate} Continue?`, "Use credits", true))) return;
+    }
     try { await POST(`${base}/film/${step}`, body); toast("Started. Progress is in Activity."); pollJobs(); route(); }
     catch (err) { toast(String(err.message || err), true); }
   };
@@ -158,12 +195,35 @@ async function tabFilm(el, ctx) {
   if ($("#film-kf")) $("#film-kf").onclick = () => job("keyframes");
   if ($("#film-clips")) $("#film-clips").onclick = () => job("clips");
   if ($("#film-cut")) $("#film-cut").onclick = () => job("cut");
+  el.onchange = async (e) => {
+    const t = e.target;
+    if (t.matches("[data-engine]")) {
+      const card = t.closest("[data-beat]");
+      try { await POST(`${base}/film_edit`, { beat: card.dataset.beat, set: { engine: t.value } }); toast("Beat video engine saved."); }
+      catch (err) { toast(String(err.message || err), true); route(); }
+    }
+    if (t.matches("[data-picture-upload]") && t.files?.[0]) {
+      const card = t.closest("[data-beat]"), fd = new FormData(); fd.append("file", t.files[0]);
+      try { await FORM(`${base}/film/${encodeURIComponent(card.dataset.beat)}/picture`, fd); toast("Picture uploaded. Approve it before making video."); route(); }
+      catch (err) { toast(String(err.message || err), true); }
+    }
+  };
   el.onclick = async (e) => {
     const t = e.target;
     if (t.dataset.zoom) return zoom(t.dataset.zoom);
     const card = t.closest("[data-beat]");
     if (!card) return;
     const bid = card.dataset.beat;
+    if (t.closest("[data-use-picture]")) {
+      const file = card.querySelector("[data-picture-source]").value;
+      if (!file) return toast("Choose a picture first", true);
+      try { await POST(`${base}/film_edit`, { beat: bid, use: file }); toast("Picture added and approved."); return route(); }
+      catch (err) { return toast(String(err.message || err), true); }
+    }
+    if (t.closest("[data-approve-picture]")) {
+      try { await POST(`${base}/film_edit`, { beat: bid, approve: true }); toast("Picture approved as is."); return route(); }
+      catch (err) { return toast(String(err.message || err), true); }
+    }
     const pickBtn = t.closest("[data-pick]");
     if (pickBtn) {
       await POST(`${base}/film_edit`, { beat: bid, select: pickBtn.dataset.pick });

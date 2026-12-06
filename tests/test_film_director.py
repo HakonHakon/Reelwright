@@ -1,5 +1,6 @@
 """The Director's full control of the beat film: every action, auto-apply, pictures it is shown."""
 import os
+import io
 
 import pytest
 from fastapi.testclient import TestClient
@@ -77,12 +78,61 @@ def test_pick_picture_scene_and_wardrobe(film):
     sid, eid = film
     do(sid, eid, "pick_picture", "SC1_B3", "", "2")
     kf = beats(sid, eid)[2]["keyframe"]
-    assert kf["approved"] and kf["status"] == "passed"
+    assert kf["approved"] and kf["status"] == "approved"
     do(sid, eid, "edit_scene", "SC1", "positions", "maryam: right, hakon: left")
     do(sid, eid, "edit_scene", "SC1", "wardrobe:maryam", "a red dress")
     sc = store.get_episode(sid, eid)["film"]["scenes"][0]
     assert sc["positions"][0] == {"id": "maryam", "side": "right"}
     assert sc["cast"][0]["wardrobe"] == "a red dress" and "costume" not in sc["cast"][0]
+
+
+def test_picture_history_reuse_approval_and_per_beat_engine(film):
+    sid, eid = film
+    do(sid, eid, "use_picture", "SC1_B2", value="SC1_B1")
+    assert beats(sid, eid)[1]["keyframe"]["selected"] == beats(sid, eid)[0]["keyframe"]["selected"]
+    assert beats(sid, eid)[1]["keyframe"]["approved"]
+    do(sid, eid, "approve_picture", "SC1_B3")
+    assert beats(sid, eid)[2]["keyframe"]["status"] == "approved"
+    do(sid, eid, "set_beat_engine", "SC1_B1", value="vivix")
+    assert beats(sid, eid)[0]["engine"] == "vivix"
+    do(sid, eid, "set_beat_engine", "SC1_B1", value="inherit")
+    assert beats(sid, eid)[0]["engine"] == ""
+    with pytest.raises(director.Invalid, match="video engine"):
+        do(sid, eid, "set_beat_engine", "SC1_B1", value="unknown")
+
+
+def test_director_can_pick_an_earlier_picture_or_character_library_photo(film):
+    sid, eid = film
+    history = os.path.join(store.ep_dir(sid, eid), "film", "SC1", "earlier.png")
+    Image.new("RGB", (8, 8), "green").save(history)
+    old = store.rel(history)
+    def add_history(ep):
+        ep["film"]["scenes"][0]["beats"][2]["keyframe"]["earlier"] = [{"file": old, "passed": True}]
+    store.update_episode(sid, eid, add_history)
+    do(sid, eid, "pick_picture", "SC1_B3", value="1")
+    assert beats(sid, eid)[2]["keyframe"]["selected"] == old
+
+    character = store.get_character(sid, "maryam")
+    character["refs"] = [old]
+    store.save_character(sid, character, bump=False)
+    do(sid, eid, "use_picture", "SC1_B2", value=old)
+    assert beats(sid, eid)[1]["keyframe"]["selected"] == old
+
+
+def test_manual_picture_upload_is_not_approved_until_confirmed(film):
+    sid, eid = film
+    client = TestClient(app)
+    image = io.BytesIO()
+    Image.new("RGB", (20, 10), "purple").save(image, format="PNG")
+    r = client.post(f"/api/s/{sid}/e/{eid}/film/SC1_B2/picture",
+                    files={"file": ("manual.png", image.getvalue(), "image/png")})
+    assert r.status_code == 200, r.text
+    kf = beats(sid, eid)[1]["keyframe"]
+    assert kf["selected"] == kf["manual"] and not kf["approved"] and kf["status"] == "manual"
+    assert os.path.isfile(store.abs_media(kf["manual"]))
+    r = client.post(f"/api/s/{sid}/e/{eid}/film_edit", json={"beat": "SC1_B2", "approve": True})
+    assert r.status_code == 200, r.text
+    assert beats(sid, eid)[1]["keyframe"]["approved"]
 
 
 def test_jobs_start_through_the_server(film):

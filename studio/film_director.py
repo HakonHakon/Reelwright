@@ -11,10 +11,11 @@ import re
 
 from . import beatfilm, store
 
-ACTIONS = ["edit_beat", "add_beat", "delete_beat", "move_beat", "pick_picture", "redraw_beat", "remake_beat_video",
+ACTIONS = ["edit_beat", "add_beat", "delete_beat", "move_beat", "pick_picture", "use_picture", "approve_picture",
+           "set_beat_engine", "redraw_beat", "remake_beat_video",
            "edit_scene", "redraw_set", "redress", "edit_film", "cut_film", "make_film", "plan_film", "stop_film"]
 BEAT_FIELDS = ["text", "frame_prompt", "motion", "duration", "framing", "checks", "facts", "cut", "present",
-               "new_in_frame", "start_from", "dialogue"]
+               "new_in_frame", "start_from", "dialogue", "engine"]
 SCENE_FIELDS = ["title", "location", "blocking", "positions"]       # plus "wardrobe:<character id>"
 FILM_FIELDS = ["brief", "music"]
 JOB_ACTIONS = {"redraw_beat", "remake_beat_video", "redraw_set", "redress", "cut_film", "make_film", "plan_film",
@@ -55,6 +56,11 @@ def _ids(value: str, known: set, what: str) -> list[str]:
 
 def beat_value(field: str, value, chars: set):
     """A beat field from the Director's text (or JSON value), validated."""
+    if field == "engine":
+        engine = str(value or "").strip().lower()
+        if engine not in ("", "inherit", *beatfilm.FILM_VIDEO_CHOICES):
+            raise Invalid(f"video engine must be inherit, {', '.join(beatfilm.FILM_VIDEO_CHOICES)}")
+        return "" if engine == "inherit" else engine
     if field == "duration":
         try:
             return round(max(0.0, min(5.0, float(value))), 2)
@@ -141,13 +147,48 @@ def _new_id(film: dict, sc: dict) -> str:
 
 
 def _candidate(b: dict, value: str) -> str:
-    cands = (b.get("keyframe") or {}).get("candidates") or []
+    kf = b.get("keyframe") or {}
+    cands = [*(kf.get("earlier") or []), *(kf.get("candidates") or [])]
     v = (value or "").strip()
     if v.isdigit() and 1 <= int(v) <= len(cands):
         return cands[int(v) - 1]["file"]
     if any(c["file"] == v for c in cands):
         return v
     raise Invalid(f"beat {b['id']} has {len(cands)} pictures; name one by its number")
+
+
+def _picture_source(sid: str, film: dict, value: str) -> tuple[str, dict]:
+    """Resolve a source beat or an approved character/library reference photo."""
+    v = (value or "").strip()
+    for _, _, source in beatfilm.beats(film):
+        if source["id"] == v:
+            path = (source.get("keyframe") or {}).get("selected")
+            if path:
+                if not os.path.isfile(store.abs_media(path)):
+                    raise Invalid(f"beat {v}'s selected picture is no longer available")
+                item = next((x for x in [*((source.get("keyframe") or {}).get("candidates") or []),
+                                         *((source.get("keyframe") or {}).get("earlier") or [])]
+                             if x.get("file") == path), {"file": path})
+                return path, item
+            raise Invalid(f"beat {v} has no selected picture")
+        pictures = [*((source.get("keyframe") or {}).get("candidates") or []),
+                    *((source.get("keyframe") or {}).get("earlier") or [])]
+        item = next((p for p in pictures if p.get("file") == v), None)
+        if item:
+            if not os.path.isfile(store.abs_media(v)):
+                raise Invalid("that beat picture is no longer available")
+            return v, item
+    allowed = {p for c in store.list_characters(sid) for p in (c.get("refs") or [])}
+    try:
+        from . import character_library
+        allowed.update(p for c in character_library.list_entries() for p in (c.get("refs") or []))
+    except Exception:
+        pass
+    if v in allowed:
+        if not os.path.isfile(store.abs_media(v)):
+            raise Invalid("that character-library photo is no longer available")
+        return v, {"file": v, "manual": True}
+    raise Invalid("use_picture needs a beat ID or a photo from the character library")
 
 
 # ── check ──────────────────────────────────────────────────────────────
@@ -213,6 +254,23 @@ def check(sid: str, eid: str, kind: str, target: str, field: str, value: str) ->
         _, _, b = _beat(film, target)
         _candidate(b, value)
         return f"Use picture {value.strip()} for beat {target}"
+    if kind == "use_picture":
+        _beat(film, target)
+        if not value.strip():
+            raise Invalid("name a source beat or a character-library photo")
+        if value.strip() == target:
+            raise Invalid("choose a picture from another beat")
+        _picture_source(sid, film, value)
+        return f"Use the picture from {value.strip()} for beat {target}"
+    if kind == "approve_picture":
+        _, _, b = _beat(film, target)
+        if not b["keyframe"].get("selected"):
+            raise Invalid(f"beat {target} has no picture to approve")
+        return f"Approve beat {target}'s selected picture as is"
+    if kind == "set_beat_engine":
+        _beat(film, target)
+        beat_value("engine", value, chars)
+        return f"Set beat {target}'s video engine to {value.strip() or 'the project default'}"
     if kind == "remake_beat_video":
         _, _, b = _beat(film, target)
         if not b["keyframe"].get("selected"):
@@ -316,10 +374,36 @@ def apply(sid: str, eid: str, kind: str, target: str, field: str, value: str, su
     elif kind == "pick_picture":
         def pick(film):
             b = _beat(film, target)[2]
-            b["keyframe"]["selected"] = _candidate(b, value)
-            b["keyframe"]["approved"] = True
-            b["keyframe"]["status"] = "passed"
+            kf = b["keyframe"]
+            path = _candidate(b, value)
+            candidate = next((c for c in [*(kf.get("candidates") or []), *(kf.get("earlier") or [])]
+                              if c["file"] == path), {})
+            kf["selected"], kf["manual"], kf["approved"], kf["status"] = path, path if candidate.get("manual") else None, True, "approved"
         edit(pick)
+    elif kind == "use_picture":
+        def use(film):
+            b = _beat(film, target)[2]
+            path, source = _picture_source(sid, film, value)
+            kf = b["keyframe"]
+            cands = [*(kf.get("candidates") or []), *(kf.get("earlier") or [])]
+            if not any(c.get("file") == path for c in cands):
+                kf.setdefault("candidates", []).append({**source, "file": path})
+            kf["selected"] = path
+            kf["manual"] = path if source.get("manual") else None
+            kf["approved"] = True
+            kf["status"] = "approved"
+        edit(use)
+    elif kind == "approve_picture":
+        def approve(film):
+            kf = _beat(film, target)[2]["keyframe"]
+            if not kf.get("selected"):
+                raise Invalid(f"beat {target} has no picture to approve")
+            kf["approved"] = True
+            kf["status"] = "approved"
+        edit(approve)
+    elif kind == "set_beat_engine":
+        engine = beat_value("engine", value, chars)
+        edit(lambda film: _beat(film, target)[2].__setitem__("engine", engine))
     elif kind == "edit_scene":
         def scene(film):
             sc = _scene(film, target)
@@ -388,7 +472,7 @@ def apply(sid: str, eid: str, kind: str, target: str, field: str, value: str, su
 
 # ── what the Director sees ─────────────────────────────────────────────
 
-def context(e: dict) -> dict | None:
+def context(e: dict, sid: str | None = None) -> dict | None:
     film = e.get("film")
     if not film:
         return None
@@ -398,7 +482,7 @@ def context(e: dict) -> dict | None:
         beats = []
         for b in sc["beats"]:
             kf = b.get("keyframe") or {}
-            cands = kf.get("candidates") or []
+            cands = [*(kf.get("earlier") or []), *(kf.get("candidates") or [])]
             sel = next((c for c in cands if c.get("file") == kf.get("selected")), {})
             clip = b.get("clip") or {}
             beats.append({
@@ -407,7 +491,8 @@ def context(e: dict) -> dict | None:
                 "frame_prompt": b["frame_prompt"][:400], "motion": b["motion"][:200], "duration": b["duration"],
                 "facts": beatfilm.facts_to_text(b.get("facts")),
                 "checks": [f"{'yes' if c.get('expect', True) else 'no'}: {c.get('q')}" for c in b.get("checks") or []],
-                "picture": kf.get("status") or "none",
+                "picture": kf.get("status") or "none", "manual_picture": bool(kf.get("manual")),
+                "engine": b.get("engine") or "project default", "pose_map": bool(b.get("pose_map")),
                 "picture_number": next((n for n, c in enumerate(cands, 1) if c.get("file") == kf.get("selected")), None),
                 "pictures": [{"n": n, "passed": c.get("passed"), "failed": [q[:90] for q in (c.get("failed") or [])][:3]}
                              for n, c in enumerate(cands, 1)][-8:],
@@ -421,7 +506,18 @@ def context(e: dict) -> dict | None:
                        "positions": sc.get("positions"),
                        "cast": [{"id": c["id"], "wardrobe": c.get("wardrobe"), "dressed": bool(c.get("costume"))}
                                 for c in sc["cast"]], "beats": beats})
+    library_photos = []
+    if sid:
+        library_photos = [{"character": c.get("name") or c.get("id"), "files": (c.get("refs") or [])[:8]}
+                          for c in store.list_characters(sid) if c.get("refs")]
+        try:
+            from . import character_library
+            library_photos += [{"character": c.get("name") or c.get("id"), "files": (c.get("refs") or [])[:8]}
+                               for c in character_library.list_entries() if c.get("refs")]
+        except Exception:
+            pass
     return {"brief": film["brief"][:3000], "music": film.get("music", {}).get("tags", ""),
+            "picture_library": library_photos,
             "dressed": {cid: c.get("wardrobe") for cid, c in (film.get("costumes") or {}).items()},
             "status": "no beats yet: use plan_film" if not scenes else "",
             "output": film.get("output", {}).get("file"), "scenes": scenes}

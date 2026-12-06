@@ -311,14 +311,12 @@ def fact_checks(b: dict, sc: dict, names: dict) -> list[dict]:
                 if facing != "away":
                     out.append({"q": f"Are {name}'s eyes looking at {tname} (not at the camera, not elsewhere)?",
                                 "expect": True, "auto": True})
-            elif facing == "camera":
-                # A reverse shot: the person they look at is behind the camera.
-                out.append({"q": f"Are {name}'s eyes looking just past the camera, slightly off to one side (as at "
-                                 f"someone standing right behind the camera), not straight into the lens?",
-                            "expect": True, "auto": True})
             elif side.get(target) in ("left", "right") and facing != "away":
                 out.append({"q": f"Are {name}'s face and eyes turned toward the {side[target].upper()} side of the "
                                  f"picture (where {tname} is), away from the camera?", "expect": True, "auto": True})
+            elif facing == "camera":
+                out.append({"q": f"Are {name}'s eyes looking just past the camera, slightly off to one side, not "
+                                 f"straight into the lens?", "expect": True, "auto": True})
         elif target == "camera":
             out.append({"q": f"Is {name} looking straight into the camera?", "expect": True, "auto": True})
         if (f.get("feeling") or "").strip() and facing != "away":      # a face seen from behind shows nothing
@@ -327,6 +325,13 @@ def fact_checks(b: dict, sc: dict, names: dict) -> list[dict]:
         place = _place(f.get("where") or "")
         if place and b.get("framing", "wide") in ("wide", "full", "medium"):
             out.append({"q": f"Is {name} {place}?", "expect": True, "auto": True})
+    looks = {f.get("who"): f for f in b.get("facts") or [] if f.get("who") in present}
+    for a, fa in looks.items():
+        tb = fa.get("looks_at")
+        fb = looks.get(tb) or {}
+        if tb in present and fb.get("looks_at") == a and a < tb and "away" not in (fa.get("facing"), fb.get("facing")):
+            out.append({"q": f"Are {names.get(a, a)} and {names.get(tb, tb)} looking straight into each other's eyes "
+                             f"(clear eye contact between them, not past each other)?", "expect": True, "auto": True})
     return out
 
 
@@ -463,9 +468,10 @@ Rules:
   person, the beat has them TURN AROUND: facing "away" (back to the camera) or "left"/"right" toward them, with
   their motion written as a full turn of the body ("she turns all the way round to face him"). Never "facing camera"
   while looking at someone behind them.
-- A reaction close-up of someone who has turned round to face a person behind them is a REVERSE SHOT: a new camera
-  setup on the other side, behind that person, so we see the face: facing "camera", looks_at the other person
-  (the checks then expect the eyes just past the lens), and the frame_prompt says "reverse angle from behind <him>".
+- 180-DEGREE RULE: the camera stays on one side of the action for the whole scene; no reverse angles. A close-up
+  or medium shot of someone looking at a person outside the frame shows them three-quarter, body and eyes turned
+  toward the side of the picture where that person stood in the wide shot (facing "left" or "right" accordingly).
+  Two people talking face each other: each faces the other's side.
 - `checks`: 1-3 extra yes/no questions for what facts cannot say: actions, props ("Is the man standing
   inside the doorway on the LEFT?" -> true; "Is she holding the mug below her chin?" -> true). Never ask about gaze,
   feelings, people counts, eye contact or text: those are added automatically.
@@ -485,6 +491,65 @@ def costume_bank(film: dict | None) -> dict:
             if c.get("costume"):
                 bank[c["id"]] = {"wardrobe": c.get("wardrobe") or "", "file": c["costume"]}
     return bank
+
+
+SIDE_X = {"left": 0.0, "center": 0.5, "right": 1.0}
+
+
+def fix_geometry(sc: dict) -> None:
+    """Make every look physically possible from the scene's screen sides: someone who looks at a person beside them
+    faces that person's side (left/right); a close-up of someone looking at a person outside the frame faces where
+    that person stood. 'away' (turned round toward someone behind) is kept. The planner got these wrong in about one
+    beat in three (Hakon facing right while looking at Maryam on his left)."""
+    x = {p.get("id"): SIDE_X.get(p.get("side"), 0.5) for p in sc.get("positions") or []}
+    for b in sc.get("beats") or []:
+        for f in b.get("facts") or []:
+            who, tgt = f.get("who"), f.get("looks_at")
+            if not tgt or tgt == "camera" or who not in x or tgt not in x or f.get("facing") == "away":
+                continue
+            if x[tgt] == x[who]:
+                continue
+            want = "left" if x[tgt] < x[who] else "right"
+            if f.get("facing") in ("left", "right", "camera") and f.get("facing") != want:
+                f["facing"] = want
+
+
+def add_turns(sc: dict) -> None:
+    """A turn from facing the camera to facing away (or back) in one movement made Wan spin the actor through odd
+    poses. Insert an in-between beat with them side-on toward the person they turn to, and split the time."""
+    beats = sc.get("beats") or []
+    x = {p.get("id"): SIDE_X.get(p.get("side"), 0.5) for p in sc.get("positions") or []}
+    out = []
+    for i, b in enumerate(beats):
+        out.append(b)
+        nb = beats[i + 1] if i + 1 < len(beats) else None
+        if not nb or nb.get("cut"):
+            continue
+        before = {f.get("who"): f for f in b.get("facts") or []}
+        turned = [f for f in nb.get("facts") or [] if {before.get(f.get("who"), {}).get("facing"), f.get("facing")}
+                  == {"camera", "away"}]
+        if not turned:
+            continue
+        mid = copy.deepcopy(nb)
+        mid.pop("id", None)
+        mid["dialogue"], mid["checks"] = [], []
+        names = []
+        for f in mid.get("facts") or []:
+            if any(t.get("who") == f.get("who") for t in turned):
+                tgt = f.get("looks_at") or ""
+                me = x.get(f.get("who"), 0.5)
+                f["facing"] = ("left" if x.get(tgt, me) < me else "right") if tgt in x and x[tgt] != me else "left"
+                f["feeling"] = (before.get(f.get("who")) or {}).get("feeling") or f.get("feeling")
+                names.append(f.get("who"))
+        mid["text"] = "Turning: " + (nb.get("text") or "")
+        mid["frame_prompt"] = ("Halfway through the turn: " + ", ".join(names) + " now side-on, body turned toward the "
+                               + " / ".join(f.get("facing") for f in mid["facts"] if f.get("who") in names).upper()
+                               + " side of the picture, head following. " + (nb.get("frame_prompt") or ""))
+        mid["motion"] = nb.get("motion") or b.get("motion") or ""
+        total = float(b.get("duration") or 2.0)
+        b["duration"] = mid["duration"] = round(max(1.0, total / 2), 2)
+        out.append(mid)
+    sc["beats"] = out
 
 
 def plan(s: dict, brief: str, cast: list[dict], style: dict, aspect: str, costumes: dict | None = None) -> dict:
@@ -507,6 +572,9 @@ def plan(s: dict, brief: str, cast: list[dict], style: dict, aspect: str, costum
             b["facts"] = [{**f, "looks_at": f.get("looks_at") if f.get("looks_at") in known | {"camera"} else ""}
                           for f in b.get("facts") or [] if f.get("who") in known]
         sc["positions"] = [p for p in sc.get("positions") or [] if p.get("id") in known]
+    for sc in out.get("scenes") or []:
+        fix_geometry(sc)
+        add_turns(sc)
     for sc in out.get("scenes") or []:
         for c in sc.get("cast") or []:
             if c.get("id") in costumes:

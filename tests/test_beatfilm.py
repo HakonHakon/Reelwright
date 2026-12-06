@@ -401,3 +401,21 @@ def test_keyframes_end_with_a_storyboard_page(project, engines):
     page = store.abs_media(film["storyboard"])
     with Image.open(page) as im:
         assert im.width > 1000 and im.height > 400          # four panels across, one row of beats plus the title
+
+
+def test_geometry_fixes_impossible_looks_and_splits_big_turns():
+    sc = {"positions": [{"id": "maryam", "side": "left"}, {"id": "hakon", "side": "right"}], "beats": [
+        {"text": "unaware", "cut": True, "duration": 2, "present": ["maryam", "hakon"],
+         "facts": [{"who": "maryam", "facing": "camera"}, {"who": "hakon", "looks_at": "maryam", "facing": "right"}]},
+        {"text": "she has turned round", "cut": False, "duration": 1.5, "present": ["maryam", "hakon"],
+         "facts": [{"who": "maryam", "looks_at": "hakon", "facing": "away"}, {"who": "hakon", "looks_at": "maryam"}]}]}
+    beatfilm.fix_geometry(sc)
+    assert sc["beats"][0]["facts"][1]["facing"] == "left"         # Hakon looks at Maryam on his left
+    beatfilm.add_turns(sc)
+    assert len(sc["beats"]) == 3 and sc["beats"][1]["text"].startswith("Turning")
+    mid = {f["who"]: f for f in sc["beats"][1]["facts"]}
+    assert mid["maryam"]["facing"] == "right" and sc["beats"][0]["duration"] == sc["beats"][1]["duration"] == 1.0
+    names = {"maryam": "Maryam", "hakon": "Hakon"}
+    talk = {"present": ["maryam", "hakon"], "frame_prompt": "", "facts": [
+        {"who": "maryam", "looks_at": "hakon", "facing": "right"}, {"who": "hakon", "looks_at": "maryam", "facing": "left"}]}
+    assert any("into each other's eyes" in c["q"] for c in beatfilm.all_checks(talk, names, sc))

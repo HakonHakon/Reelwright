@@ -105,7 +105,7 @@ def test_edits_wait_while_a_film_job_runs(film, monkeypatch):
     sid, eid = film
     monkeypatch.setattr(jobs.QUEUE, "list", lambda: [
         {"kind": "film", "status": "running", "params": {"sid": sid, "eid": eid}}])
-    with pytest.raises(director.Invalid, match="stop it first"):
+    with pytest.raises(director.Invalid, match="has to stop"):
         do(sid, eid, "edit_beat", "SC1_B1", "text", "x")
     do(sid, eid, "stop_film", "film", submit=lambda step, **p: "job")
 
@@ -146,3 +146,34 @@ def test_full_control_applies_the_directors_changes_and_starts_jobs(film, monkey
     client.post(f"/api/s/{sid}/e/{eid}/film_edit", json={"director_control": False})
     r = client.post(f"/api/s/{sid}/e/{eid}/director/chat", json={"message": "fix beat 3"})
     assert [a["status"] for a in r.json()["actions"]] == ["proposed", "proposed"]
+
+
+def test_the_director_stops_a_running_job_applies_its_changes_and_carries_on(film, monkeypatch):
+    import studio.app as server
+    sid, eid = film
+    state = {"jobs": [{"id": "old", "kind": "film", "status": "running", "params": {"sid": sid, "eid": eid}}]}
+    monkeypatch.setattr(jobs.QUEUE, "list", lambda: state["jobs"])
+    cancelled, started = [], []
+    monkeypatch.setattr(jobs.QUEUE, "cancel", lambda jid: cancelled.append(jid) or True)
+    monkeypatch.setattr(server, "_film_start", lambda sid_, eid_, step, params, chain=False:
+                        started.append((step, chain)) or {"id": "new"})
+
+    def put(ep):
+        ep["film"]["running"] = {"job": "old", "step": "make", "params": {}}
+        ep.setdefault("director", {})["messages"] = [{"role": "assistant", "content": "", "at": 2.0, "actions": [
+            director._proposal(sid, eid, {"type": "edit_beat", "target": "SC1_B3", "field": "start_from",
+                                          "value": "set"})]}]
+    store.update_episode(sid, eid, put)
+    turn = store.get_episode(sid, eid)["director"]["messages"][0]
+    assert turn["actions"][0]["status"] == "proposed"          # proposals are valid while a job runs
+    turn = server._director_take_control(sid, eid, dict(turn))
+    assert cancelled == ["old"] and turn["actions"][0]["status"] == "waiting"
+    assert beats(sid, eid)[2].get("start_from") != "set"         # nothing changed under the running job
+    state["jobs"] = [{"id": "old", "kind": "film", "status": "cancelled", "params": {"sid": sid, "eid": eid}}]
+    server._film_job_ended(sid, eid, type("J", (), {"id": "old", "status": "cancelled"})())
+    ep = store.get_episode(sid, eid)
+    assert beats(sid, eid)[2]["start_from"] == "set"
+    assert started == [("make", True)]                          # production picked up again
+    assert "director_queue" not in ep["film"] and "running" not in ep["film"]
+    assert ep["director"]["messages"][0]["actions"][0]["status"] == "applied"
+    assert "applied 1 change" in ep["director"]["messages"][-1]["content"]

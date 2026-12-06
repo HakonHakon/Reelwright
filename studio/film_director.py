@@ -161,8 +161,6 @@ def busy(sid: str, eid: str) -> bool:
 
 
 def check(sid: str, eid: str, kind: str, target: str, field: str, value: str) -> str:
-    if kind != "stop_film" and busy(sid, eid):
-        raise Invalid("a film job is running on this film; stop it first (stop_film) or wait for it to finish")
     e = store.get_episode(sid, eid)
     film = _film(e)
     chars = set(store.bible(sid)["characters"])
@@ -259,6 +257,9 @@ def _positions(value: str, chars: set) -> list[dict]:
 # ── apply ──────────────────────────────────────────────────────────────
 
 def apply(sid: str, eid: str, kind: str, target: str, field: str, value: str, submit_film=None) -> dict:
+    if kind != "stop_film" and busy(sid, eid):
+        # The server stops the job and applies this when it has stopped (app._film_take_over); never here.
+        raise Invalid("a film job is running on this film; it has to stop before this change goes in")
     chars = set(store.bible(sid)["characters"])
     result = {}
 

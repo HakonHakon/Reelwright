@@ -113,6 +113,8 @@ function directorChange(ctx, a, target) {
   const short = !long && after && before;
   const state = a.status === "applied" ? `<span class="dir-state ok">${ic("check")} Applied</span>`
     : a.status === "invalid" ? `<span class="dir-state">Can’t apply</span>`
+    : a.status === "waiting" ? `<span class="dir-state">Waiting for the running job to stop…</span>`
+    : a.status === "failed" ? `<span class="dir-state" title="${esc(a.error || "")}">Not done</span>`
     : `<button type="button" class="dir-apply" data-apply="${esc(a.id)}">Apply</button>`;
   return `<li class="dir-change ${a.status === "proposed" ? "" : "done"}">
     <div class="dir-change-head"><span class="dir-field">${esc(label)}</span>${state}</div>

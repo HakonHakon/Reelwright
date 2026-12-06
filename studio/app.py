@@ -1910,14 +1910,13 @@ def _film_control(sid: str, eid: str) -> bool:
 def _film_submitter(sid, eid):
     def film(step, **params):
         if step == "stop":
-            stopped = [j["id"] for j in jobs.QUEUE.list() if j.get("kind") == "film"
-                       and j.get("status") in ("queued", "running")
-                       and (j.get("params") or {}).get("sid") == sid and (j.get("params") or {}).get("eid") == eid]
-            for jid in stopped:
-                jobs.QUEUE.cancel(jid)
-            return {"stopped": stopped}
+            return _film_stop(sid, eid)
         return film_step(sid, eid, step, params)
     return film
+
+
+def _is_film_action(a: dict) -> bool:
+    return a.get("type") in film_director.ACTIONS or (a.get("type") == "edit_style" and a.get("field") == "film_images")
 
 
 def _director_take_control(sid: str, eid: str, turn: dict) -> dict:
@@ -1929,12 +1928,22 @@ def _director_take_control(sid: str, eid: str, turn: dict) -> dict:
                        scene_id=scene_id)
     film = _film_submitter(sid, eid)
     actions = list(turn.get("actions") or [])
+    mine = [a for a in actions if a.get("status") == "proposed" and _is_film_action(a)]
+    if _film_jobs(sid, eid) and any(a.get("type") != "stop_film" for a in mine):
+        # A job is working on the film: stop it, apply these once it has stopped, then carry on.
+        _film_take_over(sid, eid, [a["id"] for a in mine if a.get("type") != "stop_film"])
+        fresh = {a.get("id"): a for m in (store.get_episode(sid, eid).get("director") or {}).get("messages") or []
+                 for a in m.get("actions") or []}
+        turn["actions"] = [fresh.get(a.get("id"), a) for a in actions]
+        if any(a.get("status") == "waiting" for a in turn["actions"]):
+            turn["content"] = (turn.get("content") or "") + (" I'm stopping the running job first; these changes go "
+                                                            "in as soon as it stops, then I carry on.")
+        return turn
     order = sorted(range(len(actions)), key=lambda k: actions[k].get("type") in film_director.JOB_ACTIONS)
     done, problems = [], []
     for k in order:
         a = actions[k]
-        if a.get("status") != "proposed" or not (a.get("type") in film_director.ACTIONS or (
-                a.get("type") == "edit_style" and a.get("field") == "film_images")):
+        if a.get("status") != "proposed" or not _is_film_action(a):
             continue          # full control covers the film; shot-list and bible changes still wait for Apply
         try:
             director.apply(sid, eid, a["id"], submit_replan=replan, submit_film=film)
@@ -1968,6 +1977,13 @@ def director_apply(sid: str, eid: str, body: dict = Body(...)):
         return _submit("replan", f"Re-plan {scene_id} (Director)", jobs.job_replan_scene, sid=sid, eid=eid, scene_id=scene_id)
 
     film = _film_submitter(sid, eid)
+    try:
+        held = director._find(_ep(sid, eid), str(body.get("id") or ""))
+    except KeyError:
+        raise HTTPException(404, "That proposal no longer exists.") from None
+    if _is_film_action(held) and held.get("type") != "stop_film" and held.get("status") == "proposed" \
+            and _film_take_over(sid, eid, [held["id"]]):
+        return {"summary": held.get("summary"), "waiting": True, "episode": _decorate(sid, _ep(sid, eid))}
     try:
         action = director._find(_ep(sid, eid), str(body.get("id") or ""))
         result = director.apply(sid, eid, str(body.get("id") or ""), submit_replan=replan, submit_film=film)
@@ -3942,13 +3958,19 @@ def _film_ids(body, key="beat_ids"):
 @app.post("/api/s/{sid}/e/{eid}/film/{step}")
 def film_step(sid: str, eid: str, step: str, body: dict = Body(default={})):
     """Queue one stage of the beat film: plan, plates, keyframes, clips, cut, or make (all of them)."""
+    return _film_start(sid, eid, step, body)
+
+
+def _film_start(sid: str, eid: str, step: str, body: dict, chain: bool = False):
+    """Queue a film job. chain=True queues it behind whatever film job is queued (the Director's follow-ups)."""
     ep = _film_episode(sid, eid)
     steps = {"plan": (beatfilm.job_plan, "Plan beats"), "make": (beatfilm.job_make, "Make film"),
              "plates": (beatfilm.job_plates, "Draw sets"), "keyframes": (beatfilm.job_keyframes, "Draw keyframes"),
              "clips": (beatfilm.job_clips, "Make video"), "cut": (beatfilm.job_cut, "Cut film")}
     if step not in steps:
         _404("film step")
-    _film_busy(sid, eid)
+    if not chain:
+        _film_busy(sid, eid)
     fn, title = steps[step]
     params = {"sid": sid, "eid": eid}
     if step in ("plan", "make"):
@@ -3964,7 +3986,125 @@ def film_step(sid: str, eid: str, step: str, body: dict = Body(default={})):
         params["music"] = body.get("music", True) is not False
     if step not in ("plan", "make") and not (ep.get("film") or {}).get("scenes"):
         raise HTTPException(400, "Plan the beats first")
-    return _submit("film", f"{title} {eid}", fn, **params)
+    out = _submit("film", f"{title} {eid}", fn, **params)
+    job = jobs.QUEUE.jobs.get(out.get("id")) if isinstance(out, dict) else None
+    if job is not None:
+        job.on_finish = lambda j: _film_job_ended(sid, eid, j)
+
+    def running(e):
+        e.setdefault("film", {})["running"] = {"job": out.get("id"), "step": step,
+                                               "params": {k: v for k, v in params.items() if k not in ("sid", "eid")}}
+    store.update_episode(sid, eid, running)
+    return out
+
+
+def _film_jobs(sid, eid, states=("queued", "running")):
+    return [j for j in jobs.QUEUE.list() if j.get("kind") == "film" and j.get("status") in states
+            and (j.get("params") or {}).get("sid") == sid and (j.get("params") or {}).get("eid") == eid]
+
+
+def _film_take_over(sid: str, eid: str, action_ids: list[str]) -> bool:
+    """The Director wants to change the film while a film job works on it: hold the changes, stop the job, and apply
+    them once it has stopped (_film_job_ended), then carry on. Returns True when the changes were held."""
+    if not action_ids or not _film_jobs(sid, eid):
+        return False
+
+    def hold(ep):
+        f = ep.setdefault("film", {})
+        f["director_queue"] = list(dict.fromkeys((f.get("director_queue") or []) + action_ids))
+        for m in (ep.get("director") or {}).get("messages") or []:
+            for a in m.get("actions") or []:
+                if a.get("id") in action_ids:
+                    a["status"] = "waiting"
+    store.update_episode(sid, eid, hold)
+    for j in _film_jobs(sid, eid):
+        jobs.QUEUE.cancel(j["id"])
+    if not _film_jobs(sid, eid, ("running",)):     # only queued jobs: they were dropped at once, nothing will finish
+        _film_job_ended(sid, eid, None)
+    return True
+
+
+def _film_job_ended(sid: str, eid: str, job) -> None:
+    """A film job ended. If the Director held changes back for it, apply them now, start the jobs they ask for, and
+    otherwise pick the stopped production up again."""
+    ep = store.get_episode(sid, eid) or {}
+    film = ep.get("film") or {}
+    queue = film.get("director_queue") or []
+    running = film.get("running") or {}
+    if job is not None and running.get("job") not in (None, job.id):
+        return                                      # a newer film job is already under way
+
+    def clear(e):
+        f = e.setdefault("film", {})
+        f.pop("director_queue", None)
+        if job is None or (f.get("running") or {}).get("job") == job.id:
+            f.pop("running", None)
+    store.update_episode(sid, eid, clear)
+    if not queue:
+        return
+    chain = lambda step, **params: (_film_stop(sid, eid) if step == "stop"
+                                    else _film_start(sid, eid, step, params, chain=True))
+
+    def replan(scene_id):
+        return _submit("replan", f"Re-plan {scene_id} (Director)", jobs.job_replan_scene, sid=sid, eid=eid,
+                       scene_id=scene_id)
+    done, problems, started, stop = [], [], False, False
+    by_id = {a.get("id"): a for m in (ep.get("director") or {}).get("messages") or [] for a in m.get("actions") or []}
+    ordered = sorted(queue, key=lambda i: (by_id.get(i) or {}).get("type") in film_director.JOB_ACTIONS)
+    for aid in ordered:
+        a = by_id.get(aid) or {}
+
+        def reopen(e, aid=aid):
+            for m in (e.get("director") or {}).get("messages") or []:
+                for x in m.get("actions") or []:
+                    if x.get("id") == aid and x.get("status") == "waiting":
+                        x["status"] = "proposed"
+        store.update_episode(sid, eid, reopen)
+        try:
+            director.apply(sid, eid, aid, submit_replan=replan, submit_film=chain)
+            done.append(a.get("summary") or a.get("type"))
+            started = started or (a.get("type") in film_director.JOB_ACTIONS and a.get("type") != "stop_film")
+            stop = stop or a.get("type") == "stop_film"
+            _set_action_status(sid, eid, aid, "applied")
+        except (director.Invalid, HTTPException, KeyError) as exc:
+            msg = exc.detail if isinstance(exc, HTTPException) else str(exc)
+            problems.append(f"{a.get('type')} {a.get('target')}: {msg}")
+            _set_action_status(sid, eid, aid, "failed", str(msg))
+    resumed = ""
+    if not started and not stop and running.get("step"):
+        step = "plan" if running["step"] == "plan" else "make"
+        try:
+            _film_start(sid, eid, step, running.get("params") if step == "plan" else {}, chain=True)
+            resumed = f" Then I picked production up again ({'planning' if step == 'plan' else 'Make film'})."
+        except HTTPException as exc:
+            resumed = f" I could not restart production: {exc.detail}"
+    text = ("I stopped the running job and applied " + (f"{len(done)} change(s)" if done else "nothing")
+            + "." + (" Not done: " + "; ".join(problems)[:500] if problems else "")
+            + (" My jobs are queued." if started else "") + resumed)
+    turn = {"role": "assistant", "content": text, "actions": [], "choices": [], "at": time.time()}
+
+    def say(e):
+        d = e.setdefault("director", {"messages": []})
+        d["messages"] = ((d.get("messages") or []) + [turn])[-60:]
+    store.update_episode(sid, eid, say)
+
+
+def _film_stop(sid, eid):
+    stopped = [j["id"] for j in _film_jobs(sid, eid)]
+    for jid in stopped:
+        jobs.QUEUE.cancel(jid)
+    return {"stopped": stopped}
+
+
+def _set_action_status(sid, eid, aid, status, error=""):
+    def put(e):
+        for m in (e.get("director") or {}).get("messages") or []:
+            for a in m.get("actions") or []:
+                if a.get("id") == aid:
+                    a["status"] = status
+                    if error:
+                        a["error"] = error[:300]
+    store.update_episode(sid, eid, put)
 
 
 FILM_BEAT_FIELDS = {"text": str, "frame_prompt": str, "motion": str, "framing": str, "duration": (int, float),

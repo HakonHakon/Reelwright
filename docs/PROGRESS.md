@@ -163,6 +163,9 @@ Local-first replacement for per-shot generation; the per-shot stages stay as the
   pictures, edit scenes/wardrobe/positions, redraw set, redress, cut, make, plan_film (keeps costumes), stop;
   applied at once with jobs started itself; it is shown the beat pictures (stuck/failing first). It always writes
   English. Edits are refused while a film job runs (the job saves its own copy).
+- While a film job runs, Director changes are held ("waiting"), the job is stopped, and when it has stopped the
+  changes are applied, the Director's own jobs start, and otherwise production resumes (Make film, or planning).
+  Jobs gained an on_finish hook (studio/jobs.py) for this.
 - Test project: beat_film_test / pink_kitchen (beats cleared 2026-12-06, costumes kept; backup episode.json.bak_beats_*).
 - docs/SCENE-STUDIO-PLAN.md (cloud scene models) was superseded: Hakon chose local models (2026-12-05).
 

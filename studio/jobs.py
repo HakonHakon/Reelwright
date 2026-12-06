@@ -208,6 +208,12 @@ class Queue:
                 job.finished = time.time()
                 self.current = None
                 self._persist(job)
+                after = getattr(job, "on_finish", None)      # e.g. the Director applying changes it held back
+                if after:
+                    try:
+                        after(job)
+                    except Exception as exc:
+                        job.say(f"After the job: {exc}")
                 try:
                     from . import movie_director
                     movie_director.job_finished(job)

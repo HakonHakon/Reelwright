@@ -275,6 +275,13 @@ FACING_Q = {   # which way a body faces, as the viewer sees the picture
 }
 
 
+def _place(where: str) -> str:
+    """Only the place of a 'where' (an edit once wrote 'inside the doorway, clear of the jamb, both hands on his
+    hips' and the pose became a hard check): the words before the first comma, 'with' or 'and'."""
+    w = re.split(r",|;|\bwith\b|\band\b|\bboth\b|\bhis\b|\bher\b", where or "", maxsplit=1)[0]
+    return w.strip().rstrip(".")[:80]
+
+
 def fact_checks(b: dict, sc: dict, names: dict) -> list[dict]:
     """Fixed-wording checks built from the beat's facts (who looks at whom, how they feel), so a check never depends
     on how the planner phrased it. Gaze is always about the EYES: a head turned toward someone while the eyes look
@@ -316,8 +323,9 @@ def fact_checks(b: dict, sc: dict, names: dict) -> list[dict]:
         if (f.get("feeling") or "").strip() and facing != "away":      # a face seen from behind shows nothing
             out.append({"q": f"Does {name}'s face look {_visible_feeling(f['feeling'])}?", "expect": True, "auto": True,
                         "soft": not feeling_is_strong(f["feeling"])})
-        if (f.get("where") or "").strip() and b.get("framing", "wide") in ("wide", "full", "medium"):
-            out.append({"q": f"Is {name} {f['where'].strip().rstrip('.')}?", "expect": True, "auto": True})
+        place = _place(f.get("where") or "")
+        if place and b.get("framing", "wide") in ("wide", "full", "medium"):
+            out.append({"q": f"Is {name} {place}?", "expect": True, "auto": True})
     return out
 
 
@@ -1377,12 +1385,33 @@ def make_voices(cx: _Ctx):
     cache = {}
     for b, d in lines:
         cx.job.check()
-        ref, ref_text = dialogue.voice_reference(cx.job, cx.s, cx.sid, d["speaker"])
-        hit, _ = dialogue.voice_line(cx.job, cx.s, cx.sid, cx.eid, ref, ref_text, d["line"], d.get("emotion", ""),
-                                     cache)
+        try:
+            _ensure_voice(cx, d["speaker"])
+            ref, ref_text = dialogue.voice_reference(cx.job, cx.s, cx.sid, d["speaker"])
+            hit, _ = dialogue.voice_line(cx.job, cx.s, cx.sid, cx.eid, ref, ref_text, d["line"],
+                                         d.get("emotion", ""), cache)
+        except Exception as exc:          # a missing voice never stops a film: the line stays silent
+            cx.say(f"⚠ {b['id']}: no voice for {cx.names.get(d['speaker'], d['speaker'])}'s line ({exc}); left silent")
+            continue
         d["audio"] = hit["file"]
         d["audio_s"] = hit.get("duration")
     cx.save()
+
+
+def _ensure_voice(cx: _Ctx, cid: str):
+    """A character without a voice gets a voice description from their look, so VoiceStudio can design one."""
+    c = store.get_character(cx.sid, cid) or {}
+    v = c.get("voice") or {}
+    if v.get("file") or (v.get("description") or "").strip():
+        return
+    look = (c.get("appearance") or "").lower()
+    who = "woman" if re.search(r"\b(woman|girl|female|she)\b", look) else "man" if re.search(r"\b(man|boy|male|he)\b", look) else "adult"
+    age = re.search(r"\b(late|early|mid)[- ]?(\d0)s\b|\b(\d0)s\b", look)
+    desc = f"a natural, warm speaking voice of a {who}" + (f" in their {age.group(0)}" if age else "") + \
+        ", clear and expressive, conversational"
+    v["description"] = desc
+    store.save_character(cx.sid, {**c, "voice": v}, bump=False)
+    cx.say(f"{cx.names.get(cid, cid)} had no voice: designing one ({desc}).")
 
 
 def segments(film: dict) -> list[dict]:
@@ -1512,6 +1541,9 @@ def job_plan(job, sid, eid, brief=""):
     if bank:
         job.say("Keeping the costumes already made for " + ", ".join(sorted(bank)))
     film = plan(s, brief, cast, b.get("style") or {}, (b.get("style") or {}).get("aspect") or "9:16", costumes=bank)
+    for key in ("bench", "director_control"):          # settings of the film itself survive a re-plan
+        if key in (ep.get("film") or {}):
+            film[key] = ep["film"][key]
 
     def apply(e):
         e["film"] = film

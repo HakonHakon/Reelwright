@@ -164,6 +164,23 @@ Plan: `docs/FILM-TAB-PLAN.md`.
 - Next: Phase 3, clip history, choose/remake/trim clips and build a stills animatic. Continue to ask before any paid
   run; update this log after each phase.
 
+- Phase 3 complete: the Video section keeps every rendered clip in `beat.clip.history`, with unique output filenames,
+  the active clip selected by `beat.clip.selected`, and its engine/check status visible. Each beat can select an older
+  clip, remake its video (with the existing Vivix credit confirmation), and set or clear a manual trim. The cut's
+  segment builder follows the selected clip and manual trim, falling back to the automatic drift trim when the manual
+  trim is cleared. Matching Director actions: `pick_clip`, `trim_clip`, and `remake_beat_video`.
+- Storyboard now also makes and plays a stills animatic in MP4: approved beat pictures are held for their beat
+  durations, with existing dialogue voice files and existing music mixed in when available. It uses ffmpeg only and
+  does not trigger voice, music, video, or paid generation. Director action: `make_animatic`.
+- Phase 3 checks: 39 targeted beat-film/Director tests passed, including historical clip selection, trim values
+  affecting cut segments, stills animatic playback file output, and refusal to animate an unapproved picture. Full
+  suite: 677 passed, 3 skipped, with the known flaky WebKit mobile timeline `readyState` timeout; its isolated rerun
+  passed. `node --check studio/static/film.js` and Python compile checks passed. After confirming no active jobs,
+  `reelwright` was restarted; Video and Storyboard rendered at 1440px and 390px with no errors or overflow. Made
+  The Tap's stills animatic at `series/bench_walk/episodes/the_tap/film/out/animatic_79443.mp4` (10s, no paid or
+  generative calls) and verified browser playback at both widths (`readyState=4`, duration 10s).
+- Next: Phase 4, editable Cut timeline on `film.cut`, music controls, titles, and MP4/SRT/EDL export.
+
 ## main: Beat film, the Film tab (2026-12-05/06)
 Local-first replacement for per-shot generation; the per-shot stages stay as the numbered tabs. Code:
 `studio/beatfilm.py` (pipeline), `studio/film_director.py` (Director control), `studio/static/film.js` (Film tab).

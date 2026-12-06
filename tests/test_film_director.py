@@ -101,6 +101,28 @@ def test_picture_history_reuse_approval_and_per_beat_engine(film):
         do(sid, eid, "set_beat_engine", "SC1_B1", value="unknown")
 
 
+def test_clip_history_trim_and_animatic_are_available_to_director(film):
+    sid, eid = film
+    old = os.path.join(store.ep_dir(sid, eid), "film", "old.mp4")
+    current = os.path.join(store.ep_dir(sid, eid), "film", "current.mp4")
+    os.makedirs(os.path.dirname(old), exist_ok=True)
+    open(old, "wb").write(b"old")
+    open(current, "wb").write(b"current")
+    old_rel, current_rel = store.rel(old), store.rel(current)
+    def add(ep):
+        b = ep["film"]["scenes"][0]["beats"][0]
+        a, c = {"file": old_rel, "seconds": 3, "engine": "wan"}, {"file": current_rel, "seconds": 4, "engine": "ltx"}
+        b["clip"] = {**c, "history": [a, c], "selected": current_rel}
+    store.update_episode(sid, eid, add)
+    do(sid, eid, "pick_clip", "SC1_B1", value=old_rel)
+    do(sid, eid, "trim_clip", "SC1_B1", value="2")
+    clip = beats(sid, eid)[0]["clip"]
+    assert clip["file"] == old_rel and clip["trim_manual"] == 2
+    started = []
+    do(sid, eid, "make_animatic", submit=lambda step, **p: started.append((step, p)) or "job")
+    assert started == [("animatic", {})]
+
+
 def test_director_can_pick_an_earlier_picture_or_character_library_photo(film):
     sid, eid = film
     history = os.path.join(store.ep_dir(sid, eid), "film", "SC1", "earlier.png")

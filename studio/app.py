@@ -1,5 +1,6 @@
 """Studio web app: JSON API + a single-page UI (static/index.html)."""
 
+import copy
 import json
 from contextlib import nullcontext
 import html
@@ -3970,7 +3971,8 @@ def _film_start(sid: str, eid: str, step: str, body: dict, chain: bool = False):
     ep = _film_episode(sid, eid)
     steps = {"plan": (beatfilm.job_plan, "Plan beats"), "make": (beatfilm.job_make, "Make film"),
              "plates": (beatfilm.job_plates, "Draw sets"), "keyframes": (beatfilm.job_keyframes, "Draw keyframes"),
-             "clips": (beatfilm.job_clips, "Make video"), "cut": (beatfilm.job_cut, "Cut film")}
+             "clips": (beatfilm.job_clips, "Make video"), "cut": (beatfilm.job_cut, "Cut film"),
+             "animatic": (beatfilm.job_animatic, "Make stills animatic")}
     if step not in steps:
         _404("film step")
     if not chain:
@@ -4194,6 +4196,34 @@ def film_edit(sid: str, eid: str, body: dict = Body(default={})):
                     raise HTTPException(400, "this beat has no picture to approve")
                 b["keyframe"]["approved"] = bool(body["approve"])
                 b["keyframe"]["status"] = "approved" if body["approve"] else "failing"
+            if "pick_clip" in body or "trim_clip" in body:
+                clip = b.setdefault("clip", {})
+                history = clip.setdefault("history", [])
+                if "pick_clip" in body:
+                    choice = str(body["pick_clip"])
+                    candidate = next((x for x in history if isinstance(x, dict) and x.get("file") == choice), None)
+                    if not candidate:
+                        raise HTTPException(400, "not one of this beat's clips")
+                    clip.update({k: copy.deepcopy(v) for k, v in candidate.items() if k not in ("history", "selected")})
+                    clip["history"], clip["selected"] = history, choice
+                if "trim_clip" in body:
+                    raw = body["trim_clip"]
+                    if raw in (None, ""):
+                        clip["trim_manual"] = None
+                    else:
+                        try:
+                            trim = float(raw)
+                            path = store.abs_media(clip["file"])
+                            duration = beatfilm.duration_of(path)
+                        except (TypeError, ValueError, KeyError, OSError):
+                            raise HTTPException(400, "trim needs a valid clip and a time in seconds") from None
+                        if not math.isfinite(trim) or trim <= 0 or (duration and trim > duration + 0.05):
+                            raise HTTPException(400, "trim must be after zero and within the clip duration")
+                        clip["trim_manual"] = round(trim, 2)
+                    for item in history:
+                        if isinstance(item, dict) and item.get("file") == clip.get("file"):
+                            item["trim_manual"] = clip["trim_manual"]
+                            break
         elif body.get("scene"):
             sc = next((x for x in film["scenes"] if x["id"] == body["scene"]), None) or _404("scene")
             for k, v in (body.get("set") or {}).items():

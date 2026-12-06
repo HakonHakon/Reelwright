@@ -6,6 +6,7 @@ director.check()/apply() hand the film action types to check()/apply() here. Job
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 
@@ -13,13 +14,14 @@ from . import beatfilm, store
 
 ACTIONS = ["edit_beat", "add_beat", "delete_beat", "move_beat", "pick_picture", "use_picture", "approve_picture",
            "set_beat_engine", "redraw_beat", "remake_beat_video",
+           "pick_clip", "trim_clip", "make_animatic",
            "edit_scene", "redraw_set", "redress", "edit_film", "cut_film", "make_film", "plan_film", "stop_film"]
 BEAT_FIELDS = ["text", "frame_prompt", "motion", "duration", "framing", "checks", "facts", "cut", "present",
                "new_in_frame", "start_from", "dialogue", "engine"]
 SCENE_FIELDS = ["title", "location", "blocking", "positions"]       # plus "wardrobe:<character id>"
 FILM_FIELDS = ["brief", "music"]
 JOB_ACTIONS = {"redraw_beat", "remake_beat_video", "redraw_set", "redress", "cut_film", "make_film", "plan_film",
-               "stop_film"}
+               "stop_film", "make_animatic"}
 
 
 class Invalid(ValueError):
@@ -276,6 +278,28 @@ def check(sid: str, eid: str, kind: str, target: str, field: str, value: str) ->
         if not b["keyframe"].get("selected"):
             raise Invalid(f"beat {target} has no picture yet")
         return f"Make beat {target}'s video again"
+    if kind == "pick_clip":
+        _, _, b = _beat(film, target)
+        file = value.strip()
+        if not any(c.get("file") == file for c in (b.get("clip") or {}).get("history") or []):
+            raise Invalid(f"{target} has no saved clip {file!r}")
+        return f"Use clip {file} for beat {target}"
+    if kind == "trim_clip":
+        _, _, b = _beat(film, target)
+        clip = b.get("clip") or {}
+        if not clip.get("file"):
+            raise Invalid(f"beat {target} has no selected clip to trim")
+        try:
+            trim = float(value)
+        except (TypeError, ValueError):
+            if value.strip().lower() in ("clear", "none", "auto"):
+                return f"Clear the manual trim on beat {target}"
+            raise Invalid("trim_clip value must be seconds or 'clear'") from None
+        if not math.isfinite(trim) or trim <= 0 or trim > float(clip.get("seconds") or 0):
+            raise Invalid("trim_clip must be after zero and within the clip duration")
+        return f"Trim beat {target}'s clip to {trim:.2f} seconds"
+    if kind == "make_animatic":
+        return "Make a stills animatic from the approved beat pictures"
     if kind == "edit_scene":
         sc = _scene(film, target)
         if field.startswith("wardrobe:"):
@@ -404,6 +428,27 @@ def apply(sid: str, eid: str, kind: str, target: str, field: str, value: str, su
     elif kind == "set_beat_engine":
         engine = beat_value("engine", value, chars)
         edit(lambda film: _beat(film, target)[2].__setitem__("engine", engine))
+    elif kind == "pick_clip":
+        def pick_clip(film):
+            clip = _beat(film, target)[2].setdefault("clip", {})
+            history = clip.setdefault("history", [])
+            item = next(x for x in history if x.get("file") == value.strip())
+            clip.update({k: item[k] for k in item if k not in ("history", "selected")})
+            clip["history"], clip["selected"] = history, value.strip()
+        edit(pick_clip)
+    elif kind == "trim_clip":
+        trim = None if value.strip().lower() in ("clear", "none", "auto") else round(float(value), 2)
+        def trim_clip(film):
+            clip = _beat(film, target)[2].setdefault("clip", {})
+            clip["trim_manual"] = trim
+            for item in clip.get("history") or []:
+                if item.get("file") == clip.get("file"):
+                    item["trim_manual"] = trim
+                    break
+        edit(trim_clip)
+    elif kind == "make_animatic":
+        need_jobs()
+        result["job"] = submit_film("animatic")
     elif kind == "edit_scene":
         def scene(film):
             sc = _scene(film, target)
@@ -499,8 +544,10 @@ def context(e: dict, sid: str | None = None) -> dict | None:
                 "failed_checks": (sel.get("failed") or [])[:4],
                 "director_notes": [n.get("diagnosis", "")[:200] for n in (b.get("director_notes") or [])[-2:]],
                 "dialogue": [f"{d.get('speaker')}: {d.get('line')}" for d in b.get("dialogue") or []],
-                "video": ("made" + (f", trimmed at {clip['trim']}s" if clip.get("trim") else "")) if clip.get("file")
-                else "none"})
+                "video": ({"file": clip.get("file"), "engine": clip.get("engine"),
+                           "selected": clip.get("selected"), "trim": clip.get("trim_manual", clip.get("trim")),
+                           "history": [{"file": c.get("file"), "engine": c.get("engine"), "status": c.get("status")}
+                                       for c in (clip.get("history") or [])[-8:]]} if clip.get("file") else "none")})
         scenes.append({"id": sc["id"], "title": sc["title"], "set": sc["location"][:300],
                        "set_drawn": bool(sc["plate"].get("selected")), "blocking": sc["blocking"][:400],
                        "positions": sc.get("positions"),

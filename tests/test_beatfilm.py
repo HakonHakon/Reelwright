@@ -167,6 +167,8 @@ def test_clips_use_both_approved_pictures_and_cut_drops_the_shared_frame(project
     b = film["scenes"][0]["beats"]
     assert [bool(c["last"]) for c in calls["clips"]] == [True, True, False]
     assert calls["clips"][0]["last"] == store.abs_media(b[1]["keyframe"]["selected"])
+    assert all(clip["clip"]["history"][-1]["file"] == clip["clip"]["file"]
+               and clip["clip"]["selected"] == clip["clip"]["file"] for clip in b if clip["clip"].get("file"))
     segs = beatfilm.segments(film)
     assert [s["beat"] for s in segs] == ["SC1_B1", "SC1_B2", "SC1_B4"]
     assert segs[0]["start"] == 0 and segs[1]["start"] > 0 and segs[2]["start"] == 0
@@ -224,6 +226,61 @@ def test_film_edit_validates_and_picks_pictures(project, engines):
     assert client.post(url, json={"beat": "SC1_B3", "select": other}).status_code == 200
     kf = beatfilm.find_beat(store.get_episode(sid, eid)["film"], "SC1_B3")[2]["keyframe"]
     assert kf["selected"] == other and kf["approved"]
+
+
+def test_video_history_pick_and_trim_are_used_by_cut(project, monkeypatch):
+    sid, eid = project
+    paths = []
+    for name in ("old.mp4", "new.mp4"):
+        path = os.path.join(store.ep_dir(sid, eid), "film", name)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        open(path, "wb").write(b"clip")
+        paths.append(store.rel(path))
+    first = {"file": paths[0], "seconds": 4, "engine": "wan", "trim": None, "status": "check"}
+    second = {"file": paths[1], "seconds": 5, "engine": "ltx", "trim": None, "status": "passed"}
+    def add(ep):
+        b = ep["film"]["scenes"][0]["beats"][0]
+        b["clip"] = {**second, "history": [first, second], "selected": paths[1]}
+    store.update_episode(sid, eid, add)
+    monkeypatch.setattr(beatfilm, "duration_of", lambda _: 5.0)
+    client = TestClient(app)
+    url = f"/api/s/{sid}/e/{eid}/film_edit"
+    response = client.post(url, json={"beat": "SC1_B1", "pick_clip": paths[0]})
+    assert response.status_code == 200, response.text
+    response = client.post(url, json={"beat": "SC1_B1", "trim_clip": 2.25})
+    assert response.status_code == 200, response.text
+    film = store.get_episode(sid, eid)["film"]
+    clip = film["scenes"][0]["beats"][0]["clip"]
+    assert clip["file"] == paths[0] and clip["engine"] == "wan" and clip["trim_manual"] == 2.25
+    segment = next(s for s in beatfilm.segments(film) if s["beat"] == "SC1_B1")
+    assert segment["file"] == paths[0] and segment["end"] == 2.25
+    assert client.post(url, json={"beat": "SC1_B1", "trim_clip": 6}).status_code == 400
+
+
+def test_stills_animatic_is_rendered_from_approved_pictures(project):
+    sid, eid = project
+    path = os.path.join(store.ep_dir(sid, eid), "film", "SC1", "approved.png")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    Image.new("RGB", (64, 64), "navy").save(path)
+    rel = store.rel(path)
+    def approve(ep):
+        beat = ep["film"]["scenes"][0]["beats"][0]
+        beat["keyframe"].update({"selected": rel, "approved": True, "status": "approved"})
+        ep["film"]["scenes"] = [ep["film"]["scenes"][0]]
+        ep["film"]["scenes"][0]["beats"] = [beat]
+        beat["duration"] = 0.5
+    store.update_episode(sid, eid, approve)
+    beatfilm.job_animatic(Job(), sid, eid)
+    film = store.get_episode(sid, eid)["film"]
+    output = film["animatic"]["file"]
+    assert os.path.isfile(store.abs_media(output))
+    assert 0.45 <= beatfilm.duration_of(store.abs_media(output)) <= 0.8
+
+
+def test_stills_animatic_stops_on_unapproved_picture(project):
+    sid, eid = project
+    with pytest.raises(ValueError, match="must pass its checks or be approved"):
+        beatfilm.job_animatic(Job(), sid, eid)
 
 
 def test_film_steps_queue_jobs_and_refuse_a_second_one(project, monkeypatch):

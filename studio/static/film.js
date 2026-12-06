@@ -130,14 +130,23 @@ async function tabFilm(el, ctx) {
       <label class="row small" style="margin-top:8px"><input type="checkbox" id="film-control" ${f.director_control !== false ? "checked" : ""}>
         The Director has full control: it applies its own changes and starts the jobs itself (ask it in the Director panel, any language).</label>
     </section>` : ""}
-    ${section === "storyboard" ? (f.storyboard ? `<section class="film-storyboard"><h2>Storyboard</h2>
+    ${section === "storyboard" ? `<section class="film-storyboard"><h2>Storyboard</h2>${f.storyboard ? `
       <img src="${media(f.storyboard)}" data-zoom="${media(f.storyboard)}" alt="Storyboard: every beat's picture in order">
-      <div class="row small"><a href="${media(f.storyboard)}" download>storyboard.jpg</a><span class="muted">Made again whenever pictures change.</span></div></section>` : `<section class="card"><h2>Storyboard</h2><p class="muted">The storyboard appears here when the beats have pictures.</p></section>`) : ""}
+      <div class="row small"><a href="${media(f.storyboard)}" download>storyboard.jpg</a><span class="muted">Made again whenever pictures change.</span></div>` : `<p class="muted">The storyboard appears here when the beats have pictures.</p>`}
+      ${f.animatic?.file ? `<h2>Animatic · ${fmtSec(f.animatic.seconds || 0)}</h2><video class="film-video" playsinline preload="metadata" controls src="${media(f.animatic.file)}"></video><a href="${media(f.animatic.file)}" download>animatic.mp4</a>` : `<p class="muted">Build a cheap preview from the approved stills, beat durations, and any existing voice or music.</p>`}
+      <div class="row"><button id="film-animatic" data-director-action="make_animatic" ${busy || !n.beats ? "disabled" : ""}>Make stills animatic</button></div></section>` : ""}
     ${section === "cut" ? (out.file ? `<section class="final-film"><h2>Film · ${fmtSec(out.seconds || 0)}</h2>
       <video class="film-video" playsinline preload="metadata" controls src="${media(out.file)}"></video>
       <div class="row"><a href="${media(out.file)}" download>film.mp4</a><button id="film-cut" ${busy || !n.clipsDone ? "disabled" : ""}>Rebuild cut</button></div></section>` : `<section class="card"><h2>Cut</h2><p class="muted">The finished cut will appear here after video is made.</p><button id="film-cut" ${busy || !n.clipsDone ? "disabled" : ""}>Cut film</button></section>`) : ""}
     ${section === "cast" ? `<section class="film-scene-list"><h2>Cast & sets</h2>${f.scenes?.length ? f.scenes.map((sc) => `<article class="card film-cast-scene"><h3>${esc(sc.title)}</h3><div class="scene-set">${sc.plate?.selected ? `<img src="${media(sc.plate.selected)}" data-zoom="${media(sc.plate.selected)}" alt="Empty set">` : `<div class="film-set-empty">No set picture yet</div>`}<div><p class="small"><b>Set:</b> ${esc(sc.location)}</p><p class="small"><b>Blocking:</b> ${esc(sc.blocking || "")}</p><p class="small">${(sc.cast || []).map((c) => `<b>${esc(ctx.chars[c.id]?.name || c.id)}</b> wears ${esc(c.wardrobe)}`).join(" · ") || "No cast listed."}</p></div></div></article>`).join("") : `<p class="muted">Plan the story to see its cast and sets.</p>`}</section>` : ""}
-    ${section === "video" ? `<section class="film-video-list"><h2>Video</h2>${f.scenes?.flatMap((sc) => sc.beats.map((b, i) => `<article class="card film-video-beat"><h3>${esc(sc.title)} · Beat ${i + 1}</h3>${b.clip?.file ? `<video class="beat-clip" src="${media(b.clip.file)}" controls playsinline preload="metadata"></video><p class="small muted">${b.clip.trim ? `Trimmed at ${b.clip.trim}s · ` : ""}${esc(b.clip.engine || "")}</p>` : `<p class="muted">No clip yet.</p>`}</article>`)).join("") || `<p class="muted">Plan the story to see its beats.</p>`}<button id="film-clips" ${busy || !n.beats ? "disabled" : ""}>Make video</button></section>` : ""}
+    ${section === "video" ? `<section class="film-video-list"><h2>Video</h2>${f.scenes?.flatMap((sc) => sc.beats.map((b, i) => {
+      const clip = b.clip || {}, history = clip.history || (clip.file ? [{ ...clip, history: undefined }] : []);
+      const effectiveTrim = clip.trim_manual ?? clip.trim ?? "";
+      return `<article class="card film-video-beat" data-beat="${esc(b.id)}"><h3>${esc(sc.title)} · Beat ${i + 1}: ${esc(b.text || "")}</h3>${clip.file ? `<video class="beat-clip" src="${media(clip.file)}" controls playsinline preload="metadata"></video><p class="small muted">${clip.trim_manual ? `Manual trim ${clip.trim_manual}s · ` : clip.trim ? `Auto-trimmed at ${clip.trim}s · ` : ""}${esc(clip.engine || "")}${clip.status ? ` · ${esc(clip.status)}` : ""}</p>
+        <div class="row small"><label>Use clip <select data-clip-pick data-director-action="pick_clip">${history.map((c, n) => `<option value="${esc(c.file)}" ${c.file === clip.file ? "selected" : ""}>${n + 1}. ${esc(c.engine || "video")} · ${esc(c.file.split("/").pop())}${c.status ? ` · ${esc(c.status)}` : ""}</option>`).join("")}</select></label>
+        <label>Trim out (seconds) <input type="number" min="0.1" max="${Number(clip.seconds || 5).toFixed(2)}" step="0.1" data-clip-trim value="${effectiveTrim}" data-director-action="trim_clip"></label><button data-trim-save data-director-action="trim_clip">Save trim</button><button data-remake data-director-action="remake_beat_video" ${busy ? "disabled" : ""}>Remake</button></div>` : `<p class="muted">No clip yet.</p><button data-remake data-director-action="remake_beat_video" ${busy || !b.keyframe?.selected ? "disabled" : ""}>Make this beat's video</button>`}
+        ${history.length > 1 ? `<details><summary>${history.length} clips in history</summary><ol class="small">${history.map((c) => `<li>${esc(c.engine || "unknown engine")} · ${esc(c.file.split("/").pop())}${c.status ? ` · ${esc(c.status)}` : ""}</li>`).join("")}</ol></details>` : ""}</article>`;
+    })).join("") || `<p class="muted">Plan the story to see its beats.</p>`}<button id="film-clips" ${busy || !n.beats ? "disabled" : ""}>Make video</button></section>` : ""}
     ${(f.scenes || []).some((sc) => sc.beats.some((b) => b.keyframe?.status === "stuck")) && !busy ? `<div class="notice row" role="status"><span class="grow">The film stopped at a beat that could not pass its checks. The Director has explained why and suggests how to go on.</span><button id="film-ask">Open the Director</button></div>` : ""}
     ${section === "beats" && f.scenes?.length ? `<div class="card row film-steps">
       <span class="chip ${n.passed === n.beats ? "good" : "accent"}">pictures ${n.passed}/${n.beats} passed</span>
@@ -195,11 +204,17 @@ async function tabFilm(el, ctx) {
   if ($("#film-kf")) $("#film-kf").onclick = () => job("keyframes");
   if ($("#film-clips")) $("#film-clips").onclick = () => job("clips");
   if ($("#film-cut")) $("#film-cut").onclick = () => job("cut");
+  if ($("#film-animatic")) $("#film-animatic").onclick = () => job("animatic");
   el.onchange = async (e) => {
     const t = e.target;
     if (t.matches("[data-engine]")) {
       const card = t.closest("[data-beat]");
       try { await POST(`${base}/film_edit`, { beat: card.dataset.beat, set: { engine: t.value } }); toast("Beat video engine saved."); }
+      catch (err) { toast(String(err.message || err), true); route(); }
+    }
+    if (t.matches("[data-clip-pick]")) {
+      const card = t.closest("[data-beat]");
+      try { await POST(`${base}/film_edit`, { beat: card.dataset.beat, pick_clip: t.value }); toast("Selected clip updated. Rebuild the cut to use it."); route(); }
       catch (err) { toast(String(err.message || err), true); route(); }
     }
     if (t.matches("[data-picture-upload]") && t.files?.[0]) {
@@ -240,6 +255,11 @@ async function tabFilm(el, ctx) {
       toast("Saved"); return route();
     }
     if (t.dataset.remake !== undefined) return job("clips", { beat_ids: [bid], force: true });
+    if (t.dataset.trimSave !== undefined || t.closest("[data-trim-save]")) {
+      const trim = card.querySelector("[data-clip-trim]").value;
+      try { await POST(`${base}/film_edit`, { beat: bid, trim_clip: trim || null }); toast("Trim saved. Rebuild the cut to apply it."); return route(); }
+      catch (err) { toast(String(err.message || err), true); }
+    }
   };
   App.refreshers.push(route);
 }

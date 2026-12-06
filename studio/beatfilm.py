@@ -185,6 +185,15 @@ def normalize(film: dict | None) -> dict:
             b.setdefault("dialogue", [])
             b.setdefault("keyframe", {"candidates": [], "selected": None, "approved": False, "status": ""})
             b.setdefault("clip", {})
+            clip = b["clip"]
+            if isinstance(clip, dict):
+                history = clip.get("history")
+                if not isinstance(history, list):
+                    history = clip["history"] = []
+                if clip.get("file") and not any(x.get("file") == clip["file"] for x in history if isinstance(x, dict)):
+                    history.append({k: copy.deepcopy(v) for k, v in clip.items() if k not in ("history", "selected")})
+                if clip.get("file"):
+                    clip.setdefault("selected", clip["file"])
     return film
 
 
@@ -1513,7 +1522,7 @@ def make_clips(cx: _Ctx, beat_ids=None, force=False):
         _progress(cx, n - 1, len(jobs_))
         cx.say(f"[{n}/{len(jobs_)}] {b['id']}: {'moving to ' + cp['to'] if cp['to'] else 'holding'} "
                f"for {cp['seconds']:.1f}s - {b['motion'][:80]}")
-        dest = os.path.join(cx.dir, sc["id"], f"{b['id']}_clip_{engine}_{cx.seed}.mp4")
+        dest = os.path.join(cx.dir, sc["id"], f"{b['id']}_clip_{engine}_{cx.seed}_{time.time_ns()}.mp4")
         for attempt in range(2):
             got = _render_beat_clip(cx, engine, sc, b, nb, cp, first, last, dest, n + 97 * attempt, spent, budget, price)
             spent = got["spent"]
@@ -1525,9 +1534,13 @@ def make_clips(cx: _Ctx, beat_ids=None, force=False):
             why = why or f"the video blends two pictures or cuts at {clean['at']}s"
             cx.say(f"   {b['id']}: {why}; making it again")
         seconds, voice = got["seconds"], got["voice"]
-        b["clip"] = {"file": store.rel(dest), "mode": cp["mode"], "to": cp["to"], "seconds": seconds,
-                     "from": _clip_key(b, nb, engine), "trim": None, "checks": [], "engine": engine,
-                     "lipsync": bool(voice), "faces": faces["sims"]}
+        history = copy.deepcopy(b["clip"].get("history") or [])
+        clip = {"file": store.rel(dest), "mode": cp["mode"], "to": cp["to"], "seconds": seconds,
+                "from": _clip_key(b, nb, engine), "trim": None, "trim_manual": None, "checks": [], "engine": engine,
+                "lipsync": bool(voice), "faces": faces["sims"]}
+        history.append(copy.deepcopy(clip))
+        clip["history"], clip["selected"] = history, clip["file"]
+        b["clip"] = clip
         cx.save()
     # Check the movement against the beats (one GPU swap for all clips).
     if jobs_:
@@ -1625,6 +1638,10 @@ def _check_clips(cx: _Ctx, items):
                 cx.say(f"   {b['id']}: the picture drifts from the beat after {cut:.1f}s; trimmed there")
         bad = [c for c in clip["checks"] if not c["passed"]]
         clip["status"] = "passed" if not bad or clip["mode"] == "hold" else "check"
+        for item in clip.get("history") or []:
+            if item.get("file") == clip.get("file"):
+                item.update({k: copy.deepcopy(v) for k, v in clip.items() if k not in ("history", "selected")})
+                break
         if bad and clip["mode"] != "hold":
             cx.say(f"   ⚠ {b['id']}: mid-move frames failed ({'; '.join(bad[0]['failed'])[:160]})")
         cx.save()
@@ -1687,7 +1704,7 @@ def segments(film: dict) -> list[dict]:
             if not clip.get("file"):
                 continue
             start = 1.0 / FPS_OUT if prev_to == b["id"] else 0.0
-            end = clip.get("trim") or None
+            end = clip.get("trim_manual") if clip.get("trim_manual") is not None else clip.get("trim")
             out.append({"beat": b["id"], "file": clip["file"], "start": start, "end": end})
             prev_to = clip.get("to")
     return out
@@ -1846,6 +1863,63 @@ def job_cut(job, sid, eid, music=True):
     cx = _Ctx(job, sid, eid)
     make_voices(cx)
     cut(cx, music=music)
+
+
+def animatic(cx: _Ctx) -> str:
+    """Render a stills-only animatic from approved beat pictures and any existing dialogue/music audio."""
+    items = []
+    for sc, _, b in beats(cx.film):
+        kf = b.get("keyframe") or {}
+        image = kf.get("selected")
+        if not image or not (kf.get("approved") or kf.get("status") == "passed"):
+            raise ValueError(f"{b['id']}: picture must pass its checks or be approved before making an animatic")
+        path = cx.abs(image)
+        if not os.path.isfile(path):
+            raise ValueError(f"{b['id']}: selected picture is missing")
+        items.append((sc, b, path, max(0.4, float(b.get("duration") or 1.5))))
+    if not items:
+        raise ValueError("Plan beats and make their pictures before making an animatic")
+    w, h = cx.size["video"]
+    out_dir = os.path.join(cx.dir, "out")
+    os.makedirs(out_dir, exist_ok=True)
+    inputs, filters = [], []
+    starts, t = {}, 0.0
+    for i, (sc, b, path, seconds) in enumerate(items):
+        inputs += ["-loop", "1", "-t", f"{seconds:.3f}", "-i", path]
+        filters.append(f"[{i}:v]scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,"
+                       f"setsar=1,fps={FPS_OUT},trim=duration={seconds:.3f},setpts=PTS-STARTPTS[v{i}]")
+        starts[b["id"]] = t
+        t += seconds
+    filters.append("".join(f"[v{i}]" for i in range(len(items))) + f"concat=n={len(items)}:v=1:a=0,format=yuv420p[v]")
+    silent = os.path.join(out_dir, f"animatic_silent_{cx.seed}.mp4")
+    subprocess.run(["ffmpeg", "-v", "error", "-y", *inputs, "-filter_complex", ";".join(filters),
+                    "-map", "[v]", "-an", "-c:v", "libx264", "-crf", "20", "-r", str(FPS_OUT), silent], check=True)
+    audio_inputs, mix, n = ["-i", silent], [f"anullsrc=r=48000:cl=stereo,atrim=duration={t:.3f}[a0]"], 1
+    for _, b, _, _ in items:
+        for d in b.get("dialogue") or []:
+            if d.get("audio") and os.path.isfile(cx.abs(d["audio"])):
+                audio_inputs += ["-i", cx.abs(d["audio"])]
+                delay = int(starts[b["id"]] * 1000 + 200)
+                mix.append(f"[{n}:a]adelay={delay}|{delay}[a{n}]")
+                n += 1
+    music = (cx.film.get("music") or {}).get("file")
+    if music and os.path.isfile(cx.abs(music)):
+        audio_inputs += ["-i", cx.abs(music)]
+        mix.append(f"[{n}:a]atrim=0:{t:.3f},volume=0.5[a{n}]")
+        n += 1
+    final = os.path.join(out_dir, f"animatic_{cx.seed}.mp4")
+    graph = ";".join(mix) + ";" + "".join(f"[a{i}]" for i in range(n)) + \
+        f"amix=inputs={n}:normalize=0,atrim=0:{t:.3f}[a]"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", *audio_inputs, "-filter_complex", graph,
+                    "-map", "0:v", "-map", "[a]", "-c:v", "copy", "-c:a", "aac", final], check=True)
+    cx.film["animatic"] = {"file": store.rel(final), "seconds": round(duration_of(final), 2), "made": time.time()}
+    cx.save()
+    cx.say(f"Animatic: {store.rel(final)} ({cx.film['animatic']['seconds']}s)")
+    return final
+
+
+def job_animatic(job, sid, eid):
+    animatic(_Ctx(job, sid, eid))
 
 
 def job_make(job, sid, eid, brief=""):

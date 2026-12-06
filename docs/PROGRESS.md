@@ -206,7 +206,7 @@ Plan: `docs/FILM-TAB-PLAN.md`.
   unavailable in this session.
 - Phase 7 complete: added an on-request converter and read-only legacy preview with a Convert to Film action. Each
   conversion creates `episode.json.bak_film_<HHMM>` before writing, retains the complete old episode under `legacy`
-  (and keeps the original shot data live for the Take editor), then maps each shot to a beat with the selected picture,
+  (and keeps the original shot data live for rollback), then maps each shot to a beat with the selected picture,
   selected take, dialogue, framing, duration and cast. Existing selected take durations are measured from their media
   files so short/partial legacy takes do not overrun the new timeline.
 - Converted and re-cut two existing episodes: Pink Kitchen (4 beats, 23.17 s) and The Silent Standoff (14 beats, 13
@@ -227,13 +227,16 @@ Plan: `docs/FILM-TAB-PLAN.md`.
   their readiness/animatic/coverage/lip-sync-cut endpoints and jobs, plus the obsolete shot-based `/cut` endpoint/job.
   Kept Take generation/selection, soundtrack upload, timeline storage/rendering and `shots/{id}/take` for the existing
   Takes editor. Movie assembly now opens its Takes timeline. Converted movie episodes use the Film Director; the legacy
-  movie autopilot remains scoped to unconverted Takes episodes. Old tab UI tests were removed; the Take editor browser
-  suite remains. The Linux WebKit build does not decode the generated H.264 playback fixture, so frame playback remains
+  movie autopilot remained scoped to unconverted legacy episodes. Old tab UI tests were removed. The Linux WebKit build
+  does not decode the generated H.264 playback fixture, so frame playback remains
   verified in Chromium while WebKit verifies editing/source assignment.
 - Phase 8 checks: focused migration, Director, Film cut, route, Take timeline, mobile, and end-to-end tests passed
   (250 passed, 3 skipped after isolating the WebKit decoder limitation); Python compile, JavaScript syntax and
   `git diff --check` passed. Take timeline editing/export and soundtrack upload paths remain covered. The removed `/cut`
   route returns 404; Film Cut uses `/film/cut` and Takes export uses `/timeline/export`.
+- Follow-up at Hakon's direction: retired the legacy Takes tab, its shot-based renderer/library UI and the old
+  `TakeTimelineEditor`; Film Video and Film Cut remain the supported editing paths. A `/takes` deep link redirects to
+  Film. Legacy shot/take records remain attached for conversion and rollback. The navigation browser check passed.
 - Phase 9 complete: the LTX-2.3 local scorecard completed on The Tap: 6 beats, 4 first-batch passes, 64 pictures,
   9 restagings, no stuck beats, 10.4 minutes, and an 8.68-second film. A seven-frame spot check showed the walk,
   shoulder tap and hug in order with no visible double exposure. Hakon's 1-5 score is pending. Beats 4-6 use repaired
@@ -241,8 +244,8 @@ Plan: `docs/FILM-TAB-PLAN.md`.
 - The Vivix attempt stopped before paid video generation. No OpenArt MCP render or paid video call ran; no credits were
   spent. The existing Vivix outcomes and the local LTX result are recorded in `docs/BENCH.md`. Hakon directed that no
   new image or video generation is needed. Subjective 1–5 ratings are optional and do not block Phase 9.
-- Final regression for the current plan state: `.venv/bin/python -m pytest tests/ -q` passed, 677 passed and 3 skipped
-  in 136.35 seconds. `git diff --check` passed.
+- Regression after retiring the legacy Takes editor: `.venv/bin/python -m pytest tests/ -q` passed, 651 passed and
+  3 skipped in 55.65 seconds. JavaScript syntax checks and `git diff --check` passed.
 
 ## main: Beat film, the Film tab (2026-12-05/06)
 Local-first replacement for per-shot generation; the per-shot stages stay as the numbered tabs. Code:

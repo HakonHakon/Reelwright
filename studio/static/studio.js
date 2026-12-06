@@ -336,7 +336,6 @@ async function reloadApp(clearCaches = false) {
   const button = $("#refresh-btn"); button.classList.add("spinning");
   try {
     let lost = App.dirty;
-    if (App.timelineEditor?.dirty) { try { await App.timelineEditor.flush(); lost = false; } catch { lost = true; } }
     if (lost && !(await ask("You have changes that are not saved. Reload anyway?", "Reload", true))) return;
     App.dirty = false;  // we have asked; do not let the browser ask again
     try {
@@ -514,12 +513,6 @@ document.addEventListener("keydown", (e) => {
 const SKELETON = `<div class="skel h1"></div><div class="skel row-card"></div><div class="skel row-card"></div>`;
 async function route() {
   if (Director.moviePoll) { clearInterval(Director.moviePoll); Director.moviePoll = null; }
-  if (App.timelineEditor) {
-    const editor = App.timelineEditor;
-    try { if (editor.dirty) await editor.flush(); }
-    catch (error) { toast('Timeline could not save. Your edit is still open: ' + error.message, true); return; }
-    editor.destroy(); App.timelineEditor = null;
-  }
   closeModal();
   App.refreshers = []; App.soft = null; App.selecting = false; App.dirty = false; App.dirtyWarned = false; App.saveKey = null;
   const parts = location.hash.replace(/^#\/?/, "").split("/").filter(Boolean).map(decodeURIComponent);

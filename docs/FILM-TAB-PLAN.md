@@ -110,7 +110,7 @@ keep the suite green at every step. Do removals in small commits, one area at a 
 | 5 | Cast & sets section (sets, costumes, library, locks, positions). | redress/redraw from the section and from the Director |
 | 6 | Director parity: new actions + parity test; movie-mode autopilot folded into full control. | parity test passes; Director drives a whole film from one message |
 | 7 | Migration converter + legacy read-only view. | convert two old episodes (backups first) and re-cut them |
-| 8 | Removal of old tabs/endpoints/modules (small commits). | suite green; app smaller; no dead routes (grep) |
+| 8 | Removal of old tabs/endpoints/modules (small commits), including the legacy Takes editor. | suite green; Film Video/Cut remain; legacy takes retained only as migration data |
 | 9 | Scorecard on The Tap; compare available Vivix and local LTX-2.3 results. | runs and objective results recorded in docs/BENCH.md; no new media generation required |
 
 Order matters: 1→6 add without removing; 7 before 8; 9 can run any time the GPU is free.
@@ -149,8 +149,9 @@ Order matters: 1→6 add without removing; 7 before 8; 9 can run any time the GP
 - Scorecard: `.venv/bin/python -m studio.bench start <label>` then `report <label>` after the job; ask Hakon for a
   1-5 score and record it in `docs/BENCH.md`.
 
-**Last verified phase:** Phases 0–9 complete. The existing Vivix results and local LTX clean-shot/framing scorecard
-are recorded in `docs/BENCH.md`; the user confirmed no new image or video generation is needed. Full regression passed:
-677 passed, 3 skipped in 136.35 seconds.
+**Last verified phase:** Phases 0–9 complete. The user later directed retirement of the legacy Takes editor; that follow-up
+is implemented, with a browser regression confirming `/takes` redirects to Film and the legacy editor is absent. Existing
+Vivix results and the local LTX clean-shot/framing scorecard are recorded in `docs/BENCH.md`; no new media generation was
+needed. The full regression after this cleanup passed: 651 passed, 3 skipped in 55.65 seconds.
 
 **Next action:** none for this plan. Additional subjective 1–5 ratings are optional and do not block completion.

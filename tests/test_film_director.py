@@ -177,3 +177,27 @@ def test_the_director_stops_a_running_job_applies_its_changes_and_carries_on(fil
     assert "director_queue" not in ep["film"] and "running" not in ep["film"]
     assert ep["director"]["messages"][0]["actions"][0]["status"] == "applied"
     assert "applied 1 change" in ep["director"]["messages"][-1]["content"]
+
+
+def test_a_stopped_film_job_makes_the_director_ask_how_to_proceed(film, monkeypatch):
+    import studio.app as server
+    sid, eid = film
+    monkeypatch.setattr(server.threading, "Thread", lambda target, daemon: type("T", (), {"start": lambda self: target()})())
+    monkeypatch.setattr(director.llm, "chat", lambda *a, **k: {
+        "reply": "Her body still faces the camera, so she cannot see him.",
+        "choices": [{"label": "Turn her round", "value": "Set SC1_B3 to start from the empty set with Maryam facing "
+                     "away, redraw it and continue.", "description": "A full restaging."}]})
+
+    def running(ep):
+        ep["film"]["running"] = {"job": "old", "step": "make", "params": {}}
+    store.update_episode(sid, eid, running)
+    server._film_job_ended(sid, eid, type("J", (), {"id": "old", "status": "error",
+                                                    "error": "Stopped at beat SC1_B3 (she turns): no picture passed"})())
+    last = store.get_episode(sid, eid)["director"]["messages"][-1]
+    assert last["content"].startswith("Her body still faces the camera") and "How should I proceed?" in last["content"]
+    assert last["choices"][0]["label"] == "Turn her round"
+    # Without a reachable model there are still useful buttons.
+    monkeypatch.setattr(director.llm, "chat", lambda *a, **k: (_ for _ in ()).throw(director.llm.LLMError("down")))
+    turn = director.suggest_after_failure({}, sid, eid, "Stopped at beat SC1_B3 (she turns): no picture passed")
+    assert [c["label"] for c in turn["choices"]][:2] == ["Restage it and retry", "Draw it from the empty set"]
+    assert "SC1_B3" in turn["choices"][0]["value"]

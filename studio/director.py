@@ -603,6 +603,62 @@ def chat(s: dict, sid: str, eid: str, message: str, model_ref: str = "", *, auto
     return turn
 
 
+SUGGEST_SCHEMA = {"type": "object", "required": ["reply", "choices"], "properties": {
+    "reply": {"type": "string"},
+    "choices": {"type": "array", "items": {"type": "object", "required": ["label", "value", "description"],
+                                           "properties": {"label": {"type": "string"}, "value": {"type": "string"},
+                                                          "description": {"type": "string"}}}}}}
+
+
+def fallback_choices(error: str) -> list[dict]:
+    beat = re.search(r"beat (SC\d+_B\d+)", error or "")
+    b = beat.group(1) if beat else "the stopped beat"
+    return [
+        {"label": "Restage it and retry", "value": f"Restage {b} so it can pass its checks, redraw it and continue making the film.",
+         "description": "The Director rewrites the beat and draws it again."},
+        {"label": "Draw it from the empty set", "value": f"Set {b} to start from the empty set, redraw it and continue.",
+         "description": "A fresh picture instead of editing the previous one."},
+        {"label": "Use the closest picture", "value": f"Pick the closest picture for {b} and continue making the film.",
+         "description": "Accept it as it is and move on."},
+        {"label": "Re-plan the film", "value": "Re-plan the film from the saved brief and make it again.",
+         "description": "New beats from scratch; costumes are kept."}]
+
+
+def suggest_after_failure(s: dict, sid: str, eid: str, error: str) -> dict:
+    """A film job stopped on a failure: explain it briefly and offer 2-4 ways to proceed as clickable choices (each
+    a complete instruction the Director carries out when clicked). Saved as a Director message."""
+    e = store.get_episode(sid, eid)
+    pics = film_director.pictures(e)
+    shown = "\n".join(f"{n}. {label}" for n, (label, _) in enumerate(pics, 1))
+    system = (system_prompt() + "\n\nA FILM JOB HAS JUST STOPPED ON A FAILURE. Do not change anything now. In two or three "
+              "short sentences (English), say what went wrong and why, judging the attached pictures. Then give 2-4 "
+              "choices: different concrete ways to proceed, best first, each value a complete instruction to you "
+              "(English) that you will carry out when the user clicks it, naming beat ids and what to change. Include "
+              "accepting the closest picture when there is one, and a stronger restaging (e.g. from the empty set, a "
+              "different camera setup, splitting the beat) when the same fix keeps failing.")
+    user = f"PROJECT:\n{context(sid, eid)}\n\nPICTURES (attached):\n{shown}\n\nTHE JOB STOPPED WITH:\n{error[:2000]}"
+    try:
+        out = llm.chat(s, "planner", system, user, SUGGEST_SCHEMA, images=[p for _, p in pics] or None, temperature=0.3)
+        reply = str(out.get("reply") or "").strip()[:MAX_REPLY]
+        choices = [{"label": str(c.get("label") or "")[:60], "value": str(c.get("value") or "")[:500],
+                    "description": str(c.get("description") or "")[:180]}
+                   for c in (out.get("choices") or [])[:4] if c.get("label") and c.get("value")]
+    except Exception:
+        reply, choices = "", []
+    if not reply or _CODE.search(reply) or not choices:
+        reply = reply if reply and not _CODE.search(reply) else f"The film stopped: {error[:400]}"
+        choices = choices or fallback_choices(error)
+    turn = {"role": "assistant", "content": reply + "\n\nHow should I proceed?", "actions": [], "choices": choices,
+            "at": time.time(), "artifacts": [{"type": "image", "file": store.rel(p), "label": label}
+                                              for label, p in pics[:1] if "stuck" in label or "failing" in label]}
+
+    def save(ep):
+        d = ep.setdefault("director", {"messages": []})
+        d["messages"] = ((d.get("messages") or []) + [turn])[-MAX_HISTORY:]
+    store.update_episode(sid, eid, save)
+    return turn
+
+
 def _find(e: dict, proposal_id: str) -> dict:
     for m in reversed((e.get("director") or {}).get("messages") or []):
         for a in m.get("actions") or []:

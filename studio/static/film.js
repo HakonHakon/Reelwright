@@ -115,6 +115,7 @@ async function tabFilm(el, ctx) {
     ${out.file ? `<section class="final-film"><h2>Film · ${fmtSec(out.seconds || 0)}</h2>
       <video class="film-video" playsinline preload="metadata" controls src="${media(out.file)}"></video>
       <div class="row"><a href="${media(out.file)}" download>film.mp4</a></div></section>` : ""}
+    ${(f.scenes || []).some((sc) => sc.beats.some((b) => b.keyframe?.status === "stuck")) && !busy ? `<div class="notice row" role="status"><span class="grow">The film stopped at a beat that could not pass its checks. The Director has explained why and suggests how to go on.</span><button id="film-ask">Open the Director</button></div>` : ""}
     ${f.scenes?.length ? `<div class="card row film-steps">
       <span class="chip ${n.passed === n.beats ? "good" : "accent"}">pictures ${n.passed}/${n.beats} passed</span>
       ${n.failing ? `<span class="chip bad">${n.failing} failing</span>` : ""}
@@ -135,6 +136,7 @@ async function tabFilm(el, ctx) {
     catch (err) { toast(String(err.message || err), true); }
   };
   const saveBrief = () => POST(`${base}/film_edit`, { brief: $("#film-brief").value });
+  $("#film-ask")?.addEventListener("click", () => { if (!Director.open) $("#director-toggle")?.click(); });
   $("#film-control").onchange = async (ev) => {
     await POST(`${base}/film_edit`, { director_control: ev.target.checked });
     toast(ev.target.checked ? "The Director now applies its changes itself." : "The Director's changes wait for your Apply.");

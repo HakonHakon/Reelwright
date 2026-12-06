@@ -4041,6 +4041,10 @@ def _film_job_ended(sid: str, eid: str, job) -> None:
             f.pop("running", None)
     store.update_episode(sid, eid, clear)
     if not queue:
+        if job is not None and getattr(job, "status", "") == "error":
+            # Stopped on a failure: the Director explains and asks how to proceed, with clickable suggestions.
+            threading.Thread(target=lambda: director.suggest_after_failure(_s(), sid, eid, job.error or ""),
+                             daemon=True).start()
         return
     chain = lambda step, **params: (_film_stop(sid, eid) if step == "stop"
                                     else _film_start(sid, eid, step, params, chain=True))

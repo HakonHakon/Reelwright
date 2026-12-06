@@ -128,13 +128,20 @@ Order matters: 1→6 add without removing; 7 before 8; 9 can run any time the GP
 - Repo `/home/hakon/RealAI/Reelwright`, branch `main` (all committed; last commits: Film tab work 2026-12-05/06).
 - Service `reelwright` (user systemd) serves the working tree on :8020; restart: `systemctl --user restart reelwright`.
 - ComfyUI `127.0.0.1:8188` (one RTX 3090), Ollama `:11434`, VoiceStudio `:3900`, Codex CLI (planner + checker),
-  Agnes API key saved (free Flash images), OpenArt MCP connected (balance ≈ 2,980 credits on 2026-12-06).
+  Agnes API key saved (free Flash images), OpenArt MCP connected (3,006 credits after the local LTX scorecard,
+  checked 2026-12-06; no credits spent in this session).
 - Notes: `docs/PROGRESS.md` (log), `docs/BENCH.md` (scores), this file (plan). Memory: `beat-film.md`.
 
 **State of the film flow (2026-12-06)**
 - Works end to end. Best: The Envelope 5/5 (Vivix). The Tap: 4 → 3 → walking fixed, Vivix double exposure;
-  clean-shot + framing checks added after that run but **not yet run**.
-- LTX-2.3 video (lip-sync) built and tested on two clips, not yet scored on The Tap.
+  clean-shot and framing checks have now been exercised on a local LTX-2.3 scorecard. The 8.68-second output shows the
+  planned walk, shoulder tap and hug in order on a seven-frame spot check; Hakon's 1-5 score is pending in `BENCH.md`.
+- The current Vivix clean-shot scorecard has not generated video. Its picture-stage run stopped before paid generation;
+  no OpenArt MCP render or paid video call ran. The user requires explicit credit approval. Quote: 25 credits per
+  5-second clip, five planned segments, 400-credit per-job cap including retries. No Vivix credits were spent in this
+  session.
+- LTX-2.3 has now rendered The Tap locally. Beats 4-6 were adjusted to full-shot framing after medium crops repeatedly
+  failed the picture checks; this keeps the two actors, their positions and the action visible.
 - Open: the 6.7 GB Z-Image pose ControlNet download was proposed, never approved (pose maps work through Agnes).
 
 **How to verify quickly**
@@ -143,4 +150,11 @@ Order matters: 1→6 add without removing; 7 before 8; 9 can run any time the GP
 - Scorecard: `.venv/bin/python -m studio.bench start <label>` then `report <label>` after the job; ask Hakon for a
   1-5 score and record it in `docs/BENCH.md`.
 
-**Next action when resuming:** Phase 0 of this plan, then Phase 1. Before any paid run, ask Hakon.
+**Last verified phase:** Phase 8 complete. Phase 9 local LTX scorecard complete. Full regression passed: 677 passed,
+3 skipped in 136.35 seconds.
+
+**Next action:** wait for Hakon's explicit approval before any Vivix generation. After approval, keep the current
+passing The Tap pictures, switch `bench_walk` to Vivix, set a fresh scorecard label and start time, queue
+`/api/s/bench_walk/e/the_tap/film/make`, and report `vivix-cleanframe-approved`. Do not run `studio.bench start`,
+because it would reset the repaired pictures. Hakon still needs to enter a 1-5 score for the LTX result and the Vivix
+result after it is generated.

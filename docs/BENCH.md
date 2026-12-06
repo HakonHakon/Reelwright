@@ -18,3 +18,13 @@ Made by `python -m studio.bench`. First try = beats whose first batch of picture
 | 2026-12-06 | vivix | bench_walk | 7 | 6 | 32 | 1 | 0 | 60.7 | 22.62 | 4: eye contact must improve |
 | 2026-12-06 | vivix-gaze | bench_walk | 7 | 3 | 48 | 5 | 0 | 25.9 | 23.32 | 3: she freezes ~6 s instead of walking; faces not good (all full shots) |
 | 2026-12-06 | vivix-motion | bench_walk | 6 | 3 | 40 | 4 | 0 | 22.6 | 14.75 | (my check) walks now; faces 0.43-0.60 in video; Vivix double exposure 9.5-11 s; close shots came out wide |
+| 2026-12-06 | vivix-cleanframe-stopped-before-video | bench_walk | 6 | 3 | 56 | 8 | 0 | - | - | |
+| 2026-12-06 | ltx-local-cleanframe | bench_walk | 6 | 4 | 64 | 9 | 0 | 10.4 | 8.68 | |
+
+`vivix-cleanframe-stopped-before-video` records the picture-stage work only. The run was cancelled before video generation
+when Hakon clarified that credits must not be used without explicit approval; no OpenArt MCP render or paid video call was
+run, and no OpenArt credits were spent. The connected balance was 3,006 before and after. The LTX run was local. A
+seven-frame spot check showed the walk, shoulder tap and hug in
+the intended order, with no visible double exposure; Hakon's 1-5 score is still pending. The Vivix scorecard remains open:
+the current quote is 25 credits per 5-second segment, five planned segments (about 125 credits), with a 400-credit job cap
+including retries. Start it only after explicit approval.

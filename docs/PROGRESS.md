@@ -234,6 +234,20 @@ Plan: `docs/FILM-TAB-PLAN.md`.
   (250 passed, 3 skipped after isolating the WebKit decoder limitation); Python compile, JavaScript syntax and
   `git diff --check` passed. Take timeline editing/export and soundtrack upload paths remain covered. The removed `/cut`
   route returns 404; Film Cut uses `/film/cut` and Takes export uses `/timeline/export`.
+- Phase 9 partial: the LTX-2.3 local scorecard completed on The Tap: 6 beats, 4 first-batch passes, 64 pictures,
+  9 restagings, no stuck beats, 10.4 minutes, and an 8.68-second film. A seven-frame spot check showed the walk,
+  shoulder tap and hug in order with no visible double exposure. Hakon's 1-5 score is pending. Beats 4-6 use repaired
+  full-shot framing because the image references repeatedly rejected the planned medium crops.
+- The Vivix attempt stopped before paid video generation. No OpenArt MCP render or paid video call ran; the OpenArt
+  balance stayed at 3,006 credits. Phase 9 remains
+  open because the user requires explicit approval before credits are spent. Current quote: 25 credits per 5-second
+  segment, five planned segments (about 125 credits), and a 400-credit job cap including retries.
+- Exact next step after approval: keep the existing passing The Tap pictures, switch `bench_walk` to Vivix, set a fresh
+  `film.bench` label/start time, then queue `/api/s/bench_walk/e/the_tap/film/make`; do not run `studio.bench start`,
+  which resets the repaired pictures. Report the `vivix-cleanframe-approved` row in `docs/BENCH.md` and ask Hakon to
+  score both finished films. No Vivix generation has run yet.
+- Final regression for the current plan state: `.venv/bin/python -m pytest tests/ -q` passed, 677 passed and 3 skipped
+  in 136.35 seconds. `git diff --check` passed.
 
 ## main: Beat film, the Film tab (2026-12-05/06)
 Local-first replacement for per-shot generation; the per-shot stages stay as the numbered tabs. Code:
@@ -269,9 +283,9 @@ Local-first replacement for per-shot generation; the per-shot stages stay as the
   end-picture guide, square render for portrait; built, tested on two clips, not yet scored), Wan 2.2, and Vivix W1
   on OpenArt (25 credits per 5 s clip, fitted to the beat, 400-credit budget per job). Video prompts say who looks at
   whom and that everyone keeps moving; clips must keep the actors' faces and be one clean shot (one retry).
-- Scorecard is one film, The Tap (bench_walk). Hakon's scores: Vivix 4, then 3 (froze, faces); the rerun with motion
-  and face fixes walked properly but had a Vivix double exposure; clean-shot and framing checks added after it,
-  not yet run. The Envelope scored 5 with Vivix. Stopped here on 2026-12-06 at Hakon's request.
+- Scorecard is one film, The Tap (bench_walk). Hakon's earlier scores: Vivix 4, then 3 (froze, faces); the rerun with
+  motion and face fixes walked properly but had a Vivix double exposure. Clean-shot and framing checks are now run on
+  LTX locally; the Vivix run is pending explicit credit approval. The Envelope scored 5 with Vivix.
 - Test project: beat_film_test / pink_kitchen (beats cleared 2026-12-06, costumes kept; backup episode.json.bak_beats_*).
 - docs/SCENE-STUDIO-PLAN.md (cloud scene models) was superseded: Hakon chose local models (2026-12-05).
 

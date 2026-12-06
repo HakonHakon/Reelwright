@@ -57,7 +57,7 @@ function beatCard(ctx, sc, b, i) {
     const exp = (b.checks || []).find((c) => c.q === q)?.expect ?? !auto[q];
     const ok = a === exp;
     const wear = q.match(/^Is (.+?) wearing /);
-    const label = auto[q] || (wear ? `Clothes: ${wear[1]}` : q.replace(/\s*Count every person, even partly visible\.$/, ""));
+    const label = auto[q] || (wear ? `Clothes: ${wear[1]}` : q.replace(/\s*Count every person.*$/, ""));
     return `<li class="${ok ? "ok" : "no"}">${ok ? "✓" : "✗"} ${esc(label)}</li>`;
   }).join("") : (b.checks || []).map((c) => `<li>· ${esc(c.q)} <span class="muted">(${c.expect ? "yes" : "no"})</span></li>`).join("");
   const clip = b.clip || {};

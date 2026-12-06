@@ -221,7 +221,8 @@ def default_checks(b: dict, names: dict) -> list[dict]:
     models love eye contact; a reaction aimed at the camera reads as aimed at nobody), and no lettering."""
     n = len(b.get("present") or [])
     who = ", ".join(names.get(c, c) for c in b.get("present") or []) or "nobody"
-    out = [{"q": f"Are exactly {n} people visible in the frame ({who})? Count every person, even partly visible.",
+    out = [{"q": f"Are exactly {n} people visible in the frame ({who})? Count every person in the foreground and "
+                 f"middle ground, even partly visible; ignore only tiny far-away passers-by in the distance.",
             "expect": True, "auto": True}]
     to_camera = any((f.get("looks_at") or "") == "camera" for f in b.get("facts") or [])
     if n and not to_camera and not CAMERA_LOOK.search(b.get("frame_prompt") or ""):
@@ -1383,6 +1384,7 @@ def make_voices(cx: _Ctx):
     if not lines:
         return
     cache = {}
+    free_gpu(cx.s)          # the video model fills the 3090; VoiceStudio ran out of memory mid-line without this
     for b, d in lines:
         cx.job.check()
         try:

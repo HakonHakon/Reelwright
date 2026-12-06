@@ -171,6 +171,13 @@ Local-first replacement for per-shot generation; the per-shot stages stay as the
   mild-feeling checks). Then: mild feelings only rank, side/three-quarter both count as facing left/right, no face
   checks for someone seen from behind, and pose maps (studio/staging.py) go with every beat as the last reference.
 - Storyboard: a comic-book page of all beat pictures (film["storyboard"]) after every picture pass.
+- Video engines (Style & props "Film tab video"): LTX-2.3 (studio/film_video.py: lip-sync from on-screen lines,
+  end-picture guide, square render for portrait; built, tested on two clips, not yet scored), Wan 2.2, and Vivix W1
+  on OpenArt (25 credits per 5 s clip, fitted to the beat, 400-credit budget per job). Video prompts say who looks at
+  whom and that everyone keeps moving; clips must keep the actors' faces and be one clean shot (one retry).
+- Scorecard is one film, The Tap (bench_walk). Hakon's scores: Vivix 4, then 3 (froze, faces); the rerun with motion
+  and face fixes walked properly but had a Vivix double exposure; clean-shot and framing checks added after it,
+  not yet run. The Envelope scored 5 with Vivix. Stopped here on 2026-12-06 at Hakon's request.
 - Test project: beat_film_test / pink_kitchen (beats cleared 2026-12-06, costumes kept; backup episode.json.bak_beats_*).
 - docs/SCENE-STUDIO-PLAN.md (cloud scene models) was superseded: Hakon chose local models (2026-12-05).
 

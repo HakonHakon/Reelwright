@@ -141,6 +141,9 @@ every Z-Image prompt asked for animation twice. Z-Image runs at cfg 1 and ignore
   and Character sheet). Tests: `tests/test_generated_images_remove.py`; checked in a browser on a scratch copy.
 - Needs the same `reelwright` restart as above for the two endpoints; the page controls are live already.
 
+## Next: Film tab consolidation (plan, not started)
+See `docs/FILM-TAB-PLAN.md`: the Film tab becomes the app, the old tabs become its advanced sections or are removed, and the Director gets an action for every control. Includes migration, removal order, phases with done-criteria, and a handover section.
+
 ## main: Beat film, the Film tab (2026-12-05/06)
 Local-first replacement for per-shot generation; the per-shot stages stay as the numbered tabs. Code:
 `studio/beatfilm.py` (pipeline), `studio/film_director.py` (Director control), `studio/static/film.js` (Film tab).

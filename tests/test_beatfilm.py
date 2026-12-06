@@ -93,6 +93,9 @@ def engines(monkeypatch, tmp_path):
         open(dest, "wb").write(b"mp4")
         return dest
     monkeypatch.setattr(beatfilm, "render_clip", render_clip)
+    from studio import film_video
+    monkeypatch.setattr(film_video, "render_clip", lambda s, prompt, first, last, seconds, seed, dest, out_size, voice=None:
+                        render_clip(s, prompt, first, last, seconds, out_size, seed, dest))
     monkeypatch.setattr(beatfilm, "duration_of", lambda p: 2.0)
 
     def frame_at(video, t, dest):

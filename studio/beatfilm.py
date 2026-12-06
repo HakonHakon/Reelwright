@@ -58,6 +58,11 @@ FILM_IMAGE_CHOICES = {
     "local": "This PC: Z-Image for sets, Qwen Image Edit 2511 for beats",
 }
 DEFAULT_FILM_IMAGES = "agnes:agnes-image-2.5-flash"
+FILM_VIDEO_CHOICES = {
+    "ltx": "LTX-2.3 on this PC: natural acting, lips follow the spoken lines, sound (default)",
+    "wan": "Wan 2.2 on this PC: silent, voices laid over the picture",
+}
+DEFAULT_FILM_VIDEO = "ltx"
 
 
 def with_project_images(s: dict, style: dict) -> dict:
@@ -66,7 +71,11 @@ def with_project_images(s: dict, style: dict) -> dict:
     if choice not in FILM_IMAGE_CHOICES:
         choice = DEFAULT_FILM_IMAGES
     engine, _, model = choice.partition(":")
-    return {**s, "film": {**(s.get("film") or {}), "image_engine": engine, "agnes_model": model}}
+    video = (style or {}).get("film_video") or DEFAULT_FILM_VIDEO
+    if video not in FILM_VIDEO_CHOICES:
+        video = DEFAULT_FILM_VIDEO
+    return {**s, "film": {**(s.get("film") or {}), "image_engine": engine, "agnes_model": model,
+                          "video_engine": video}}
 
 
 def image_engine(s: dict) -> str:
@@ -740,6 +749,12 @@ def frame_at(video: str, t: float, dest: str) -> str:
     return dest
 
 
+def has_audio(path: str) -> bool:
+    out = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "a", "-show_entries", "stream=index", "-of",
+                          "csv=p=0", path], capture_output=True, text=True).stdout.strip()
+    return bool(out)
+
+
 def duration_of(path: str) -> float:
     out = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", path],
                          capture_output=True, text=True).stdout.strip()
@@ -1372,7 +1387,31 @@ def make_keyframes(cx: _Ctx, beat_ids=None, force=False):
     _progress(cx, len(todo), len(todo))
 
 
+def on_screen_lines(b: dict) -> list[dict]:
+    """Lines spoken by someone in the picture (their mouth must move); other lines are voice-over."""
+    return [d for d in b.get("dialogue") or [] if d.get("speaker") in (b.get("present") or [])]
+
+
+def _beat_voice(cx: _Ctx, b: dict) -> str | None:
+    """The beat's on-screen lines joined into one track (0.3 s apart) for LTX to act to, or None."""
+    files = [cx.abs(d["audio"]) for d in on_screen_lines(b) if d.get("audio") and os.path.exists(cx.abs(d["audio"]))]
+    if not files:
+        return None
+    if len(files) == 1:
+        return files[0]
+    dest = os.path.join(cx.dir, "voices", f"{b['id']}_lines.wav")
+    os.makedirs(os.path.dirname(dest), exist_ok=True)
+    ins = sum((["-i", f] for f in files), [])
+    graph = "".join(f"[{k}:a]apad=pad_dur=0.3[a{k}];" for k in range(len(files))) + \
+        "".join(f"[a{k}]" for k in range(len(files))) + f"concat=n={len(files)}:v=0:a=1[a]"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", *ins, "-filter_complex", graph, "-map", "[a]", dest], check=True)
+    return dest
+
+
 def make_clips(cx: _Ctx, beat_ids=None, force=False):
+    engine = cfg(cx.s).get("video_engine") or DEFAULT_FILM_VIDEO
+    if engine == "ltx":
+        make_voices(cx)          # the spoken lines drive the mouths, so they exist before the video
     jobs_ = []
     for sc in cx.film["scenes"]:
         by = {b["id"]: b for b in sc["beats"]}
@@ -1394,10 +1433,22 @@ def make_clips(cx: _Ctx, beat_ids=None, force=False):
         cx.say(f"[{n}/{len(jobs_)}] {b['id']}: {'moving to ' + cp['to'] if cp['to'] else 'holding'} "
                f"for {cp['seconds']:.1f}s - {b['motion'][:80]}")
         dest = os.path.join(cx.dir, sc["id"], f"{b['id']}_clip_{cx.seed}.mp4")
-        render_clip(cx.s, clip_prompt(b, cx.style), cx.abs(first), cx.abs(last) if last else None, cp["seconds"],
-                    cx.size["video"], cx.seed + n, dest)
-        b["clip"] = {"file": store.rel(dest), "mode": cp["mode"], "to": cp["to"], "seconds": cp["seconds"],
-                     "from": _clip_key(b, nb), "trim": None, "checks": []}
+        seconds, voice = cp["seconds"], None
+        if engine == "ltx":
+            from . import film_video
+            voice = _beat_voice(cx, b)
+            if voice:                               # the clip lasts as long as the line, plus a breath
+                seconds = max(seconds, round(duration_of(voice) + 0.5, 2))
+            film_video.render_clip(cx.s, film_video.prompt_for(b, cx.names, _look(cx.style),
+                                                               [d["speaker"] for d in on_screen_lines(b)]),
+                                   cx.abs(first), cx.abs(last) if last else None, seconds, cx.seed + n, dest,
+                                   cx.size["video"], voice=voice)
+        else:
+            render_clip(cx.s, clip_prompt(b, cx.style), cx.abs(first), cx.abs(last) if last else None, seconds,
+                        cx.size["video"], cx.seed + n, dest)
+        b["clip"] = {"file": store.rel(dest), "mode": cp["mode"], "to": cp["to"], "seconds": seconds,
+                     "from": _clip_key(b, nb), "trim": None, "checks": [], "engine": engine,
+                     "lipsync": bool(voice)}
         cx.save()
     # Check the movement against the beats (one GPU swap for all clips).
     if jobs_:
@@ -1512,12 +1563,17 @@ def cut(cx: _Ctx, music: bool = True):
     for i, sg in enumerate(segs):
         inputs += ["-i", cx.abs(sg["file"])]
         trim = f"trim=start={sg['start']:.4f}" + (f":end={sg['end']:.3f}" if sg["end"] else "")
+        atrim = f"atrim=start={sg['start']:.4f}" + (f":end={sg['end']:.3f}" if sg["end"] else "")
         chains.append(f"[{i}:v]{trim},setpts=PTS-STARTPTS,fps={FPS_OUT},scale={w}:{h},setsar=1[v{i}]")
-    graph = ";".join(chains) + ";" + "".join(f"[v{i}]" for i in range(len(segs))) + \
-        f"concat=n={len(segs)}:v=1:a=0,format=yuv420p[v]"
+        # each clip's own sound (LTX: the lip-synced line or room silence); a silent Wan clip gets silence
+        src = f"[{i}:a]" if has_audio(cx.abs(sg["file"])) else \
+            f"anullsrc=r=48000:cl=stereo,atrim=0:{(sg['end'] or duration_of(cx.abs(sg['file']))):.3f}[n{i}];[n{i}]"
+        chains.append(f"{src}{atrim},asetpts=PTS-STARTPTS,aresample=48000,aformat=channel_layouts=stereo[s{i}]")
+    graph = ";".join(chains) + ";" + "".join(f"[v{i}][s{i}]" for i in range(len(segs))) + \
+        f"concat=n={len(segs)}:v=1:a=1[vv][a];[vv]format=yuv420p[v]"
     silent = os.path.join(out_dir, f"picture_{cx.seed}.mp4")
-    subprocess.run(["ffmpeg", "-v", "error", "-y", *inputs, "-filter_complex", graph, "-map", "[v]",
-                    "-c:v", "libx264", "-crf", "18", silent], check=True)
+    subprocess.run(["ffmpeg", "-v", "error", "-y", *inputs, "-filter_complex", graph, "-map", "[v]", "-map", "[a]",
+                    "-c:v", "libx264", "-crf", "18", "-c:a", "aac", "-b:a", "192k", silent], check=True)
     total = duration_of(silent)
     # Beat start times on the cut, for dialogue placement.
     starts, t = {}, 0.0
@@ -1526,14 +1582,17 @@ def cut(cx: _Ctx, music: bool = True):
         t += ((sg["end"] or duration_of(cx.abs(sg["file"]))) - sg["start"])
     audio = []
     for _, _, b in beats(cx.film):
+        baked = (b.get("clip") or {}).get("lipsync")
         for d in b.get("dialogue") or []:
+            if baked and d in on_screen_lines(b):
+                continue                            # already in the clip's own sound, in sync with the mouth
             if d.get("audio") and b["id"] in starts:
                 audio.append((cx.abs(d["audio"]), starts[b["id"]] + 0.2))
     score_file = (cx.film.get("music") or {}).get("file")
     if music and not score_file:
         score_file = make_music(cx, total)
     final = os.path.join(out_dir, f"film_{cx.seed}.mp4")
-    mix_in, mix = ["-i", silent], []
+    mix_in, mix = ["-i", silent], ["[0:a]volume=1.0[a0]"]
     k = 1
     if score_file:
         mix_in += ["-i", cx.abs(score_file)]
@@ -1545,8 +1604,8 @@ def cut(cx: _Ctx, music: bool = True):
         mix.append(f"[{k}:a]adelay={int(at * 1000)}|{int(at * 1000)}[a{k}]")
         k += 1
     if mix:
-        graph = ";".join(mix) + ";" + "".join(f"[a{i}]" for i in range(1, k)) + \
-            f"amix=inputs={k - 1}:normalize=0,atrim=0:{total:.3f}[a]"
+        graph = ";".join(mix) + ";" + "".join(f"[a{i}]" for i in range(0, k)) + \
+            f"amix=inputs={k}:normalize=0,atrim=0:{total:.3f}[a]"
         subprocess.run(["ffmpeg", "-v", "error", "-y", *mix_in, "-filter_complex", graph, "-map", "0:v", "-map",
                         "[a]", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", final], check=True)
     else:

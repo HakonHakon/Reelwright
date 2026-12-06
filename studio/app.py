@@ -1013,6 +1013,8 @@ def series_get(sid: str):
 def style_put(sid: str, body: dict = Body(...)):
     if "film_images" in body and body["film_images"] not in beatfilm.FILM_IMAGE_CHOICES:
         raise HTTPException(400, "Unknown picture model for the Film tab")
+    if "film_video" in body and body["film_video"] not in beatfilm.FILM_VIDEO_CHOICES:
+        raise HTTPException(400, "Unknown video model for the Film tab")
     try:
         providers.validate_model(body.get("default_engine") or store.get_style(sid)["default_engine"])
     except ValueError as exc:
@@ -1916,7 +1918,8 @@ def _film_submitter(sid, eid):
 
 
 def _is_film_action(a: dict) -> bool:
-    return a.get("type") in film_director.ACTIONS or (a.get("type") == "edit_style" and a.get("field") == "film_images")
+    return a.get("type") in film_director.ACTIONS or (a.get("type") == "edit_style"
+                                                     and a.get("field") in ("film_images", "film_video"))
 
 
 def _director_take_control(sid: str, eid: str, turn: dict) -> dict:

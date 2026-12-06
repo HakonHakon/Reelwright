@@ -178,7 +178,8 @@ def system_prompt(autopilot: bool = False) -> str:
         "(everything still missing, then the cut), plan_film (value the story, or empty for the saved brief: new "
         "beats from scratch; costumes kept), stop_film (stops the running film job).\n"
         "  Picture model: edit_style field film_images (agnes:agnes-image-2.5-flash, agnes:agnes-image-2.1-flash, "
-        "agnes:agnes-image-2.0-flash, local). Nothing here costs credits.\n"
+        "agnes:agnes-image-2.0-flash, local); video model: edit_style field film_video (ltx = natural acting and "
+        "lip-sync to the spoken lines, wan = silent). Nothing here costs credits.\n"
         "  Staging rules: to look at someone you must face them; someone facing the camera cannot see a person "
         "behind them, they turn round; a reaction close-up after such a turn is a reverse shot.\n"
         "- Keep hard moments non-graphic (shadows, sound, reactions).\n"
@@ -521,11 +522,12 @@ def check(sid: str, eid: str, action: dict) -> str:
         if not entity:
             raise Invalid(f"unknown {el_kind} {el_id}")
         return f"{'Lock' if kind == 'lock_element' else 'Unlock'} {entity.get('name') or el_id}"
-    if kind == "edit_style" and field == "film_images":
+    if kind == "edit_style" and field in ("film_images", "film_video"):
         from . import beatfilm
-        if value.strip() not in beatfilm.FILM_IMAGE_CHOICES:
-            raise Invalid("film_images is one of " + ", ".join(beatfilm.FILM_IMAGE_CHOICES))
-        return f"Draw the Film tab's pictures with {beatfilm.FILM_IMAGE_CHOICES[value.strip()]}"
+        choices = beatfilm.FILM_IMAGE_CHOICES if field == "film_images" else beatfilm.FILM_VIDEO_CHOICES
+        if value.strip() not in choices:
+            raise Invalid(f"{field} is one of " + ", ".join(choices))
+        return f"Make the Film tab's {'pictures' if field == 'film_images' else 'video'} with {choices[value.strip()]}"
     if kind == "edit_style":
         if field not in STYLE_FIELDS:
             raise Invalid(f"the project style has no editable field {field!r} (use {', '.join(STYLE_FIELDS)})")
@@ -682,8 +684,8 @@ def apply(sid: str, eid: str, proposal_id: str, submit_replan=None, submit_film=
             result.update(film_director.apply(sid, eid, kind, target, field, value, submit_film=submit_film))
         except film_director.Invalid as exc:
             raise Invalid(str(exc)) from None
-    elif kind == "edit_style" and field == "film_images":
-        store.save_style(sid, {**store.get_style(sid), "film_images": value.strip()})
+    elif kind == "edit_style" and field in ("film_images", "film_video"):
+        store.save_style(sid, {**store.get_style(sid), field: value.strip()})
     elif kind == "edit_shot":
         b = store.bible(sid)
 

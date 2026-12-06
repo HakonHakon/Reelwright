@@ -366,8 +366,22 @@ async function viewEpisode(view, sid, eid, tab, filmSection = "story") {
   paintDirector($("#director-panel"), ctx);
   if (!movieDirectorPage) document.body.classList.add("has-stepper");  // phones: the stage stepper takes the bottom bar
   const el = $("#tab");
+  // Keep the Takes editor available for existing episodes; other legacy tabs land on the read-only converter view.
+  const legacyEpisode = !movieDirectorPage && tab !== "takes" && e.shots?.length && !e.film?.scenes?.length;
   const fn = { film: tabFilm, story: tabStory, shots: tabShots, frames: tabFrames, animatic: tabAnimatic, takes: tabTakes, cut: tabCut }[tab] || tabStory;
-  if (!movieDirectorPage) await fn(el, ctx);
+  if (legacyEpisode) {
+    const rows = e.shots.map((shot, i) => {
+      const candidates = shot.frame?.candidates || [], frame = candidates[shot.frame?.selected] || (shot.first_frame ? { file: shot.first_frame } : null);
+      const takes = shot.takes?.items || [], take = takes[shot.takes?.selected] || null;
+      return `<article class="card"><h3>${i + 1}. ${esc(shot.action || shot.id)}</h3><p class="muted small">${esc(shot.id)} · ${fmtSec(shot.duration_s || 0)} · ${esc(shot.framing || "")}</p><div class="row">${frame?.file ? `<img class="film-costume-thumb" src="${media(frame.file)}" alt="Selected first frame">` : `<span class="muted">No selected picture</span>`}${take?.file ? `<video class="film-video" controls playsinline preload="metadata" src="${media(take.file)}"></video>` : `<span class="muted">No selected take</span>`}</div></article>`;
+    }).join("");
+    el.innerHTML = `<section class="card"><h2>Legacy episode · read-only</h2><p>This episode still uses the per-shot format. Convert it to Film to edit it here. A backup is written before conversion, and the original episode data stays attached for rollback.</p><button class="primary" id="convert-film">Convert to Film</button><p class="muted small">${e.shots.length} shots will become beats. Selected pictures and takes will be kept.</p></section><div class="film-scene-list">${rows}</div>`;
+    $("#convert-film").onclick = async () => {
+      if (!(await ask(`Back up and convert ${e.title} to Film? The original episode data will remain available.`, "Convert to Film", true))) return;
+      try { await POST(`${ctx.base}/convert_film`, {}); location.hash = `#/s/${sid}/e/${eid}/film`; }
+      catch (error) { toast(String(error.message || error), true); }
+    };
+  } else if (!movieDirectorPage) await fn(el, ctx);
   else {
     Director.moviePoll = setInterval(async () => {
       if (!location.hash.includes(`/e/${encodeURIComponent(eid)}/director`)) { clearInterval(Director.moviePoll); Director.moviePoll = null; return; }

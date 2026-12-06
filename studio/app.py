@@ -21,7 +21,7 @@ from fastapi.responses import FileResponse, HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
 from PIL import Image, ImageOps
 
-from . import beatfilm, character_library, film_cut, film_director, shot_craft
+from . import beatfilm, character_library, film_cut, film_director, migrate_film, shot_craft
 from . import comfy as comfy_mod
 from . import movie_director
 from . import agnes, assistant, beats, director, elements, blocking, expressions, motion_library, chatgpt_plan, claude_bridge, cloud, dialogue, elevenlabs, higgsfield, jobs, llm, media, planner, prompts, store, providers, timeline, voices, openart, openart_mcp, openart_images
@@ -4173,6 +4173,16 @@ FILM_BEAT_FIELDS = {"text": str, "frame_prompt": str, "motion": str, "framing": 
                     "cut": bool, "present": list, "new_in_frame": list, "checks": list, "dialogue": list,
                     "facts": list, "start_from": str, "engine": str}
 FILM_SCENE_FIELDS = {"title": str, "location": str, "blocking": str, "cast": list, "positions": list}
+
+
+@app.post("/api/s/{sid}/e/{eid}/convert_film")
+def convert_episode_to_film(sid: str, eid: str):
+    _film_episode(sid, eid)
+    _film_busy(sid, eid)
+    try:
+        return migrate_film.migrate(sid, eid)
+    except migrate_film.MigrationError as exc:
+        raise HTTPException(409, str(exc)) from exc
 
 
 @app.post("/api/s/{sid}/e/{eid}/film_edit")

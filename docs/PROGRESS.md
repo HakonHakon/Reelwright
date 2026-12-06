@@ -204,7 +204,21 @@ Plan: `docs/FILM-TAB-PLAN.md`.
 - Phase 6 checks: Film Director suite 15 passed, including parity; JS syntax and Python compile checks passed. The
   Take editor remains in the existing episode view and its files/routes were not changed. Browser inventory remains
   unavailable in this session.
-- Next: Phase 7, backed-up per-episode conversion and read-only legacy view.
+- Phase 7 complete: added an on-request converter and read-only legacy preview with a Convert to Film action. Each
+  conversion creates `episode.json.bak_film_<HHMM>` before writing, retains the complete old episode under `legacy`
+  (and keeps the original shot data live for the Take editor), then maps each shot to a beat with the selected picture,
+  selected take, dialogue, framing, duration and cast. Existing selected take durations are measured from their media
+  files so short/partial legacy takes do not overrun the new timeline.
+- Converted and re-cut two existing episodes: Pink Kitchen (4 beats, 23.17 s) and The Silent Standoff (14 beats, 13
+  saved takes, 20.79 s). Both have timestamped pre-conversion backups and preserved legacy data. The first
+  Silent Standoff render exposed stale duration metadata on two partial takes; the converter now probes actual media
+  duration, the episode received a second recovery backup, and the re-cut passed the exact frame-count check.
+- Phase 7 checks: converter/API/backup tests and Director suite 16 passed; Python and JS syntax checks passed; both
+  exported MP4s exist and probe as playable video with audio. Browser inventory remains unavailable. The Take editor
+  continues to read the preserved original `shots` data. The explicit Takes route remains editable for legacy
+  episodes to preserve the user's existing Take editor; other unconverted legacy views land on the read-only
+  conversion screen. The existing Take timeline browser regression passed. Next: Phase 8, remove legacy navigation and only dead code,
+  keeping the Take editor and its routes working.
 
 ## main: Beat film, the Film tab (2026-12-05/06)
 Local-first replacement for per-shot generation; the per-shot stages stay as the numbered tabs. Code:

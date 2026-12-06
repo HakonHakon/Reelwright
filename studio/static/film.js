@@ -135,9 +135,7 @@ async function tabFilm(el, ctx) {
       <div class="row small"><a href="${media(f.storyboard)}" download>storyboard.jpg</a><span class="muted">Made again whenever pictures change.</span></div>` : `<p class="muted">The storyboard appears here when the beats have pictures.</p>`}
       ${f.animatic?.file ? `<h2>Animatic · ${fmtSec(f.animatic.seconds || 0)}</h2><video class="film-video" playsinline preload="metadata" controls src="${media(f.animatic.file)}"></video><a href="${media(f.animatic.file)}" download>animatic.mp4</a>` : `<p class="muted">Build a cheap preview from the approved stills, beat durations, and any existing voice or music.</p>`}
       <div class="row"><button id="film-animatic" data-director-action="make_animatic" ${busy || !n.beats ? "disabled" : ""}>Make stills animatic</button></div></section>` : ""}
-    ${section === "cut" ? (out.file ? `<section class="final-film"><h2>Film · ${fmtSec(out.seconds || 0)}</h2>
-      <video class="film-video" playsinline preload="metadata" controls src="${media(out.file)}"></video>
-      <div class="row"><a href="${media(out.file)}" download>film.mp4</a><button id="film-cut" ${busy || !n.clipsDone ? "disabled" : ""}>Rebuild cut</button></div></section>` : `<section class="card"><h2>Cut</h2><p class="muted">The finished cut will appear here after video is made.</p><button id="film-cut" ${busy || !n.clipsDone ? "disabled" : ""}>Cut film</button></section>`) : ""}
+    ${section === "cut" ? `<section class="card film-cut-panel"><h2>Cut</h2><p class="muted small">Arrange beat clips, set in/out points and gaps, place dialogue, music and titles, then export.</p><div id="film-cut-editor">Loading Film cut…</div></section>` : ""}
     ${section === "cast" ? `<section class="film-scene-list"><h2>Cast & sets</h2>${f.scenes?.length ? f.scenes.map((sc) => `<article class="card film-cast-scene"><h3>${esc(sc.title)}</h3><div class="scene-set">${sc.plate?.selected ? `<img src="${media(sc.plate.selected)}" data-zoom="${media(sc.plate.selected)}" alt="Empty set">` : `<div class="film-set-empty">No set picture yet</div>`}<div><p class="small"><b>Set:</b> ${esc(sc.location)}</p><p class="small"><b>Blocking:</b> ${esc(sc.blocking || "")}</p><p class="small">${(sc.cast || []).map((c) => `<b>${esc(ctx.chars[c.id]?.name || c.id)}</b> wears ${esc(c.wardrobe)}`).join(" · ") || "No cast listed."}</p></div></div></article>`).join("") : `<p class="muted">Plan the story to see its cast and sets.</p>`}</section>` : ""}
     ${section === "video" ? `<section class="film-video-list"><h2>Video</h2>${f.scenes?.flatMap((sc) => sc.beats.map((b, i) => {
       const clip = b.clip || {}, history = clip.history || (clip.file ? [{ ...clip, history: undefined }] : []);
@@ -205,6 +203,7 @@ async function tabFilm(el, ctx) {
   if ($("#film-clips")) $("#film-clips").onclick = () => job("clips");
   if ($("#film-cut")) $("#film-cut").onclick = () => job("cut");
   if ($("#film-animatic")) $("#film-animatic").onclick = () => job("animatic");
+  if (section === "cut") mountFilmCutEditor($("#film-cut-editor"), ctx).catch(error => toast(String(error.message || error), true));
   el.onchange = async (e) => {
     const t = e.target;
     if (t.matches("[data-engine]")) {

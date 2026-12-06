@@ -510,11 +510,19 @@ def prepare_music(job, cfg, music, frames, fps, out, guide=False, name='music'):
                   '-i', store.abs_media(music['file']), '-vn', '-ar', '48000', '-ac', '2', str(trimmed)])
     loop = ['-stream_loop', '-1'] if music['loop'] else []
     volume = 1 if guide else 0 if music['muted'] else music['volume']
+    if not guide and music.get('duck') and music.get('duck_intervals') and volume:
+        expression = f'{volume:.5f}'
+        ducked = max(0.02, volume * 0.22)
+        for lo, hi in reversed(music['duck_intervals']):
+            expression = f'if(between(t,{float(lo):.3f},{float(hi):.3f}),{ducked:.5f},{expression})'
+        volume_filter = f"volume='{expression}':eval=frame"
+    else:
+        volume_filter = f'volume={volume}'
     delay = round(music['start_frame'] / fps * 48000)
     fi, fo = music.get('fade_in', 0), music.get('fade_out', 0)
     fades = (f',afade=t=in:st=0:d={fi / fps:.6f}' if fi else '') + (f',afade=t=out:st={(music["frames"] - fo) / fps:.6f}:d={fo / fps:.6f}' if fo else '')
     run(job, [cfg['ffmpeg'], '-y', '-v', 'error', *loop, '-i', str(trimmed), '-af',
-              f'atrim=duration={music["frames"]/fps},asetpts=N/SR/TB{fades},volume={volume},'
+              f'atrim=duration={music["frames"]/fps},asetpts=N/SR/TB{fades},{volume_filter},'
               f'adelay={delay}S:all=1,apad,atrim=end_sample={round(frames/fps*48000)}',
               '-ar', '48000', '-ac', '2', '-c:a', 'pcm_s16le', str(destination)])
     return destination

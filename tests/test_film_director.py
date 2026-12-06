@@ -1,6 +1,8 @@
 """The Director's full control of the beat film: every action, auto-apply, pictures it is shown."""
 import os
 import io
+import json
+import subprocess
 
 import pytest
 from fastapi.testclient import TestClient
@@ -121,6 +123,35 @@ def test_clip_history_trim_and_animatic_are_available_to_director(film):
     started = []
     do(sid, eid, "make_animatic", submit=lambda step, **p: started.append((step, p)) or "job")
     assert started == [("animatic", {})]
+
+
+def test_director_can_edit_cut_place_dialogue_title_and_start_score(film):
+    from studio import film_cut
+    sid, eid = film
+    path = os.path.join(store.ep_dir(sid, eid), "film", "director_cut.mp4")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "color=c=blue:s=160x90:r=24:d=2",
+                    "-an", "-c:v", "libx264", "-pix_fmt", "yuv420p", path], check=True)
+    rel = store.rel(path)
+    def add_clip(ep):
+        b = ep["film"]["scenes"][0]["beats"][0]
+        b["clip"] = {"file": rel, "seconds": 2, "engine": "wan", "history": [{"file": rel, "seconds": 2}],
+                     "selected": rel}
+        b["dialogue"] = [{"speaker": "maryam", "line": "Hello there."}]
+    store.update_episode(sid, eid, add_clip)
+    base = film_cut.current(store.get_episode(sid, eid)["film"])
+    edited = json.loads(json.dumps(base))
+    edited["segments"][0]["out"] = 1.5
+    do(sid, eid, "edit_cut", "film", "cut", json.dumps(edited))
+    do(sid, eid, "place_line", "SC1_B1", "0", "0.7")
+    do(sid, eid, "set_music_volume", "film", "duck", "false")
+    do(sid, eid, "add_title", "film", value=json.dumps({"text": "Hello"}))
+    started = []
+    do(sid, eid, "make_music", "film", value="soft piano", submit=lambda step, **p: started.append((step, p)) or "job")
+    cut = store.get_episode(sid, eid)["film"]["cut"]
+    assert cut["segments"][0]["out"] == 1.5
+    assert cut["dialogue"][0]["start"] == 0.7 and cut["music"]["duck"] is False
+    assert cut["titles"][0]["text"] == "Hello" and started == [("music", {})]
 
 
 def test_director_can_pick_an_earlier_picture_or_character_library_photo(film):

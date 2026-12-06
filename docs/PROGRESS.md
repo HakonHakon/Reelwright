@@ -179,7 +179,18 @@ Plan: `docs/FILM-TAB-PLAN.md`.
   `reelwright` was restarted; Video and Storyboard rendered at 1440px and 390px with no errors or overflow. Made
   The Tap's stills animatic at `series/bench_walk/episodes/the_tap/film/out/animatic_79443.mp4` (10s, no paid or
   generative calls) and verified browser playback at both widths (`readyState=4`, duration 10s).
-- Next: Phase 4, editable Cut timeline on `film.cut`, music controls, titles, and MP4/SRT/EDL export.
+- Phase 4 complete: the Cut section now uses a Film-specific editor adapter in `static/timeline.js`, backed by
+  `film.cut`. It persists beat clip order, source in/out points, gaps, dialogue timing, music selection/mood/volume/
+  ducking, and titles. Saving a changed cut keeps the previous render marked as an earlier revision. The editor can
+  upload a soundtrack, generate a local ACE-Step score on request, and render through the existing timeline FFmpeg
+  pipeline. Exports include MP4, SRT, and EDL; titles use the existing Pillow renderer, and dialogue timing feeds both
+  SRT and voice placement. Director actions now cover `edit_cut`, `place_line`, `set_music`, `set_music_volume`,
+  `add_title`, `make_music`, and `cut_film`.
+- Phase 4 checks: full suite 682 passed, 3 skipped. Focused cut/Director suite 16 passed after the final output-size
+  adjustment; JS syntax and Python compile checks passed. The Tap's six existing clips rendered to a 14.54s cut with
+  its existing score, no model or paid calls. Browser playback reached `readyState=4`; MP4/SRT/EDL download links
+  loaded at 1440px and 390px with no errors or overflow. `reelwright` was restarted after an idle-job check.
+- Next: Phase 5, full Cast & sets editing (set picture, costumes, library actors, identity locks and positions).
 
 ## main: Beat film, the Film tab (2026-12-05/06)
 Local-first replacement for per-shot generation; the per-shot stages stay as the numbered tabs. Code:

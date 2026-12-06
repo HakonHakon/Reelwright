@@ -21,7 +21,7 @@ from fastapi.responses import FileResponse, HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
 from PIL import Image, ImageOps
 
-from . import beatfilm, character_library, film_director, shot_craft
+from . import beatfilm, character_library, film_cut, film_director, shot_craft
 from . import comfy as comfy_mod
 from . import movie_director
 from . import agnes, assistant, beats, director, elements, blocking, expressions, motion_library, chatgpt_plan, claude_bridge, cloud, dialogue, elevenlabs, higgsfield, jobs, llm, media, planner, prompts, store, providers, timeline, voices, openart, openart_mcp, openart_images
@@ -3966,13 +3966,67 @@ def film_step(sid: str, eid: str, step: str, body: dict = Body(default={})):
     return _film_start(sid, eid, step, body)
 
 
+@app.get("/api/s/{sid}/e/{eid}/film/cut")
+def get_film_cut(sid: str, eid: str):
+    episode = _film_episode(sid, eid)
+    return film_cut.view(episode, settings_mod.for_episode(_s(), episode))
+
+
+@app.put("/api/s/{sid}/e/{eid}/film/cut")
+def save_film_cut(sid: str, eid: str, body: dict = Body(...)):
+    _film_episode(sid, eid)
+    _film_busy(sid, eid)
+    episode = _film_episode(sid, eid)
+    try:
+        saved = film_cut.validate(episode, body, settings_mod.for_episode(_s(), episode))
+    except (ValueError, TypeError, media.MediaError) as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+    def apply(ep):
+        f = beatfilm.normalize(ep.get("film"))
+        f["cut"] = saved
+        f["music"] = {**(f.get("music") or {}), "tags": saved["music"]["tags"]}
+        ep["film"] = f
+    store.update_episode(sid, eid, apply)
+    return film_cut.view(store.get_episode(sid, eid), settings_mod.for_episode(_s(), episode))
+
+
+@app.post("/api/s/{sid}/e/{eid}/film/music/upload")
+async def upload_film_music(sid: str, eid: str, file: UploadFile = File(...)):
+    _film_episode(sid, eid)
+    _film_busy(sid, eid)
+    path = await _save_upload(file, os.path.join(store.ep_dir(sid, eid), "film", "music"))
+    try:
+        info = media.probe(_s()["ffprobe"], path)
+        if not info["has_audio"] or not math.isfinite(info["duration"]) or info["duration"] <= 0:
+            raise ValueError("Upload a playable audio file")
+    except (ValueError, media.MediaError) as exc:
+        os.unlink(path)
+        raise HTTPException(400, "Upload a playable audio file") from exc
+    rel = store.rel(path)
+    def apply(ep):
+        f = beatfilm.normalize(ep.get("film"))
+        library = f.setdefault("music_library", [])
+        if rel not in library:
+            library.append(rel)
+        music = film_cut.current(f)
+        music["music"]["file"] = rel
+        f["cut"] = music
+        f["music"] = {**(f.get("music") or {}), "file": rel}
+        ep["film"] = f
+    store.update_episode(sid, eid, apply)
+    return {"file": rel, "duration": info["duration"],
+            "cut": film_cut.view(store.get_episode(sid, eid), settings_mod.for_episode(_s(), _film_episode(sid, eid)))["cut"]}
+
+
 def _film_start(sid: str, eid: str, step: str, body: dict, chain: bool = False):
     """Queue a film job. chain=True queues it behind whatever film job is queued (the Director's follow-ups)."""
     ep = _film_episode(sid, eid)
     steps = {"plan": (beatfilm.job_plan, "Plan beats"), "make": (beatfilm.job_make, "Make film"),
              "plates": (beatfilm.job_plates, "Draw sets"), "keyframes": (beatfilm.job_keyframes, "Draw keyframes"),
-             "clips": (beatfilm.job_clips, "Make video"), "cut": (beatfilm.job_cut, "Cut film"),
-             "animatic": (beatfilm.job_animatic, "Make stills animatic")}
+             "clips": (beatfilm.job_clips, "Make video"), "cut": (film_cut.job_render, "Render Film cut"),
+             "animatic": (beatfilm.job_animatic, "Make stills animatic"),
+             "music": (film_cut.job_music, "Generate film score")}
     if step not in steps:
         _404("film step")
     if not chain:
@@ -3988,8 +4042,6 @@ def _film_start(sid: str, eid: str, step: str, body: dict, chain: bool = False):
         params.update(beat_ids=_film_ids(body), force=bool(body.get("force")))
     elif step == "plates":
         params["scene_id"] = str(body.get("scene_id") or "") or None
-    elif step == "cut":
-        params["music"] = body.get("music", True) is not False
     if step not in ("plan", "make") and not (ep.get("film") or {}).get("scenes"):
         raise HTTPException(400, "Plan the beats first")
     out = _submit("film", f"{title} {eid}", fn, **params)

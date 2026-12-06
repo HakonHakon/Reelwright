@@ -9,19 +9,21 @@ import json
 import math
 import os
 import re
+import uuid
 
-from . import beatfilm, store
+from . import beatfilm, film_cut, settings, store
 
 ACTIONS = ["edit_beat", "add_beat", "delete_beat", "move_beat", "pick_picture", "use_picture", "approve_picture",
            "set_beat_engine", "redraw_beat", "remake_beat_video",
            "pick_clip", "trim_clip", "make_animatic",
+           "edit_cut", "place_line", "set_music", "set_music_volume", "add_title", "make_music",
            "edit_scene", "redraw_set", "redress", "edit_film", "cut_film", "make_film", "plan_film", "stop_film"]
 BEAT_FIELDS = ["text", "frame_prompt", "motion", "duration", "framing", "checks", "facts", "cut", "present",
                "new_in_frame", "start_from", "dialogue", "engine"]
 SCENE_FIELDS = ["title", "location", "blocking", "positions"]       # plus "wardrobe:<character id>"
 FILM_FIELDS = ["brief", "music"]
 JOB_ACTIONS = {"redraw_beat", "remake_beat_video", "redraw_set", "redress", "cut_film", "make_film", "plan_film",
-               "stop_film", "make_animatic"}
+               "stop_film", "make_animatic", "make_music"}
 
 
 class Invalid(ValueError):
@@ -300,6 +302,59 @@ def check(sid: str, eid: str, kind: str, target: str, field: str, value: str) ->
         return f"Trim beat {target}'s clip to {trim:.2f} seconds"
     if kind == "make_animatic":
         return "Make a stills animatic from the approved beat pictures"
+    if kind == "edit_cut":
+        try:
+            proposed = json.loads(value)
+            film_cut.validate(e, proposed, settings.for_episode(settings.load(), e))
+        except (ValueError, TypeError, KeyError) as exc:
+            raise Invalid(f"cut edit must be a valid cut JSON object: {exc}") from exc
+        return "Apply the proposed Film cut segments, timings, music, dialogue and titles"
+    if kind == "place_line":
+        _, _, b = _beat(film, target)
+        try:
+            index = int(field)
+            start = float(value)
+        except (TypeError, ValueError):
+            raise Invalid("place_line field is a dialogue line number and value is its start time in seconds") from None
+        if index < 0 or index >= len(b.get("dialogue") or []) or not math.isfinite(start) or start < 0:
+            raise Invalid("place_line needs a known dialogue line and a non-negative start time")
+        return f"Place {target} dialogue line {index + 1} at {start:.2f} seconds"
+    if kind == "set_music":
+        file = "" if value.strip().lower() in ("none", "clear") else value.strip()
+        proposed = film_cut.current(film)
+        proposed["music"]["file"] = file or None
+        try:
+            film_cut.validate(e, proposed, settings.for_episode(settings.load(), e))
+        except (ValueError, TypeError, KeyError) as exc:
+            raise Invalid(str(exc)) from exc
+        return f"Set the Film cut music to {file or 'none'}"
+    if kind == "set_music_volume":
+        if field == "duck":
+            if value.strip().lower() not in ("true", "false", "on", "off"):
+                raise Invalid("music duck must be true or false")
+        elif field == "volume":
+            try:
+                volume = float(value)
+            except (TypeError, ValueError):
+                raise Invalid("music volume must be between 0 and 2") from None
+            if not math.isfinite(volume) or not 0 <= volume <= 2:
+                raise Invalid("music volume must be between 0 and 2")
+        else:
+            raise Invalid("set_music_volume field is volume or duck")
+        return f"Set Film cut music {field} to {value}"
+    if kind == "add_title":
+        try:
+            title = json.loads(value)
+            if not isinstance(title, dict) or not str(title.get("text") or "").strip():
+                raise ValueError("include title text")
+            _duration = float(title.get("duration", 2))
+            if not math.isfinite(_duration) or _duration <= 0:
+                raise ValueError("title duration must be positive")
+        except (ValueError, TypeError) as exc:
+            raise Invalid(f"add_title value must be title JSON: {exc}") from exc
+        return f"Add the title {str(title['text'])[:80]!r} to the Film cut"
+    if kind == "make_music":
+        return "Generate a local Film cut score" + (f" with mood {value.strip()[:80]!r}" if value.strip() else "")
     if kind == "edit_scene":
         sc = _scene(film, target)
         if field.startswith("wardrobe:"):
@@ -355,6 +410,18 @@ def apply(sid: str, eid: str, kind: str, target: str, field: str, value: str, su
             fn(film)
             ep["film"] = beatfilm.normalize(film)
         store.update_episode(sid, eid, wrap)
+
+    def save_cut(fn):
+        def update(film):
+            old = film_cut.current(film)
+            proposed = film_cut.current(film)
+            fn(proposed)
+            proposed["revision"] = old["revision"]
+            episode = store.get_episode(sid, eid)
+            film["cut"] = film_cut.validate({**episode, "film": film}, proposed,
+                                            settings.for_episode(settings.load(), episode))
+            film["music"] = {**(film.get("music") or {}), "tags": film["cut"]["music"]["tags"]}
+        edit(update)
 
     if kind == "edit_beat":
         new = beat_value(field, value, chars)
@@ -449,6 +516,45 @@ def apply(sid: str, eid: str, kind: str, target: str, field: str, value: str, su
     elif kind == "make_animatic":
         need_jobs()
         result["job"] = submit_film("animatic")
+    elif kind == "edit_cut":
+        proposed = json.loads(value)
+        def replace_cut(film):
+            episode = store.get_episode(sid, eid)
+            film["cut"] = film_cut.validate({**episode, "film": film}, proposed,
+                                            settings.for_episode(settings.load(), episode))
+        edit(replace_cut)
+    elif kind == "place_line":
+        index, start = int(field), round(float(value), 3)
+        def place(cut):
+            line = next((d for d in cut["dialogue"] if d["beat"] == target and d["index"] == index), None)
+            if not line:
+                raise Invalid("that dialogue line is not on the Film cut")
+            line["start"] = start
+        save_cut(place)
+    elif kind == "set_music":
+        file = "" if value.strip().lower() in ("none", "clear") else value.strip()
+        save_cut(lambda cut: cut["music"].__setitem__("file", file or None))
+        def sync_music(film):
+            if file:
+                film["music"] = {**(film.get("music") or {}), "file": file}
+        edit(sync_music)
+    elif kind == "set_music_volume":
+        value_ = (value.strip().lower() in ("true", "on")) if field == "duck" else round(float(value), 3)
+        save_cut(lambda cut: cut["music"].__setitem__(field, value_))
+    elif kind == "add_title":
+        title = json.loads(value)
+        title.setdefault("id", "film_title_" + uuid.uuid4().hex[:10])
+        title.setdefault("start", 0)
+        title.setdefault("duration", 2)
+        title.setdefault("x", .5); title.setdefault("y", .85); title.setdefault("size", .06)
+        title.setdefault("color", "#ffffff"); title.setdefault("box", True)
+        save_cut(lambda cut: cut["titles"].append(title))
+    elif kind == "make_music":
+        if value.strip():
+            edit(lambda film: film.__setitem__("music", {**(film.get("music") or {}), "tags": value.strip()[:300]}))
+        save_cut(lambda cut: cut["music"].__setitem__("tags", value.strip()[:300]) if value.strip() else None)
+        need_jobs()
+        result["job"] = submit_film("music")
     elif kind == "edit_scene":
         def scene(film):
             sc = _scene(film, target)
@@ -563,9 +669,12 @@ def context(e: dict, sid: str | None = None) -> dict | None:
                                for c in character_library.list_entries() if c.get("refs")]
         except Exception:
             pass
+    cut = film_cut.current(film)
     return {"brief": film["brief"][:3000], "music": film.get("music", {}).get("tags", ""),
             "picture_library": library_photos,
             "dressed": {cid: c.get("wardrobe") for cid, c in (film.get("costumes") or {}).items()},
+            "cut": {"revision": cut["revision"], "segments": cut["segments"], "dialogue": cut["dialogue"],
+                    "music": cut["music"], "titles": cut["titles"]},
             "status": "no beats yet: use plan_film" if not scenes else "",
             "output": film.get("output", {}).get("file"), "scenes": scenes}
 

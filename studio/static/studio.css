@@ -1569,6 +1569,22 @@ body.movie-director-mode .dir-compose textarea { max-height: 220px; }
 .film-cast-scene h3, .film-video-beat h3 { margin: 0 0 8px; }
 .film-video-beat .beat-clip { display: block; width: 100%; max-height: 60vh; background: #000; border-radius: var(--r); }
 .film-video-beat select, .film-video-beat input { max-width: 100%; }
+.film-cut-panel h3 { margin: 24px 0 8px; }
+.film-cut-track { display: grid; gap: 8px; }
+.film-cut-segment { margin: 0; display: grid; gap: 8px; }
+.film-cut-segment label, .film-cut-music label, .film-cut-title label, .film-cut-line label { display: grid; gap: 4px; font-size: .85rem; }
+.film-cut-segment select, .film-cut-segment input, .film-cut-music input, .film-cut-music select, .film-cut-title input, .film-cut-line input { min-width: 0; max-width: 100%; }
+.film-cut-times { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.film-cut-dialogue, .film-cut-titles { display: grid; gap: 6px; }
+.film-cut-line, .film-cut-title { justify-content: stretch; align-items: end; gap: 10px; flex-wrap: wrap; }
+.film-cut-line > span, .film-cut-title label:first-child { flex: 1 1 220px; }
+.film-cut-music { display: grid; gap: 10px; }
+.film-cut-exports { margin-top: 20px; }
+.film-cut-exports video { margin-bottom: 8px; }
+@media(max-width: 600px) {
+  .film-cut-times { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .film-cut-line > span { flex-basis: 100%; }
+}
 .film-set-empty { width: 120px; min-height: 120px; border: 1px dashed var(--rule-2); border-radius: 8px; display: grid; place-items: center; color: var(--faint); font-size: 12px; }
 .film-brief textarea { width: 100%; }
 .film-steps { flex-wrap: wrap; gap: 8px; margin: 12px 0; }

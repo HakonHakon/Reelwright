@@ -389,10 +389,26 @@ def style_checks(style: dict) -> list[dict]:
     return []
 
 
+FRAMING_Q = {
+    "medium": "Is the shot framed from about the waist up (a medium shot), not a full-body or wide shot?",
+    "medium close-up": "Is the shot framed from about the chest up (a medium close-up), with faces large in the frame?",
+    "close-up": "Is it a close-up, one face filling most of the frame?",
+}
+CLEAN_Q = ("Is this one clean frame of a single shot: no double exposure, no two pictures blended or overlaid, no "
+           "ghosted or see-through figures, no cut to another angle?")
+
+
+def framing_checks(b: dict) -> list[dict]:
+    """Closer shots must really be closer: the planner asked for medium close-ups and got full shots, and the video
+    model then 'zoomed' between them with a double exposure."""
+    q = FRAMING_Q.get(b.get("framing") or "")
+    return [{"q": q, "expect": True, "auto": True}] if q and b.get("present") else []
+
+
 def all_checks(b: dict, names: dict, sc: dict | None = None) -> list[dict]:
     return ([{**c, "soft": True} for c in b.get("checks") or [] if (c.get("q") or "").strip()]
             + fact_checks(b, sc or {}, names)
-            + wardrobe_checks(b, sc or {}, names) + default_checks(b, names))
+            + wardrobe_checks(b, sc or {}, names) + framing_checks(b) + default_checks(b, names))
 
 
 # ── planning ───────────────────────────────────────────────────────────
@@ -1488,9 +1504,12 @@ def make_clips(cx: _Ctx, beat_ids=None, force=False):
             got = _render_beat_clip(cx, engine, sc, b, nb, cp, first, last, dest, n + 97 * attempt, spent, budget, price)
             spent = got["spent"]
             faces = _clip_faces(cx, dest, b, nb)
-            if faces["ok"] or attempt:
+            clean = _clip_clean(cx, dest)
+            if (faces["ok"] and clean["ok"]) or attempt:
                 break
-            cx.say(f"   {b['id']}: a face drifts from the actor in the video ({faces['worst']}); making it again")
+            why = faces["worst"] and f"a face drifts from the actor in the video ({faces['worst']})"
+            why = why or f"the video blends two pictures or cuts at {clean['at']}s"
+            cx.say(f"   {b['id']}: {why}; making it again")
         seconds, voice = got["seconds"], got["voice"]
         b["clip"] = {"file": store.rel(dest), "mode": cp["mode"], "to": cp["to"], "seconds": seconds,
                      "from": _clip_key(b, nb), "trim": None, "checks": [], "engine": engine,
@@ -1531,6 +1550,19 @@ def _render_beat_clip(cx: _Ctx, engine: str, sc, b, nb, cp, first, last, dest, n
     return {"seconds": seconds, "voice": voice, "spent": spent}
 
 
+def _clip_clean(cx: _Ctx, path: str) -> dict:
+    """One clean shot all the way through? Vivix once laid a ghostly close-up over a medium shot for 1.5 s."""
+    try:
+        d = duration_of(path) or 2.0
+        times = [round(d * f, 2) for f in (0.25, 0.5, 0.75)]
+        imgs = [frame_at(path, t, path.replace(".mp4", f"_clean{t:.2f}.jpg")) for t in times]
+        ans = check_many(cx.s, [(img, [{"q": CLEAN_Q, "expect": True}]) for img in imgs])
+    except Exception:
+        return {"ok": True, "at": None}
+    bad = [t for t, a in zip(times, ans) if a and a[0] is False]
+    return {"ok": not bad, "at": bad[0] if bad else None}
+
+
 def _clip_faces(cx: _Ctx, path: str, b: dict, nb: dict | None) -> dict:
     """Do the faces in the video still look like the actors? Two frames (30% and 70%); a face found below
     LIKENESS_MIN fails. Faces not found (turned away, too small) do not count against it."""
@@ -1561,8 +1593,8 @@ def _check_clips(cx: _Ctx, items):
         if clip["mode"] == "hold":
             checks = all_checks(b, cx.names, sc)
             times = [round(t, 2) for t in _frange(0.5, dur - 0.05, 0.4)]
-        else:   # moving between two approved pictures: only sanity in the middle (no text)
-            checks = default_checks(nb or b, cx.names)[-1:]
+        else:   # moving between two approved pictures: sanity in the middle (one clean shot, no text)
+            checks = [{"q": CLEAN_Q, "expect": True, "auto": True}] + default_checks(nb or b, cx.names)[-1:]
             times = [round(dur * f, 2) for f in (0.35, 0.65)]
         samples = []
         cx.job.check()

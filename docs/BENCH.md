@@ -17,3 +17,4 @@ Made by `python -m studio.bench`. First try = beats whose first batch of picture
 | 2026-12-06 | vivix | bench_dialogue | 6 | 5 | 28 | 1 | 0 | 40.3 | 17.38 | 5: good enough |
 | 2026-12-06 | vivix | bench_walk | 7 | 6 | 32 | 1 | 0 | 60.7 | 22.62 | 4: eye contact must improve |
 | 2026-12-06 | vivix-gaze | bench_walk | 7 | 3 | 48 | 5 | 0 | 25.9 | 23.32 | 3: she freezes ~6 s instead of walking; faces not good (all full shots) |
+| 2026-12-06 | vivix-motion | bench_walk | 6 | 3 | 40 | 4 | 0 | 22.6 | 14.75 | (my check) walks now; faces 0.43-0.60 in video; Vivix double exposure 9.5-11 s; close shots came out wide |

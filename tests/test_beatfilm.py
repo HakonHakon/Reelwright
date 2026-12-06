@@ -460,6 +460,7 @@ def test_a_clip_whose_face_drifts_is_made_once_more(project, engines, monkeypatc
     beatfilm.job_keyframes(Job(), sid, eid)
     verdicts = iter([{"ok": False, "sims": {"maryam": 0.2}, "worst": "Maryam 0.20"}] + [{"ok": True, "sims": {}, "worst": ""}] * 9)
     monkeypatch.setattr(beatfilm, "_clip_faces", lambda cx, path, b, nb: next(verdicts))
+    monkeypatch.setattr(beatfilm, "_clip_clean", lambda cx, path: {"ok": True, "at": None})
     job = Job()
     beatfilm.job_clips(job, sid, eid)
     assert len(calls["clips"]) == 4                                   # three clips, the first one twice

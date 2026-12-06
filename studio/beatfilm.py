@@ -242,6 +242,17 @@ FEELINGS = {   # feeling words -> what the face must visibly show (the vision mo
 }
 
 
+# Strong feelings are story points and must show; mild ones (calm, curious, attentive, pleased...) only rank pictures:
+# the baseline stopped The Envelope on "her face reads neutral, not curious" in a picture that told the story fine.
+STRONG_FEELINGS = ("shock", "shocked", "stunned", "astonished", "horrified", "disbelief", "crying", "tears", "sad",
+                   "grief", "angry", "furious", "scared", "afraid", "terrified", "laughing", "overjoyed", "ecstatic")
+
+
+def feeling_is_strong(feeling: str) -> bool:
+    f = (feeling or "").lower()
+    return any(re.search(rf"\b{w}\b", f) for w in STRONG_FEELINGS)
+
+
 def _visible_feeling(feeling: str) -> str:
     f = (feeling or "").lower()
     for words, face in FEELINGS.items():
@@ -259,8 +270,8 @@ FACING_TEXT = {
 FACING_Q = {   # which way a body faces, as the viewer sees the picture
     "camera": "Is {name} facing the camera, so we see the front of {name}'s body and face?",
     "away": "Has {name} turned away from the camera, so we see {name}'s back (or the back of the head)?",
-    "left": "Is {name} turned to face the LEFT side of the picture, so we see {name} from the side?",
-    "right": "Is {name} turned to face the RIGHT side of the picture, so we see {name} from the side?",
+    "left": "Is {name} turned toward the LEFT side of the picture (side view or three-quarter view)?",
+    "right": "Is {name} turned toward the RIGHT side of the picture (side view or three-quarter view)?",
 }
 
 
@@ -302,8 +313,9 @@ def fact_checks(b: dict, sc: dict, names: dict) -> list[dict]:
                                  f"picture (where {tname} is), away from the camera?", "expect": True, "auto": True})
         elif target == "camera":
             out.append({"q": f"Is {name} looking straight into the camera?", "expect": True, "auto": True})
-        if (f.get("feeling") or "").strip():
-            out.append({"q": f"Does {name}'s face look {_visible_feeling(f['feeling'])}?", "expect": True, "auto": True})
+        if (f.get("feeling") or "").strip() and facing != "away":      # a face seen from behind shows nothing
+            out.append({"q": f"Does {name}'s face look {_visible_feeling(f['feeling'])}?", "expect": True, "auto": True,
+                        "soft": not feeling_is_strong(f["feeling"])})
         if (f.get("where") or "").strip() and b.get("framing", "wide") in ("wide", "full", "medium"):
             out.append({"q": f"Is {name} {f['where'].strip().rstrip('.')}?", "expect": True, "auto": True})
     return out
@@ -531,10 +543,13 @@ def gen_plate(s, prompt, seed, size, n, dest_dir, stem):
 def gen_edit(s, prompt, images, seed, size, n, dest_dir, stem):
     if image_engine(s) == "agnes":
         try:
-            return _agnes_images(s, prompt, list(images)[:3], size, n, dest_dir, stem)
+            return _agnes_images(s, prompt, list(images)[:4], size, n, dest_dir, stem)
         except Exception:
             pass
     c = _comfy(s)
+    images = list(images)
+    if len(images) > 3:            # Qwen takes three: keep image 1, the first reference and the pose map (last)
+        images = images[:2] + images[-1:]
     names = [c.upload(p, f"film_{os.path.basename(os.path.dirname(p))}_{os.path.basename(p)}") for p in images[:3]]
     wf = workflows.qwen2511_image(s, prompt, seed, size[0], size[1], batch=n, ref_images=names, prefix=f"film/{stem}")
     return _save(c, c.run(wf), "images", dest_dir, stem)
@@ -930,6 +945,26 @@ class BeatStuck(RuntimeError):
     """A beat that the Director could not get right: production stops there until someone fixes it."""
 
 
+POSE_NOTE = ("The people stand exactly in the poses of the stick figures in the LAST image (an OpenPose map: each "
+             "coloured figure is one person, at that place and size; a figure without face points is seen from "
+             "BEHIND, back to the camera). Do not draw the stick figures.")
+
+
+def _pose_map(cx: _Ctx, sc: dict, b: dict) -> str | None:
+    """The beat's staging as a stick-figure map (studio/staging.py), or None when staging is off or nobody is in it.
+    Measured: on the beat that stopped every baseline Pink Kitchen run (she turns round to face him), the pose map
+    made all 8 pictures (Agnes and Qwen) show her turned round; without it none did."""
+    if not cfg(cx.s).get("staging", True) or not b.get("present"):
+        return None
+    from . import staging
+    dest = os.path.join(cx.dir, sc["id"], f"{b['id']}_pose.png")
+    try:
+        return staging.pose_map(b, sc, cx.size["image"], dest, cx.names)
+    except Exception as exc:
+        cx.say(f"   (no pose map: {exc})")
+        return None
+
+
 def _draw_rounds(cx: _Ctx, sc: dict, i: int, kf: dict, checks: list[dict]):
     """Up to `rounds` tries: a fresh draw, then repairs of the closest picture."""
     b = sc["beats"][i]
@@ -939,6 +974,10 @@ def _draw_rounds(cx: _Ctx, sc: dict, i: int, kf: dict, checks: list[dict]):
     if not images:
         raise ValueError(f"{b['id']}: no picture to start from (the scene has no plate)")
     conf = cfg(cx.s)
+    pose = _pose_map(cx, sc, b)
+    if pose:
+        images = images + [pose]
+        prompt += " " + POSE_NOTE
     kf["prompt"] = prompt
     for rnd in range(int(conf["rounds"])):
         cx.job.check()
@@ -947,9 +986,9 @@ def _draw_rounds(cx: _Ctx, sc: dict, i: int, kf: dict, checks: list[dict]):
         if rnd and best:
             # Repair the closest picture instead of drawing new ones: fixing one or two things in an otherwise
             # right picture succeeds far more often than a fresh draw getting everything right at once.
-            fix = repair_prompt(checks, best)
+            fix = repair_prompt(checks, best) + (" " + POSE_NOTE if pose else "")
             cx.say(f"{b['id']}: repairing the closest picture (try {rnd + 1}) - {fix[:160]}")
-            paths = gen_edit(cx.s, fix, [cx.abs(best["file"])] + images[1:2], cx.seed + 101 * (i + 1) + 7 * rnd,
+            paths = gen_edit(cx.s, fix, [cx.abs(best["file"])] + images[1:2] + ([pose] if pose else []), cx.seed + 101 * (i + 1) + 7 * rnd,
                              cx.size["image"], conf["candidates"], os.path.join(cx.dir, sc["id"]), tag)
         else:
             cx.say(f"{b['id']}: drawing {conf['candidates']} pictures (try {rnd + 1}) - {b['text'][:80]}")

@@ -166,6 +166,11 @@ Local-first replacement for per-shot generation; the per-shot stages stay as the
 - While a film job runs, Director changes are held ("waiting"), the job is stopped, and when it has stopped the
   changes are applied, the Director's own jobs start, and otherwise production resumes (Make film, or planning).
   Jobs gained an on_finish hook (studio/jobs.py) for this.
+- Scorecard: `python -m studio.bench start|report <label>` makes three fixed films (bench_entrance, bench_dialogue,
+  bench_walk) and appends to docs/BENCH.md. Baseline 2026-12-06: all three stopped early (staging and over-strict
+  mild-feeling checks). Then: mild feelings only rank, side/three-quarter both count as facing left/right, no face
+  checks for someone seen from behind, and pose maps (studio/staging.py) go with every beat as the last reference.
+- Storyboard: a comic-book page of all beat pictures (film["storyboard"]) after every picture pass.
 - Test project: beat_film_test / pink_kitchen (beats cleared 2026-12-06, costumes kept; backup episode.json.bak_beats_*).
 - docs/SCENE-STUDIO-PLAN.md (cloud scene models) was superseded: Hakon chose local models (2026-12-05).
 

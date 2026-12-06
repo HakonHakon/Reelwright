@@ -123,7 +123,9 @@ def test_keyframes_chain_edits_and_check_every_picture(project, engines):
     # (a new shot that leaves him out) = the empty set + her costume, so he cannot carry over into it.
     costumes = {c["id"]: store.abs_media(c["costume"]) for c in film["scenes"][0]["cast"]}
     assert [c["stem"].split("_r")[0] for c in calls["edit"][:2]] == ["costume_maryam", "costume_hakon"]
-    imgs = [c["images"] for c in calls["edit"][2:]]
+    edits = calls["edit"][2:]
+    assert all(c["images"][-1].endswith("_pose.png") and "OpenPose" in c["prompt"] for c in edits)   # staging map last
+    imgs = [c["images"][:-1] for c in edits]
     plate = store.abs_media(film["scenes"][0]["plate"]["selected"])
     assert imgs[0] == [plate, costumes["maryam"]]
     assert imgs[1] == [store.abs_media(beats[0]["keyframe"]["selected"]), costumes["hakon"]]

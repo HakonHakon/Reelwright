@@ -329,9 +329,9 @@ async function openMovieDirectorForShot(ctx, shotId, asset) {
   });
 }
 
-async function viewEpisode(view, sid, eid, tab) {
+async function viewEpisode(view, sid, eid, tab, filmSection = "story") {
   const [d, e] = await Promise.all([getSeries(sid), GET(`/api/s/${sid}/e/${eid}`)]);
-  const ctx = { sid, eid, d, e, base: `/api/s/${sid}/e/${eid}`, chars: d.bible.characters, locs: d.bible.locations };
+  const ctx = { sid, eid, d, e, base: `/api/s/${sid}/e/${eid}`, chars: d.bible.characters, locs: d.bible.locations, filmSection };
   const movieDirectorPage = d.series.production_type === "movie" && tab === "director";
   document.body.classList.toggle("movie-director-mode", movieDirectorPage);
   Director.open = movieDirectorPage;

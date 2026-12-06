@@ -554,7 +554,7 @@ async function route() {
       if (parts[2] === "c") return await viewCharacter(view, sid, parts[3]);
       if (parts[2] === "l") return await viewLocation(view, sid, parts[3]);
       if (parts[2] === "style") return await viewStyle(view, sid);
-      if (parts[2] === "e") return await viewEpisode(view, sid, parts[3], parts[4] || "film");
+      if (parts[2] === "e") return await viewEpisode(view, sid, parts[3], parts[4] || "film", parts[5] || "story");
     }
     crumbs([["Not found", null]]);
     view.innerHTML = `<div class="empty"><b>Page not found</b><a href="#/">Back to projects</a></div>`;

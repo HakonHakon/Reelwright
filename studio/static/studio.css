@@ -1561,6 +1561,13 @@ body.movie-director-mode .dir-compose textarea { max-height: 220px; }
 }
 
 /* Film tab (beat film) */
+.film-sections { display: flex; gap: 6px; overflow-x: auto; margin: 0 0 16px; padding: 4px 2px 9px; border-bottom: 1px solid var(--rule-2); }
+.film-sections a { flex: none; display: block; padding: 9px 13px; border-radius: 999px; color: var(--muted); text-decoration: none; font-weight: 650; }
+.film-sections a.on { background: var(--ink); color: var(--paper); }
+.film-sections a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.film-cast-scene, .film-video-beat { margin: 10px 0; }
+.film-cast-scene h3, .film-video-beat h3 { margin: 0 0 8px; }
+.film-set-empty { width: 120px; min-height: 120px; border: 1px dashed var(--rule-2); border-radius: 8px; display: grid; place-items: center; color: var(--faint); font-size: 12px; }
 .film-brief textarea { width: 100%; }
 .film-steps { flex-wrap: wrap; gap: 8px; margin: 12px 0; }
 .film-scene { margin-top: 18px; }

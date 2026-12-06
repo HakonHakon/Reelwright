@@ -60,7 +60,6 @@ function beatCard(ctx, sc, b, i) {
     const label = auto[q] || (wear ? `Clothes: ${wear[1]}` : q.replace(/\s*Count every person.*$/, ""));
     return `<li class="${ok ? "ok" : "no"}">${ok ? "✓" : "✗"} ${esc(label)}</li>`;
   }).join("") : (b.checks || []).map((c) => `<li>· ${esc(c.q)} <span class="muted">(${c.expect ? "yes" : "no"})</span></li>`).join("");
-  const clip = b.clip || {};
   const nextSame = sc.beats[i + 1] && !sc.beats[i + 1].cut;
   const move = nextSame ? `moves to beat ${i + 2} in ${(b.duration || 2).toFixed(1)}s` : (b.duration >= 0.4 ? `holds ${b.duration.toFixed(1)}s` : "no clip (the next beat cuts)");
   return `<article class="beat card" data-beat="${esc(b.id)}">
@@ -72,8 +71,6 @@ function beatCard(ctx, sc, b, i) {
       <div class="beat-info">
         <ul class="beat-checks">${checks}${Object.entries(sel?.likeness || {}).map(([id, v]) => `<li class="${v >= 0.3 ? "ok" : "no"}">${v >= 0.3 ? "✓" : "✗"} Face: ${esc(ctx.chars[id]?.name || id)} (${v.toFixed(2)})</li>`).join("")}</ul>
         <div class="small muted">Video: ${esc(move)}${b.motion ? ` · ${esc(b.motion)}` : ""}</div>
-        ${clip.file ? `<video class="beat-clip" src="${media(clip.file)}" controls playsinline preload="metadata" muted loop></video>
-          <div class="small muted">${clip.trim ? `trimmed at ${clip.trim}s (the picture drifted from the beat)` : ""}${clip.status === "check" ? " ⚠ mid-move frames failed a check" : ""}</div>` : ""}
         ${(b.director_notes || []).slice(-2).map((n) => `<div class="small director-note"><b>Director:</b> ${esc(n.diagnosis)}${n.give_up && n.question ? ` <b>${esc(n.question)}</b>` : ""}${n.changed ? ` <span class="muted">Restaged ${n.changed.start_from === "set" ? "from the empty set" : "from the previous picture"}.</span>` : ""}</div>`).join("")}
         ${(b.dialogue || []).map((d) => `<div class="small">🗨 <b>${esc(ctx.chars[d.speaker]?.name || d.speaker)}</b>: ${esc(d.line)}</div>`).join("")}
       </div>
@@ -97,10 +94,13 @@ function beatCard(ctx, sc, b, i) {
 
 async function tabFilm(el, ctx) {
   const f = ctx.e.film || { scenes: [] }, n = filmCounts(f), base = ctx.base;
+  const sections = [["story", "Story"], ["cast", "Cast & sets"], ["beats", "Beats"], ["storyboard", "Storyboard"], ["video", "Video"], ["cut", "Cut"]];
+  const section = sections.some(([key]) => key === ctx.filmSection) ? ctx.filmSection : "story";
   const busy = (await GET("/api/jobs")).some((j) => j.kind === "film" && ["queued", "running"].includes(j.status) && j.params?.eid === ctx.eid && j.params?.sid === ctx.sid);
   const out = f.output || {};
   el.innerHTML = `
-    <section class="card film-brief">
+    <nav class="film-sections" aria-label="Film sections">${sections.map(([key, label]) => `<a href="#/s/${encodeURIComponent(ctx.sid)}/e/${encodeURIComponent(ctx.eid)}/film/${key}" class="${key === section ? "on" : ""}" ${key === section ? 'aria-current="page"' : ""}>${label}</a>`).join("")}</nav>
+    ${section === "story" ? `<section class="card film-brief">
       <h2>What happens</h2>
       <p class="muted small">Write the film in a few sentences: who, where, what they do, how they react. The planner splits it into beats: moments
         you could photograph. Every beat gets a picture that must pass yes/no checks ("is she looking at him?") before any video is made,
@@ -111,28 +111,29 @@ async function tabFilm(el, ctx) {
         <span class="muted small grow">${busy ? "Working… progress is in Activity." : "Make film runs everything: plan, pictures, checks, video, music and the cut."}</span></div>
       <label class="row small" style="margin-top:8px"><input type="checkbox" id="film-control" ${f.director_control !== false ? "checked" : ""}>
         The Director has full control: it applies its own changes and starts the jobs itself (ask it in the Director panel, any language).</label>
-    </section>
-    ${f.storyboard ? `<section class="film-storyboard"><h2>Storyboard</h2>
+    </section>` : ""}
+    ${section === "storyboard" ? (f.storyboard ? `<section class="film-storyboard"><h2>Storyboard</h2>
       <img src="${media(f.storyboard)}" data-zoom="${media(f.storyboard)}" alt="Storyboard: every beat's picture in order">
-      <div class="row small"><a href="${media(f.storyboard)}" download>storyboard.jpg</a><span class="muted">Made again whenever pictures change.</span></div></section>` : ""}
-    ${out.file ? `<section class="final-film"><h2>Film · ${fmtSec(out.seconds || 0)}</h2>
+      <div class="row small"><a href="${media(f.storyboard)}" download>storyboard.jpg</a><span class="muted">Made again whenever pictures change.</span></div></section>` : `<section class="card"><h2>Storyboard</h2><p class="muted">The storyboard appears here when the beats have pictures.</p></section>`) : ""}
+    ${section === "cut" ? (out.file ? `<section class="final-film"><h2>Film · ${fmtSec(out.seconds || 0)}</h2>
       <video class="film-video" playsinline preload="metadata" controls src="${media(out.file)}"></video>
-      <div class="row"><a href="${media(out.file)}" download>film.mp4</a></div></section>` : ""}
+      <div class="row"><a href="${media(out.file)}" download>film.mp4</a><button id="film-cut" ${busy || !n.clipsDone ? "disabled" : ""}>Rebuild cut</button></div></section>` : `<section class="card"><h2>Cut</h2><p class="muted">The finished cut will appear here after video is made.</p><button id="film-cut" ${busy || !n.clipsDone ? "disabled" : ""}>Cut film</button></section>`) : ""}
+    ${section === "cast" ? `<section class="film-scene-list"><h2>Cast & sets</h2>${f.scenes?.length ? f.scenes.map((sc) => `<article class="card film-cast-scene"><h3>${esc(sc.title)}</h3><div class="scene-set">${sc.plate?.selected ? `<img src="${media(sc.plate.selected)}" data-zoom="${media(sc.plate.selected)}" alt="Empty set">` : `<div class="film-set-empty">No set picture yet</div>`}<div><p class="small"><b>Set:</b> ${esc(sc.location)}</p><p class="small"><b>Blocking:</b> ${esc(sc.blocking || "")}</p><p class="small">${(sc.cast || []).map((c) => `<b>${esc(ctx.chars[c.id]?.name || c.id)}</b> wears ${esc(c.wardrobe)}`).join(" · ") || "No cast listed."}</p></div></div></article>`).join("") : `<p class="muted">Plan the story to see its cast and sets.</p>`}</section>` : ""}
+    ${section === "video" ? `<section class="film-video-list"><h2>Video</h2>${f.scenes?.flatMap((sc) => sc.beats.map((b, i) => `<article class="card film-video-beat"><h3>${esc(sc.title)} · Beat ${i + 1}</h3>${b.clip?.file ? `<video class="beat-clip" src="${media(b.clip.file)}" controls playsinline preload="metadata"></video><p class="small muted">${b.clip.trim ? `Trimmed at ${b.clip.trim}s · ` : ""}${esc(b.clip.engine || "")}</p>` : `<p class="muted">No clip yet.</p>`}</article>`)).join("") || `<p class="muted">Plan the story to see its beats.</p>`}<button id="film-clips" ${busy || !n.beats ? "disabled" : ""}>Make video</button></section>` : ""}
     ${(f.scenes || []).some((sc) => sc.beats.some((b) => b.keyframe?.status === "stuck")) && !busy ? `<div class="notice row" role="status"><span class="grow">The film stopped at a beat that could not pass its checks. The Director has explained why and suggests how to go on.</span><button id="film-ask">Open the Director</button></div>` : ""}
-    ${f.scenes?.length ? `<div class="card row film-steps">
+    ${section === "beats" && f.scenes?.length ? `<div class="card row film-steps">
       <span class="chip ${n.passed === n.beats ? "good" : "accent"}">pictures ${n.passed}/${n.beats} passed</span>
       ${n.failing ? `<span class="chip bad">${n.failing} failing</span>` : ""}
       <span class="chip ${n.clipsDone === n.clips ? "good" : ""}">video ${n.clipsDone}/${n.clips}</span>
       <span class="grow"></span>
       <button id="film-kf" ${busy ? "disabled" : ""}>Draw pictures</button>
-      <button id="film-clips" ${busy || !n.beats ? "disabled" : ""}>Make video</button>
-      <button id="film-cut" ${busy || !n.clipsDone ? "disabled" : ""}>Cut film</button></div>` : ""}
-    ${(f.scenes || []).map((sc) => `<section class="film-scene" data-scene="${esc(sc.id)}">
+      </div>` : ""}
+    ${section === "beats" ? (f.scenes || []).map((sc) => `<section class="film-scene" data-scene="${esc(sc.id)}">
       <h2>${esc(sc.title)}</h2>
       <div class="scene-set">${sc.plate?.selected ? `<img src="${media(sc.plate.selected)}" data-zoom="${media(sc.plate.selected)}" alt="Empty set">` : ""}
         <div><p class="small"><b>Set:</b> ${esc(sc.location)}</p><p class="small"><b>Blocking:</b> ${esc(sc.blocking || "")}</p>
-        <p class="small">${(sc.cast || []).map((c) => `<b>${esc(ctx.chars[c.id]?.name || c.id)}</b> wears ${esc(c.wardrobe)}`).join(" · ")}</p></div></div>
-      <div class="beats">${sc.beats.map((b, i) => beatCard(ctx, sc, b, i)).join("")}</div></section>`).join("")}`;
+        </div></div>
+      <div class="beats">${sc.beats.map((b, i) => beatCard(ctx, sc, b, i)).join("")}</div></section>`).join("") : ""}`;
 
   const job = async (step, body = {}) => {
     try { await POST(`${base}/film/${step}`, body); toast("Started. Progress is in Activity."); pollJobs(); route(); }
@@ -140,25 +141,23 @@ async function tabFilm(el, ctx) {
   };
   const saveBrief = () => POST(`${base}/film_edit`, { brief: $("#film-brief").value });
   $("#film-ask")?.addEventListener("click", () => { if (!Director.open) $("#director-toggle")?.click(); });
-  $("#film-control").onchange = async (ev) => {
+  if ($("#film-control")) $("#film-control").onchange = async (ev) => {
     await POST(`${base}/film_edit`, { director_control: ev.target.checked });
     toast(ev.target.checked ? "The Director now applies its changes itself." : "The Director's changes wait for your Apply.");
   };
-  $("#film-plan").onclick = async () => {
+  if ($("#film-plan")) $("#film-plan").onclick = async () => {
     if (f.scenes?.length && !(await ask("Re-plan the beats? Pictures and video made so far are replaced.", "Re-plan", true))) return;
     await saveBrief(); job("plan", { brief: $("#film-brief").value });
   };
-  $("#film-make").onclick = async () => {
+  if ($("#film-make")) $("#film-make").onclick = async () => {
     const brief = $("#film-brief").value.trim();
     const changed = brief !== (f.brief || "").trim();
     if (!brief) return toast("Write what happens first", true);
     job("make", changed || !f.scenes?.length ? { brief } : {});
   };
-  if ($("#film-kf")) {
-    $("#film-kf").onclick = () => job("keyframes");
-    $("#film-clips").onclick = () => job("clips");
-    $("#film-cut").onclick = () => job("cut");
-  }
+  if ($("#film-kf")) $("#film-kf").onclick = () => job("keyframes");
+  if ($("#film-clips")) $("#film-clips").onclick = () => job("clips");
+  if ($("#film-cut")) $("#film-cut").onclick = () => job("cut");
   el.onclick = async (e) => {
     const t = e.target;
     if (t.dataset.zoom) return zoom(t.dataset.zoom);

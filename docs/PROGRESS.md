@@ -141,8 +141,18 @@ every Z-Image prompt asked for animation twice. Z-Image runs at cfg 1 and ignore
   and Character sheet). Tests: `tests/test_generated_images_remove.py`; checked in a browser on a scratch copy.
 - Needs the same `reelwright` restart as above for the two endpoints; the page controls are live already.
 
-## Next: Film tab consolidation (plan, not started)
-See `docs/FILM-TAB-PLAN.md`: the Film tab becomes the app, the old tabs become its advanced sections or are removed, and the Director gets an action for every control. Includes migration, removal order, phases with done-criteria, and a handover section.
+## Film tab consolidation (2026-12-06)
+Plan: `docs/FILM-TAB-PLAN.md`.
+- Phase 0 complete: annotated tag `pre-film-consolidation` at `cd804bf`; `studio_data` backed up to
+  `/home/hakon/RealAI/backups/studio_data-pre-film-consolidation-20261206` (58G, 48,103 files). An rsync dry run
+  found no differences.
+- Phase 1 complete: Film now has Story, Cast & sets, Beats, Storyboard, Video and Cut sections, all reading the
+  episode's `film` data. Current beat picture editing is in Beats; storyboard and video/cut views have their own
+  sections. Old episode tabs remain during this add-first phase.
+- Browser check on The Tap: all six sections rendered at 1440px and 390px, with no browser errors or horizontal
+  overflow. `.venv/bin/python -m pytest tests/ -q`: 670 passed, 3 skipped.
+- Next: Phase 2, beat picture history, manual upload, approve-as-is, per-beat engine and pose map view. Continue to
+  ask before any paid run; update this log after each phase.
 
 ## main: Beat film, the Film tab (2026-12-05/06)
 Local-first replacement for per-shot generation; the per-shot stages stay as the numbered tabs. Code:

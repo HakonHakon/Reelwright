@@ -458,8 +458,14 @@ Rules:
   is false ("The woman turns her head to the LEFT and looks at the man in the doorway... keep everything else the
   same"), or a full description of the new framing when cut is true. Name screen directions, gaze targets, emotions
   as visible facts (eyes wide, mouth open), hands and props. Never ask for text on screen.
-- `motion`: what physically happens in the video that STARTS at this beat (until the next beat, or during the hold).
-  One clear action, static camera unless a move matters.
+- `motion`: what physically happens in the video that STARTS at this beat (until the next beat, or during the hold),
+  for EVERY person in the picture, not only the one the beat is about: "Maryam keeps walking toward the camera,
+  talking on her phone; Hakon runs up behind her". Anyone the story has walking keeps walking until a beat stops
+  them (a person left out of the motion freezes on screen). When someone walks but stays the same size and place
+  from one picture to the next, the camera moves with them: say so ("the camera tracks back with her").
+- SHOTS: faces must read. At least a third of the beats are "medium" or closer, and every moment of recognition,
+  eye contact, reaction or speech is a "medium close-up" or "close-up". Use wide/full shots for entrances, walks and
+  where people stand in the room, not for the whole film.
 - `duration`: seconds of that video. Beats followed by a cut=false beat: the time the action really takes, at least
   2 s for a turn toward someone and 2-4 s for walking in. The last beat of a setup: 0 if the next cut follows at
   once; a REACTION (shock, a look, a grin) always holds 1.5-3 s so the audience sees it. Never above 5.
@@ -875,9 +881,13 @@ def gaze_text(b: dict, names: dict, nb: dict | None = None) -> str:
     return " ".join(out)
 
 
+KEEP_MOVING = ("Everyone in the picture keeps doing what they are doing all the way through (whoever walks keeps "
+               "walking); nobody freezes or stands still unless the action says so.")
+
+
 def clip_prompt(b: dict, style: dict, names: dict | None = None, nb: dict | None = None) -> str:
     gaze = gaze_text(b, names or {}, nb)
-    return f"{b['motion'].strip()} {gaze} Static camera unless stated. {_look(style)}."
+    return f"{b['motion'].strip()} {KEEP_MOVING} {gaze} Static camera unless stated. {_look(style)}."
 
 
 # ── jobs ───────────────────────────────────────────────────────────────
@@ -1033,11 +1043,15 @@ def likeness(cx: _Ctx, path: str, present: list[str]) -> dict:
     return out
 
 
-def _apply_likeness(cx, cand: dict, path: str, present: list[str]) -> dict:
+LIKENESS_CLOSE = 0.42   # medium shots and closer: a big face must clearly be the actor
+
+
+def _apply_likeness(cx, cand: dict, path: str, present: list[str], framing: str = "wide") -> dict:
     sims = likeness(cx, path, present)
     cand["likeness"] = sims
+    need = LIKENESS_CLOSE if framing in ("medium", "medium close-up", "close-up") else LIKENESS_MIN
     low = [f"Face: {cx.names.get(c, c)} does not look like the actor ({v:.2f})" for c, v in sims.items()
-           if v < LIKENESS_MIN]
+           if v < need]
     if low:
         cand["failed"] = list(cand.get("failed") or []) + low
         cand["passed"] = False
@@ -1117,7 +1131,7 @@ def _draw_rounds(cx: _Ctx, sc: dict, i: int, kf: dict, checks: list[dict]):
                              cx.size["image"], conf["candidates"], os.path.join(cx.dir, sc["id"]), tag)
         res = _check_images(cx, [(p, checks) for p in paths])
         for p, r in zip(paths, res):
-            sc_ = _apply_likeness(cx, score(checks, r["answers"]), p, b.get("present") or [])
+            sc_ = _apply_likeness(cx, score(checks, r["answers"]), p, b.get("present") or [], b.get("framing") or "wide")
             kf["candidates"].append({"file": store.rel(p), **sc_,
                                      "answers": {c["q"]: a for c, a in zip(checks, r["answers"])}})
             cx.say(f"   {os.path.basename(p)}: " + ("passed" if sc_["passed"] else "failed: " + "; ".join(sc_["failed"])[:200]))
@@ -1470,38 +1484,69 @@ def make_clips(cx: _Ctx, beat_ids=None, force=False):
         cx.say(f"[{n}/{len(jobs_)}] {b['id']}: {'moving to ' + cp['to'] if cp['to'] else 'holding'} "
                f"for {cp['seconds']:.1f}s - {b['motion'][:80]}")
         dest = os.path.join(cx.dir, sc["id"], f"{b['id']}_clip_{cx.seed}.mp4")
-        seconds, voice = cp["seconds"], None
-        if engine == "vivix":
-            from . import film_video
-            if spent + price > budget:
-                raise OverBudget(f"Stopped before {b['id']}: the next Vivix clip ({price} credits) would pass this "
-                                 f"job's budget of {budget} credits ({spent} spent). Make video again to continue.")
-            hi = (720, 1280) if cx.size["video"][0] < cx.size["video"][1] else (1280, 720)
-            seconds = film_video.render_vivix(cx.job, cx.s, clip_prompt(b, cx.style, cx.names, nb), cx.abs(first),
-                                              cx.abs(last) if last else None, seconds, dest, hi)
-            spent += price
-            cx.film["credits_spent"] = int(cx.film.get("credits_spent") or 0) + price
-            cx.say(f"   Vivix: {price} credits ({spent} this job, budget {budget})")
-        elif engine == "ltx":
-            from . import film_video
-            voice = _beat_voice(cx, b)
-            if voice:                               # the clip lasts as long as the line, plus a breath
-                seconds = max(seconds, round(duration_of(voice) + 0.5, 2))
-            film_video.render_clip(cx.s, film_video.prompt_for(b, cx.names, _look(cx.style),
-                                                               [d["speaker"] for d in on_screen_lines(b)],
-                                                               gaze=gaze_text(b, cx.names, nb)),
-                                   cx.abs(first), cx.abs(last) if last else None, seconds, cx.seed + n, dest,
-                                   cx.size["video"], voice=voice)
-        else:
-            render_clip(cx.s, clip_prompt(b, cx.style, cx.names, nb), cx.abs(first), cx.abs(last) if last else None, seconds,
-                        cx.size["video"], cx.seed + n, dest)
+        for attempt in range(2):
+            got = _render_beat_clip(cx, engine, sc, b, nb, cp, first, last, dest, n + 97 * attempt, spent, budget, price)
+            spent = got["spent"]
+            faces = _clip_faces(cx, dest, b, nb)
+            if faces["ok"] or attempt:
+                break
+            cx.say(f"   {b['id']}: a face drifts from the actor in the video ({faces['worst']}); making it again")
+        seconds, voice = got["seconds"], got["voice"]
         b["clip"] = {"file": store.rel(dest), "mode": cp["mode"], "to": cp["to"], "seconds": seconds,
                      "from": _clip_key(b, nb), "trim": None, "checks": [], "engine": engine,
-                     "lipsync": bool(voice)}
+                     "lipsync": bool(voice), "faces": faces["sims"]}
         cx.save()
     # Check the movement against the beats (one GPU swap for all clips).
     if jobs_:
         _check_clips(cx, [(sc, b, nb) for sc, b, _, _, _, nb in jobs_])
+
+
+def _render_beat_clip(cx: _Ctx, engine: str, sc, b, nb, cp, first, last, dest, n, spent, budget, price) -> dict:
+    """Render one beat's clip with the chosen engine. Returns {seconds, voice, spent}."""
+    seconds, voice = cp["seconds"], None
+    if engine == "vivix":
+        from . import film_video
+        if spent + price > budget:
+            raise OverBudget(f"Stopped before {b['id']}: the next Vivix clip ({price} credits) would pass this "
+                             f"job's budget of {budget} credits ({spent} spent). Make video again to continue.")
+        hi = (720, 1280) if cx.size["video"][0] < cx.size["video"][1] else (1280, 720)
+        seconds = film_video.render_vivix(cx.job, cx.s, clip_prompt(b, cx.style, cx.names, nb), cx.abs(first),
+                                          cx.abs(last) if last else None, seconds, dest, hi)
+        spent += price
+        cx.film["credits_spent"] = int(cx.film.get("credits_spent") or 0) + price
+        cx.say(f"   Vivix: {price} credits ({spent} this job, budget {budget})")
+    elif engine == "ltx":
+        from . import film_video
+        voice = _beat_voice(cx, b)
+        if voice:                               # the clip lasts as long as the line, plus a breath
+            seconds = max(seconds, round(duration_of(voice) + 0.5, 2))
+        film_video.render_clip(cx.s, film_video.prompt_for(b, cx.names, _look(cx.style),
+                                                           [d["speaker"] for d in on_screen_lines(b)],
+                                                           gaze=gaze_text(b, cx.names, nb)),
+                               cx.abs(first), cx.abs(last) if last else None, seconds, cx.seed + n, dest,
+                               cx.size["video"], voice=voice)
+    else:
+        render_clip(cx.s, clip_prompt(b, cx.style, cx.names, nb), cx.abs(first), cx.abs(last) if last else None,
+                    seconds, cx.size["video"], cx.seed + n, dest)
+    return {"seconds": seconds, "voice": voice, "spent": spent}
+
+
+def _clip_faces(cx: _Ctx, path: str, b: dict, nb: dict | None) -> dict:
+    """Do the faces in the video still look like the actors? Two frames (30% and 70%); a face found below
+    LIKENESS_MIN fails. Faces not found (turned away, too small) do not count against it."""
+    present = sorted(set(b.get("present") or []) | set((nb or {}).get("present") or []))
+    sims = {}
+    try:
+        d = duration_of(path) or 2.0
+        for t in (d * 0.3, d * 0.7):
+            img = frame_at(path, t, path.replace(".mp4", f"_face{t:.2f}.jpg"))
+            for cid, v in likeness(cx, img, present).items():
+                sims[cid] = min(v, sims.get(cid, 1.0))
+    except Exception:
+        return {"ok": True, "sims": {}, "worst": ""}
+    low = {c: v for c, v in sims.items() if v < LIKENESS_MIN}
+    worst = ", ".join(f"{cx.names.get(c, c)} {v:.2f}" for c, v in low.items())
+    return {"ok": not low, "sims": sims, "worst": worst}
 
 
 def _clip_key(b, nb):

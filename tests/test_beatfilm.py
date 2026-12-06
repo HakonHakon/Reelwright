@@ -452,3 +452,15 @@ def test_video_prompts_say_who_looks_at_whom():
     nb = {"present": ["maryam", "hakon"], "facts": [{"who": "maryam", "looks_at": "hakon"}, {"who": "hakon", "looks_at": "maryam"}]}
     p = beatfilm.clip_prompt(b, {"look": "film"}, names, nb)
     assert "Maryam and Hakon look straight into each other's eyes" in p and "Nobody looks into the camera" in p
+
+
+def test_a_clip_whose_face_drifts_is_made_once_more(project, engines, monkeypatch):
+    sid, eid = project
+    calls, _ = engines
+    beatfilm.job_keyframes(Job(), sid, eid)
+    verdicts = iter([{"ok": False, "sims": {"maryam": 0.2}, "worst": "Maryam 0.20"}] + [{"ok": True, "sims": {}, "worst": ""}] * 9)
+    monkeypatch.setattr(beatfilm, "_clip_faces", lambda cx, path, b, nb: next(verdicts))
+    job = Job()
+    beatfilm.job_clips(job, sid, eid)
+    assert len(calls["clips"]) == 4                                   # three clips, the first one twice
+    assert any("a face drifts from the actor" in m for m in job.log)

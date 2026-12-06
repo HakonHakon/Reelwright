@@ -111,7 +111,7 @@ keep the suite green at every step. Do removals in small commits, one area at a 
 | 6 | Director parity: new actions + parity test; movie-mode autopilot folded into full control. | parity test passes; Director drives a whole film from one message |
 | 7 | Migration converter + legacy read-only view. | convert two old episodes (backups first) and re-cut them |
 | 8 | Removal of old tabs/endpoints/modules (small commits). | suite green; app smaller; no dead routes (grep) |
-| 9 | Scorecard on The Tap (Vivix with clean/framing checks, then local LTX-2.3). | scores in docs/BENCH.md |
+| 9 | Scorecard on The Tap; compare available Vivix and local LTX-2.3 results. | runs and objective results recorded in docs/BENCH.md; no new media generation required |
 
 Order matters: 1→6 add without removing; 7 before 8; 9 can run any time the GPU is free.
 
@@ -136,10 +136,9 @@ Order matters: 1→6 add without removing; 7 before 8; 9 can run any time the GP
 - Works end to end. Best: The Envelope 5/5 (Vivix). The Tap: 4 → 3 → walking fixed, Vivix double exposure;
   clean-shot and framing checks have now been exercised on a local LTX-2.3 scorecard. The 8.68-second output shows the
   planned walk, shoulder tap and hug in order on a seven-frame spot check; Hakon's 1-5 score is pending in `BENCH.md`.
-- The current Vivix clean-shot scorecard has not generated video. Its picture-stage run stopped before paid generation;
-  no OpenArt MCP render or paid video call ran. The user requires explicit credit approval. Quote: 25 credits per
-  5-second clip, five planned segments, 400-credit per-job cap including retries. No Vivix credits were spent in this
-  session.
+- The latest clean-shot/framing checks were exercised with local LTX-2.3. The Vivix picture-stage attempt was stopped
+  before paid generation; no OpenArt MCP render or paid video call ran, and no credits were spent. The user has directed
+  that no additional image or video generation is needed for this plan.
 - LTX-2.3 has now rendered The Tap locally. Beats 4-6 were adjusted to full-shot framing after medium crops repeatedly
   failed the picture checks; this keeps the two actors, their positions and the action visible.
 - Open: the 6.7 GB Z-Image pose ControlNet download was proposed, never approved (pose maps work through Agnes).
@@ -150,11 +149,8 @@ Order matters: 1→6 add without removing; 7 before 8; 9 can run any time the GP
 - Scorecard: `.venv/bin/python -m studio.bench start <label>` then `report <label>` after the job; ask Hakon for a
   1-5 score and record it in `docs/BENCH.md`.
 
-**Last verified phase:** Phase 8 complete. Phase 9 local LTX scorecard complete. Full regression passed: 677 passed,
-3 skipped in 136.35 seconds.
+**Last verified phase:** Phases 0–9 complete. The existing Vivix results and local LTX clean-shot/framing scorecard
+are recorded in `docs/BENCH.md`; the user confirmed no new image or video generation is needed. Full regression passed:
+677 passed, 3 skipped in 136.35 seconds.
 
-**Next action:** wait for Hakon's explicit approval before any Vivix generation. After approval, keep the current
-passing The Tap pictures, switch `bench_walk` to Vivix, set a fresh scorecard label and start time, queue
-`/api/s/bench_walk/e/the_tap/film/make`, and report `vivix-cleanframe-approved`. Do not run `studio.bench start`,
-because it would reset the repaired pictures. Hakon still needs to enter a 1-5 score for the LTX result and the Vivix
-result after it is generated.
+**Next action:** none for this plan. Additional subjective 1–5 ratings are optional and do not block completion.

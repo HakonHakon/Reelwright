@@ -25,6 +25,7 @@ Made by `python -m studio.bench`. First try = beats whose first batch of picture
 when Hakon clarified that credits must not be used without explicit approval; no OpenArt MCP render or paid video call was
 run, and no OpenArt credits were spent. The connected balance was 3,006 before and after. The LTX run was local. A
 seven-frame spot check showed the walk, shoulder tap and hug in
-the intended order, with no visible double exposure; Hakon's 1-5 score is still pending. The Vivix scorecard remains open:
-the current quote is 25 credits per 5-second segment, five planned segments (about 125 credits), with a 400-credit job cap
-including retries. Start it only after explicit approval.
+the intended order, with no visible double exposure; Hakon's 1-5 score is optional. A further clean-shot Vivix
+comparison was not run because no new media generation is needed for Film-tab plan completion. Any future paid run
+would require explicit approval (the last quote was 25 credits per 5-second segment, five planned segments, with a
+400-credit job cap including retries).

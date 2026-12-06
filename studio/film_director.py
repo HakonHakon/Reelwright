@@ -17,13 +17,16 @@ ACTIONS = ["edit_beat", "add_beat", "delete_beat", "move_beat", "pick_picture", 
            "set_beat_engine", "redraw_beat", "remake_beat_video",
            "pick_clip", "trim_clip", "make_animatic",
            "edit_cut", "place_line", "set_music", "set_music_volume", "add_title", "make_music",
-           "edit_scene", "redraw_set", "redress", "edit_film", "cut_film", "make_film", "plan_film", "stop_film"]
+           "edit_scene", "redraw_set", "redress", "pick_set_picture", "pick_costume_picture",
+           "cast_library_character", "lock_character", "unlock_character", "draw_pictures", "make_videos",
+           "set_director_control",
+           "edit_film", "cut_film", "make_film", "plan_film", "stop_film"]
 BEAT_FIELDS = ["text", "frame_prompt", "motion", "duration", "framing", "checks", "facts", "cut", "present",
                "new_in_frame", "start_from", "dialogue", "engine"]
 SCENE_FIELDS = ["title", "location", "blocking", "positions"]       # plus "wardrobe:<character id>"
 FILM_FIELDS = ["brief", "music"]
 JOB_ACTIONS = {"redraw_beat", "remake_beat_video", "redraw_set", "redress", "cut_film", "make_film", "plan_film",
-               "stop_film", "make_animatic", "make_music"}
+               "stop_film", "make_animatic", "make_music", "draw_pictures", "make_videos"}
 
 
 class Invalid(ValueError):
@@ -375,6 +378,37 @@ def check(sid: str, eid: str, kind: str, target: str, field: str, value: str) ->
             raise Invalid(f"no character {cid!r}")
         return f"Dress {cid} again" + (f" in {value.strip()[:80]}" if value.strip() else "") + \
             " and redraw the beats they are in"
+    if kind == "pick_set_picture":
+        sc = _scene(film, target)
+        if value not in {x.get("file") for x in [*(sc.get("plate") or {}).get("earlier", []), *(sc.get("plate") or {}).get("candidates", [])]}:
+            raise Invalid("that picture is not in this set's history")
+        return f"Use {value.rsplit('/', 1)[-1]} as scene {target}'s set picture"
+    if kind == "pick_costume_picture":
+        sc = _scene(film, target)
+        cid = field.removeprefix("costume:")
+        person = next((c for c in sc.get("cast", []) if c.get("id") == cid), None)
+        if not person or value not in {x.get("file") for x in [*(person.get("costume_earlier") or []), *(person.get("costume_candidates") or [])]}:
+            raise Invalid("that picture is not in this costume's history")
+        return f"Use {value.rsplit('/', 1)[-1]} as {cid}'s scene costume"
+    if kind == "cast_library_character":
+        _scene(film, target)
+        from . import character_library
+        entry = character_library.get(field)
+        if not entry:
+            raise Invalid(f"no library actor {field!r}")
+        return f"Cast {entry['name']} in scene {target}" + (f" as {value.strip()}" if value.strip() else "")
+    if kind in ("lock_character", "unlock_character"):
+        if target not in chars:
+            raise Invalid(f"no character {target!r}")
+        return f"{'Lock' if kind == 'lock_character' else 'Unlock'} {target}'s identity"
+    if kind in ("draw_pictures", "make_videos"):
+        if not list(beatfilm.beats(film)):
+            raise Invalid("plan the film before making pictures or video")
+        return "Draw the film's checked pictures" if kind == "draw_pictures" else "Make video for the film's approved beats"
+    if kind == "set_director_control":
+        if value.strip().lower() not in ("true", "false", "on", "off"):
+            raise Invalid("Director control must be true or false")
+        return "Let the Director apply its actions automatically" if value.strip().lower() in ("true", "on") else "Wait for approval before the Director applies actions"
     raise Invalid(f"unknown film action {kind!r}")
 
 
@@ -570,6 +604,44 @@ def apply(sid: str, eid: str, kind: str, target: str, field: str, value: str, su
             else:
                 sc[field] = value.strip()[:2000]
         edit(scene)
+    elif kind == "pick_set_picture":
+        edit(lambda film: _scene(film, target)["plate"].__setitem__("selected", value))
+    elif kind == "pick_costume_picture":
+        cid = field.removeprefix("costume:")
+        def costume_picture(film):
+            sc = _scene(film, target)
+            person = next(c for c in sc["cast"] if c["id"] == cid)
+            person["costume"] = value
+            film.setdefault("costumes", {})[cid] = {"wardrobe": person.get("wardrobe") or "", "file": value}
+        edit(costume_picture)
+    elif kind == "cast_library_character":
+        from . import character_library
+        try:
+            person = character_library.add_to_project(sid, field, value.strip())
+        except character_library.LibraryError as exc:
+            raise Invalid(str(exc)) from None
+        def add_cast(film):
+            sc = _scene(film, target)
+            if not any(c.get("id") == person["id"] for c in sc["cast"]):
+                sc["cast"].append({"id": person["id"], "wardrobe": "", "costume": None})
+        edit(add_cast)
+        result["character"] = person["id"]
+    elif kind in ("lock_character", "unlock_character"):
+        from . import elements
+        try:
+            result["element"] = elements.set_locked(sid, "character", target, kind == "lock_character")
+        except (KeyError, ValueError) as exc:
+            raise Invalid(str(exc)) from None
+    elif kind == "draw_pictures":
+        need_jobs()
+        result["job"] = submit_film("keyframes")
+    elif kind == "make_videos":
+        need_jobs()
+        result["job"] = submit_film("clips")
+    elif kind == "set_director_control":
+        enabled = value.strip().lower() in ("true", "on")
+        store.update_episode(sid, eid, lambda ep: ep.setdefault("film", {}).__setitem__("director_control", enabled))
+        result["director_control"] = enabled
     elif kind == "edit_film":
         def film_field(film):
             if field == "brief":

@@ -2,6 +2,7 @@
 import os
 import io
 import json
+import re
 import subprocess
 
 import pytest
@@ -10,6 +11,18 @@ from PIL import Image
 
 from studio import beatfilm, director, film_director, jobs, settings, store
 from studio.app import app
+
+
+def test_every_film_control_has_a_director_action():
+    source = open(os.path.join(os.path.dirname(__file__), "../studio/static/film.js"), encoding="utf-8").read()
+    controls = re.findall(r"<(?:button|input|select|textarea)\b[^>]*>", source, re.S)
+    missing = [tag for tag in controls if "data-director-action=" not in tag and "data-ui-only" not in tag]
+    assert not missing, "Film controls need a Director action: " + " | ".join(missing)
+    declared = set(re.findall(r'data-director-action="([^"]+)"', source))
+    dynamic = {action for action in film_director.ACTIONS if f'"{action}"' in " ".join(declared)}
+    literal = {value for value in declared if re.fullmatch(r"[a-z_]+", value)}
+    assert literal <= set(film_director.ACTIONS)
+    assert dynamic <= set(film_director.ACTIONS)
 
 
 @pytest.fixture
@@ -86,6 +99,24 @@ def test_pick_picture_scene_and_wardrobe(film):
     sc = store.get_episode(sid, eid)["film"]["scenes"][0]
     assert sc["positions"][0] == {"id": "maryam", "side": "right"}
     assert sc["cast"][0]["wardrobe"] == "a red dress" and "costume" not in sc["cast"][0]
+
+
+def test_cast_and_sets_pictures_library_and_identity_are_director_actions(film):
+    sid, eid = film
+    sc = store.get_episode(sid, eid)["film"]["scenes"][0]
+    pic = sc["cast"][0]["costume"]
+    scid = sc["id"]
+    def add_candidates(ep):
+        f = ep["film"]
+        f["scenes"][0]["plate"]["candidates"].append({"file": pic, "passed": True})
+        f["scenes"][0]["cast"][0]["costume_candidates"] = [{"file": pic, "passed": True}]
+    store.update_episode(sid, eid, add_candidates)
+    do(sid, eid, "pick_set_picture", scid, "", pic)
+    do(sid, eid, "pick_costume_picture", scid, "costume:maryam", pic)
+    do(sid, eid, "lock_character", "maryam")
+    assert store.get_character(sid, "maryam")["locked"]
+    do(sid, eid, "unlock_character", "maryam")
+    assert not store.get_character(sid, "maryam")["locked"]
 
 
 def test_picture_history_reuse_approval_and_per_beat_engine(film):

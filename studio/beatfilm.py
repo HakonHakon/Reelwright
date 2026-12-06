@@ -164,7 +164,9 @@ def normalize(film: dict | None) -> dict:
         sc["id"] = sc.get("id") or f"SC{si}"
         sc.setdefault("title", sc["id"])
         sc.setdefault("location", "")
-        sc.setdefault("plate", {"candidates": [], "selected": None})
+        sc.setdefault("plate", {"candidates": [], "earlier": [], "selected": None})
+        sc["plate"].setdefault("candidates", [])
+        sc["plate"].setdefault("earlier", [])
         sc.setdefault("cast", [])
         sc.setdefault("blocking", "")
         sc.setdefault("positions", [])
@@ -974,7 +976,10 @@ def make_plates(cx: _Ctx, force=False):
                   {"q": "Is there any written text, logo or watermark?", "expect": False}]
         res = _check_images(cx, [(p, checks) for p in paths])
         cands = [{"file": store.rel(p), **score(checks, r["answers"])} for p, r in zip(paths, res)]
-        sc["plate"] = {"candidates": cands, "selected": (pick(cands) or {}).get("file")}
+        old = sc.get("plate") or {}
+        earlier = [*(old.get("earlier") or []), *(old.get("candidates") or [])]
+        sc["plate"] = {"candidates": cands, "earlier": earlier,
+                        "selected": (pick(cands) or {}).get("file")}
         cx.save()
 
 
@@ -1011,6 +1016,8 @@ def make_costumes(cx: _Ctx, sc: dict, force=False):
             res = _check_images(cx, [(p, checks) for p in paths])
             cands = [{"file": store.rel(p), **score(checks, r["answers"])} for p, r in zip(paths, res)]
             best = pick(([best] if best else []) + cands)
+            c["costume_earlier"] = [*(c.get("costume_earlier") or []), *(c.get("costume_candidates") or [])]
+            c["costume_candidates"] = cands
             if best and best["passed"]:
                 break
         if best:

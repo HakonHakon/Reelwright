@@ -4172,7 +4172,7 @@ def _set_action_status(sid, eid, aid, status, error=""):
 FILM_BEAT_FIELDS = {"text": str, "frame_prompt": str, "motion": str, "framing": str, "duration": (int, float),
                     "cut": bool, "present": list, "new_in_frame": list, "checks": list, "dialogue": list,
                     "facts": list, "start_from": str, "engine": str}
-FILM_SCENE_FIELDS = {"title": str, "location": str, "blocking": str, "cast": list}
+FILM_SCENE_FIELDS = {"title": str, "location": str, "blocking": str, "cast": list, "positions": list}
 
 
 @app.post("/api/s/{sid}/e/{eid}/film_edit")
@@ -4281,17 +4281,57 @@ def film_edit(sid: str, eid: str, body: dict = Body(default={})):
             for k, v in (body.get("set") or {}).items():
                 if k not in FILM_SCENE_FIELDS or not isinstance(v, FILM_SCENE_FIELDS[k]):
                     raise HTTPException(400, f"cannot set {k}")
+                if k == "positions" and any(not isinstance(p, dict) or p.get("id") not in chars or p.get("side") not in ("left", "center", "right") for p in v):
+                    raise HTTPException(400, "positions need a known character and left, center or right")
                 sc[k] = v
             if "plate" in body:
-                if body["plate"] not in {c["file"] for c in sc["plate"].get("candidates") or []}:
+                if body["plate"] not in {c["file"] for c in [*(sc["plate"].get("candidates") or []), *(sc["plate"].get("earlier") or [])]}:
                     raise HTTPException(400, "not one of this scene's set pictures")
                 sc["plate"]["selected"] = body["plate"]
+            if "costume" in body:
+                item = body["costume"] or {}
+                person = next((c for c in sc.get("cast", []) if c.get("id") == item.get("id")), None)
+                if not person or not isinstance(item.get("wardrobe"), str):
+                    raise HTTPException(400, "choose a character in this scene and enter wardrobe")
+                person["wardrobe"] = item["wardrobe"][:400]
+                person.pop("costume", None)
+                (film.get("costumes") or {}).pop(person["id"], None)
+            if "costume_picture" in body:
+                item = body["costume_picture"] or {}
+                person = next((c for c in sc.get("cast", []) if c.get("id") == item.get("id")), None)
+                files = {x.get("file") for x in [*(person or {}).get("costume_earlier", []), *(person or {}).get("costume_candidates", [])]}
+                if not person or item.get("file") not in files:
+                    raise HTTPException(400, "not one of this character's costume pictures")
+                person["costume"] = item["file"]
+                film.setdefault("costumes", {})[person["id"]] = {"wardrobe": person.get("wardrobe") or "", "file": item["file"]}
         ep["film"] = beatfilm.normalize(film)
         result["film"] = ep["film"]
     if set(body) - {"director_control"}:
         _film_busy(sid, eid)
     store.update_episode(sid, eid, apply)
     return result
+
+
+@app.post("/api/s/{sid}/e/{eid}/film/{scene_id}/cast")
+def film_cast_library(sid: str, eid: str, scene_id: str, body: dict = Body(...)):
+    _film_episode(sid, eid)
+    _film_busy(sid, eid)
+    lid = str(body.get("library_id") or "")
+    try:
+        entry = character_library.get(lid) or _404("library actor")
+        if entry.get("missing") and "appearance" in entry["missing"]:
+            _library_fill(lid)
+        person = character_library.add_to_project(sid, lid, str(body.get("role") or ""))
+    except character_library.LibraryError as exc:
+        _library_error(exc)
+    def apply(ep):
+        film = beatfilm.normalize(ep.get("film"))
+        sc = next((x for x in film["scenes"] if x["id"] == scene_id), None) or _404("scene")
+        if not any(c.get("id") == person["id"] for c in sc["cast"]):
+            sc["cast"].append({"id": person["id"], "wardrobe": "", "costume": None})
+        ep["film"] = film
+    store.update_episode(sid, eid, apply)
+    return {"character": person, "film": store.get_episode(sid, eid).get("film")}
 
 
 @app.post("/api/s/{sid}/e/{eid}/film/{beat_id}/picture")
@@ -4334,6 +4374,53 @@ async def film_upload_picture(sid: str, eid: str, beat_id: str, file: UploadFile
         kf.setdefault("candidates", []).append({"file": rel, "manual": True, "passed": False, "failed": []})
         kf["selected"], kf["manual"], kf["approved"], kf["status"] = rel, rel, False, "manual"
         ep["film"] = f
+    store.update_episode(sid, eid, apply)
+    return {"file": rel, "film": store.get_episode(sid, eid).get("film")}
+
+
+@app.post("/api/s/{sid}/e/{eid}/film/scene/{scene_id}/picture")
+async def film_upload_scene_picture(sid: str, eid: str, scene_id: str, kind: str = Form(...), character_id: str = Form(""), file: UploadFile = File(...)):
+    """Upload a set or costume picture and make it the selected picture for that scene."""
+    _film_episode(sid, eid)
+    _film_busy(sid, eid)
+    if kind not in ("set", "costume"):
+        raise HTTPException(400, "picture kind must be set or costume")
+    data = await file.read(30 * 1024 * 1024 + 1)
+    if len(data) > 30 * 1024 * 1024:
+        raise HTTPException(413, "Choose a picture smaller than 30 MB")
+    try:
+        with Image.open(io.BytesIO(data)) as source:
+            if source.width * source.height > 40_000_000:
+                raise HTTPException(413, "Choose a picture smaller than 40 megapixels")
+            source.load()
+            image = ImageOps.exif_transpose(source).convert("RGB")
+    except HTTPException:
+        raise
+    except (OSError, ValueError, Image.DecompressionBombError) as exc:
+        raise HTTPException(415, "This picture could not be opened. Try a JPEG, PNG or WebP image.") from exc
+    film = beatfilm.normalize(_film_episode(sid, eid).get("film"))
+    sc = next((x for x in film["scenes"] if x["id"] == scene_id), None) or _404("scene")
+    person = next((c for c in sc.get("cast", []) if c.get("id") == character_id), None) if kind == "costume" else None
+    if kind == "costume" and not person:
+        raise HTTPException(404, "character is not in this scene")
+    folder = os.path.join(store.ep_dir(sid, eid), "film", store.slug(scene_id), "uploads")
+    os.makedirs(folder, exist_ok=True)
+    dest = os.path.join(folder, f"{kind}_{store.slug(character_id or scene_id)}_{time.time_ns()}.png")
+    image.save(dest, format="PNG", optimize=True)
+    rel = store.rel(dest)
+    def apply(ep):
+        current = beatfilm.normalize(ep.get("film"))
+        scene = next((x for x in current["scenes"] if x["id"] == scene_id), None) or _404("scene")
+        if kind == "set":
+            plate = scene.setdefault("plate", {"candidates": [], "earlier": [], "selected": None})
+            plate.setdefault("candidates", []).append({"file": rel, "manual": True, "passed": True, "failed": []})
+            plate["selected"] = rel
+        else:
+            cast = next((c for c in scene.get("cast", []) if c.get("id") == character_id), None) or _404("character")
+            cast.setdefault("costume_candidates", []).append({"file": rel, "manual": True, "passed": True, "failed": []})
+            cast["costume"] = rel
+            current.setdefault("costumes", {})[character_id] = {"wardrobe": cast.get("wardrobe") or "", "file": rel}
+        ep["film"] = current
     store.update_episode(sid, eid, apply)
     return {"file": rel, "film": store.get_episode(sid, eid).get("film")}
 

@@ -190,7 +190,21 @@ Plan: `docs/FILM-TAB-PLAN.md`.
   adjustment; JS syntax and Python compile checks passed. The Tap's six existing clips rendered to a 14.54s cut with
   its existing score, no model or paid calls. Browser playback reached `readyState=4`; MP4/SRT/EDL download links
   loaded at 1440px and 390px with no errors or overflow. `reelwright` was restarted after an idle-job check.
-- Next: Phase 5, full Cast & sets editing (set picture, costumes, library actors, identity locks and positions).
+- Phase 5 complete: Cast & sets now edits set pictures (history selection, redraw, upload), scene positions, wardrobe,
+  costume pictures (history selection, redress, upload), library actors, and character identity locks. The Director has
+  corresponding actions for set/costume selection, casting, locks, scene edits, redraw, and redress. Plate redraws and
+  costume regeneration preserve earlier candidates for recovery. Uploads use the existing 30 MB / 40 MP image limits.
+- Phase 5 checks: focused beat-film/Director tests 41 passed; Python compile and `node --check` passed. Browser
+  inventory was empty in this session, so a visible live-browser check was unavailable; the service's `/api/jobs`
+  showed no active jobs before restart. Restarting service and proceeding to Phase 6.
+- Phase 6 complete: every Film-tab interactive control in `film.js` must declare a Director action (or explicitly
+  mark itself as UI-only), and the parity test checks action names against `film_director.ACTIONS`. Added Director
+  actions for global picture/video runs and the full-control toggle. Existing full-control integration coverage
+  confirms one Director message can edit a beat, start its redraw, and respect autopilot off/on.
+- Phase 6 checks: Film Director suite 15 passed, including parity; JS syntax and Python compile checks passed. The
+  Take editor remains in the existing episode view and its files/routes were not changed. Browser inventory remains
+  unavailable in this session.
+- Next: Phase 7, backed-up per-episode conversion and read-only legacy view.
 
 ## main: Beat film, the Film tab (2026-12-05/06)
 Local-first replacement for per-shot generation; the per-shot stages stay as the numbered tabs. Code:

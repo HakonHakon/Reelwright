@@ -55,7 +55,7 @@ def test_locked_identity_cannot_change_until_unlocked(tmp_path, monkeypatch):
     assert client.post(f"/api/s/{sid}/characters/maryam/refs", json={"remove": "x"}).status_code == 409
     unlocked = client.put(f"/api/s/{sid}/characters/maryam", json={"appearance": "blonde hair", "locked": False})
     assert unlocked.status_code == 200 and unlocked.json()["appearance"] == "blonde hair"
-    assert client.get(f"/api/s/{sid}/e/{eid}/elements").json()["total"] == 3
+    assert client.get(f"/api/s/{sid}/e/{eid}/elements").status_code == 404
 
 
 def test_openart_reference_uploads_each_image_once(tmp_path, monkeypatch):

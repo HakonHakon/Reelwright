@@ -752,9 +752,9 @@ def test_lipsync_engine_is_listed_and_pipeline_endpoints_queue_jobs(client, monk
     sam["voice"] = {**(sam.get("voice") or {}), "elevenlabs_voice_id": "v1"}
     store.save_character(sid, sam, bump=False)
     assert not queued
-    for path in ("dialogue_elevenlabs", "sfx", "lipsync_cut"):
+    for path in ("dialogue_elevenlabs", "sfx"):
         assert client.post(f"/api/s/{sid}/e/{eid}/{path}", json={}).status_code == 200
-    assert [q[1] for q in queued] == ["job_dialogue_elevenlabs", "job_sfx", "job_lipsync_cut"]
+    assert [q[1] for q in queued] == ["job_dialogue_elevenlabs", "job_sfx"]
 
 
 def test_body_parts_only_shots_do_not_describe_the_face():

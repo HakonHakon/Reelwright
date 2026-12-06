@@ -56,8 +56,7 @@ def test_timeline_export_and_cut_snapshot_saved_edits(film, monkeypatch):
     captured = []
     monkeypatch.setattr('studio.app._submit', lambda *a, **kw: captured.append(kw) or {'id':'test'})
     assert client.post(base+'/timeline/export').status_code == 200
-    assert client.post(base+'/cut').status_code == 200
-    assert captured[0]['edit']['clips'] == captured[1]['edit']['clips']
+    assert client.post(base+'/cut').status_code == 404
     assert captured[0]['video'] == {'width':64, 'height':96, 'fps':30}
     store.update_episode(sid, eid, lambda e: e['timeline']['clips'].clear())
     assert len(captured[0]['edit']['clips']) == 1

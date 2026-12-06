@@ -223,6 +223,17 @@ Plan: `docs/FILM-TAB-PLAN.md`.
   the Elements panel, and redirected the old movie-director page to Film. Film and the original Takes editor remain
   the only episode navigation entries. The Takes browser regression passed after keeping its route available for
   legacy episodes. Next, audit and remove only endpoints/jobs/modules no longer used by Film or Takes.
+- Phase 8 complete: removed the retired Story/Shot list/Frames/Animatic/old Cut views and the Elements panel; removed
+  their readiness/animatic/coverage/lip-sync-cut endpoints and jobs, plus the obsolete shot-based `/cut` endpoint/job.
+  Kept Take generation/selection, soundtrack upload, timeline storage/rendering and `shots/{id}/take` for the existing
+  Takes editor. Movie assembly now opens its Takes timeline. Converted movie episodes use the Film Director; the legacy
+  movie autopilot remains scoped to unconverted Takes episodes. Old tab UI tests were removed; the Take editor browser
+  suite remains. The Linux WebKit build does not decode the generated H.264 playback fixture, so frame playback remains
+  verified in Chromium while WebKit verifies editing/source assignment.
+- Phase 8 checks: focused migration, Director, Film cut, route, Take timeline, mobile, and end-to-end tests passed
+  (250 passed, 3 skipped after isolating the WebKit decoder limitation); Python compile, JavaScript syntax and
+  `git diff --check` passed. Take timeline editing/export and soundtrack upload paths remain covered. The removed `/cut`
+  route returns 404; Film Cut uses `/film/cut` and Takes export uses `/timeline/export`.
 
 ## main: Beat film, the Film tab (2026-12-05/06)
 Local-first replacement for per-shot generation; the per-shot stages stay as the numbered tabs. Code:

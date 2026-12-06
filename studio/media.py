@@ -317,23 +317,6 @@ def add_music(ffmpeg: str, video: str, music: str, dst: str, volume: float, duck
     return dst
 
 
-def animatic(ffmpeg: str, items: list[tuple[str, float]], dst: str, width: int, height: int, fps: int) -> str:
-    """Still frames held for each shot's duration (no audio)."""
-    with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False, encoding="utf-8") as f:
-        for path, dur in items:
-            f.write("file '" + os.path.abspath(path).replace("\\", "/") + "'\n")
-            f.write(f"duration {max(0.1, dur):.3f}\n")
-        if items:
-            f.write("file '" + os.path.abspath(items[-1][0]).replace("\\", "/") + "'\n")
-        listfile = f.name
-    try:
-        _run([ffmpeg, "-y", "-f", "concat", "-safe", "0", "-i", listfile,
-              "-vf", f"scale={width}:{height}:force_original_aspect_ratio=decrease,"
-                     f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,fps={fps},format=yuv420p",
-              "-c:v", "libx264", "-crf", "20", dst])
-    finally:
-        os.unlink(listfile)
-    return dst
 
 
 # ── Text exports ────────────────────────────────────────────────────────

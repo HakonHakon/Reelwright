@@ -1560,6 +1560,12 @@ def director_get(sid: str, eid: str):
     return {"messages": (e.get("director") or {}).get("messages") or []}
 
 
+def _legacy_movie_mode(sid: str, eid: str) -> bool:
+    """The old movie autopilot is only used by unconverted Take-editor episodes."""
+    episode = store.get_episode(sid, eid) or {}
+    return movie_director.is_movie(sid) and not bool((episode.get("film") or {}).get("scenes"))
+
+
 def _movie_action_shots(sid: str, eid: str, action: dict) -> list[str]:
     episode = store.get_episode(sid, eid) or {}
     shots = episode.get("shots") or []
@@ -1739,7 +1745,8 @@ def director_chat(sid: str, eid: str, request: Request, body: dict = Body(...)):
     # A typed answer to a workflow card is the same decision as clicking its button.
     # Route explicit option references directly so the LLM cannot acknowledge a choice
     # without actually consuming the pending production question.
-    if movie_director.is_movie(sid) and message:
+    legacy_movie = _legacy_movie_mode(sid, eid)
+    if legacy_movie and message:
         pending_state = movie_director.refresh(sid, eid) or {}
         question = pending_state.get("pending_question") or {}
         kind = question.get("kind")
@@ -1774,8 +1781,8 @@ def director_chat(sid: str, eid: str, request: Request, body: dict = Body(...)):
             return {"in_scope": True, "content": content,
                     "actions": [], "choices": []}
     s = _s()
-    model_ref = "codex" if movie_director.is_movie(sid) else str(body.get("model_ref") or "").strip()
-    autopilot = bool((movie_director.refresh(sid, eid) or {}).get("autopilot_enabled")) if movie_director.is_movie(sid) else False
+    model_ref = "codex" if legacy_movie else str(body.get("model_ref") or "").strip()
+    autopilot = bool((movie_director.refresh(sid, eid) or {}).get("autopilot_enabled")) if legacy_movie else False
     try:
         conn = cloud.resolve_text(s, model_ref)[0] if model_ref else llm.provider(s, "planner")
     except cloud.CloudError as exc:
@@ -1789,7 +1796,7 @@ def director_chat(sid: str, eid: str, request: Request, body: dict = Body(...)):
     try:
         with plan_use:
             turn = director.chat(s, sid, eid, message, model_ref, autopilot=autopilot)
-        if movie_director.is_movie(sid):
+        if legacy_movie:
             try:
                 if _movie_audio_repair_intent(message):
                     episode = store.get_episode(sid, eid) or {}
@@ -1996,7 +2003,7 @@ def director_apply(sid: str, eid: str, body: dict = Body(...)):
         raise HTTPException(404, "That proposal no longer exists.") from None
     except director.Invalid as exc:
         raise HTTPException(409, f"Not applied: {exc}") from None
-    if movie_director.is_movie(sid):
+    if _legacy_movie_mode(sid, eid):
         affected = _movie_expand_dependencies(sid, eid, set(_movie_action_shots(sid, eid, action)))
         source_changed = set(_movie_action_shots(sid, eid, action)) if (
             action.get("type") == "edit_shot" and action.get("field") == "frame_source") else set()
@@ -2023,11 +2030,6 @@ def director_clear(sid: str, eid: str):
     return {"messages": []}
 
 
-@app.get("/api/s/{sid}/e/{eid}/elements")
-def ep_elements(sid: str, eid: str):
-    """Readiness of the characters, outfits and locations this episode's shots use."""
-    _ep(sid, eid)
-    return elements.episode_elements(sid, eid)
 
 
 @app.post("/api/s/{sid}/elements/lock")
@@ -2163,7 +2165,7 @@ def _decorate(sid: str, e: dict) -> dict:
     e["_estimate_s"] = round(planner.estimate_render_seconds(shots, e["stats"].get("spf", {}), int(s["takes_per_shot"])))
     e["_settings"] = {"takes_per_shot": s["takes_per_shot"], "candidates_per_shot": s["candidates_per_shot"],
                       "video": s["video"], "image": s["image"], "face_model": s["face_correction"]["model"], "ltx_max": s["ltx"]["max_seconds"], "wan_max": s["wan"]["max_seconds"]}
-    if (store.get_series(sid) or {}).get("production_type") == "movie":
+    if _legacy_movie_mode(sid, e["id"]):
         e["movie_director"] = movie_director.refresh(sid, e["id"])
     return e
 
@@ -3473,17 +3475,8 @@ def ep_sfx(sid: str, eid: str, body: dict = Body(default={})):
     return _submit("sfx", f"Sound effects {eid}", jobs.job_sfx, sid=sid, eid=eid, shot_ids=body.get("shot_ids") or None)
 
 
-@app.post("/api/s/{sid}/e/{eid}/coverage_cut")
-def ep_coverage_cut(sid: str, eid: str):
-    _ep(sid, eid)
-    return _submit("cut", f"Coverage cut {eid}", jobs.job_coverage_cut, sid=sid, eid=eid)
 
 
-@app.post("/api/s/{sid}/e/{eid}/lipsync_cut")
-def ep_lipsync_cut(sid: str, eid: str):
-    """Build the Cut timeline from the lip-sync takes: picture, one dialogue lane per speaker, sound-effect beds."""
-    _ep(sid, eid)
-    return _submit("cut", f"Lip-sync cut {eid}", jobs.job_lipsync_cut, sid=sid, eid=eid)
 
 
 @app.post("/api/s/{sid}/e/{eid}/write_episode")
@@ -5211,16 +5204,6 @@ def next_from_last(sid: str, eid: str, shot_id: str):
 
 
 # animatic / cut
-@app.post("/api/s/{sid}/e/{eid}/animatic")
-def ep_animatic(sid: str, eid: str):
-    return _submit("animatic", f"Animatic {eid}", jobs.job_animatic, sid=sid, eid=eid)
-
-
-@app.post("/api/s/{sid}/e/{eid}/cut")
-def ep_cut(sid: str, eid: str):
-    if _ep(sid, eid).get('timeline'):
-        return _timeline_export(sid, eid)
-    return _submit("cut", f"Final cut {eid}", jobs.job_cut, sid=sid, eid=eid)
 
 
 @app.post("/api/s/{sid}/e/{eid}/music")

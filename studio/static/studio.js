@@ -728,7 +728,7 @@ async function viewSeries(view, sid) {
       const imported = await POST(`/api/s/${sid}/shotparser_import`, { job_id: created.id, filename: file.name, analysis });
       status.textContent = `Created “${imported.title}” with ${imported.shots} shots, ${imported.characters} characters and ${imported.locations} locations. `;
       const openEpisode = document.createElement("a");
-      openEpisode.href = `#/s/${encodeURIComponent(sid)}/e/${encodeURIComponent(imported.id)}/shots`;
+      openEpisode.href = `#/s/${encodeURIComponent(sid)}/e/${encodeURIComponent(imported.id)}/film`;
       openEpisode.textContent = "Open episode";
       status.append(openEpisode);
       toast("Episode created from the analyzed video.");

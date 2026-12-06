@@ -329,9 +329,6 @@ def test_full_pipeline(client):
     e = c.get(f"/api/s/{sid}/e/{eid}").json()
     assert e["shots"][0]["_stale"] is True
 
-    # Animatic
-    wait(c, c.post(f"/api/s/{sid}/e/{eid}/animatic").json())
-
     # Takes: LTX (with chain + end frame + voice) and Wan
     wait(c, c.post(f"/api/s/{sid}/e/{eid}/takes", json={}).json())
     e = c.get(f"/api/s/{sid}/e/{eid}").json()
@@ -346,25 +343,6 @@ def test_full_pipeline(client):
     c.post(f"/api/s/{sid}/e/{eid}/shots/S01_SH01/take", json={"trim_in": 0.2, "trim_out": 0.1})
     r = c.post(f"/api/s/{sid}/e/{eid}/shots/S01_SH03/next_from_last").json()
     assert r["shots"][3]["frame"]["candidates"][-1]["source"] == "chain"
-
-    # Cut with music
-    music = os.path.join(DATA, "music.mp3")
-    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i", "sine=f=330:d=3", music], check=True)
-    with open(music, "rb") as f:
-        c.post(f"/api/s/{sid}/e/{eid}/music", files={"file": ("m.mp3", f)}, data={"volume": "0.3", "duck": "true"})
-    wait(c, c.post(f"/api/s/{sid}/e/{eid}/cut").json())
-    e = c.get(f"/api/s/{sid}/e/{eid}").json()
-    final = os.path.join(DATA, e["outputs"]["final"])
-    out = subprocess.run(["ffprobe", "-v", "quiet", "-print_format", "json", "-show_streams", "-show_format", final],
-                         capture_output=True, text=True, check=True).stdout
-    info = json.loads(out)
-    assert {s["codec_type"] for s in info["streams"]} == {"video", "audio"}
-    assert abs(float(info["format"]["duration"]) - e["outputs"]["runtime"]) < 0.5
-    srt = open(os.path.join(DATA, e["outputs"]["srt"]), encoding="utf-8").read()
-    assert "Maryam: You came back." in srt
-    edl = open(os.path.join(DATA, e["outputs"]["edl"]), encoding="utf-8").read()
-    assert "FROM CLIP NAME: S01_SH01_t001.mp4" in edl
-
 
 def test_validation_error_is_clear(client):
     from studio import comfy, settings as st

@@ -849,8 +849,35 @@ def keyframe_prompt(sc: dict, b: dict, chars: dict, wardrobe: dict, first_of_sce
     return " ".join(x for x in lines if x)
 
 
-def clip_prompt(b: dict, style: dict) -> str:
-    return f"{b['motion'].strip()} Static camera unless stated. {_look(style)}."
+def gaze_text(b: dict, names: dict, nb: dict | None = None) -> str:
+    """Who looks at whom during the clip, from the beat it starts at and the beat it lands on: the pictures pass their
+    eye checks, but without this the video lets the eyes wander between them (Hakon: 'eye contact has to be
+    improved' on The Tap)."""
+    facts = {f.get("who"): f for f in (b.get("facts") or [])}
+    for f in (nb or {}).get("facts") or []:
+        facts[f.get("who")] = f                      # where the move ends wins
+    present = set(b.get("present") or []) | set((nb or {}).get("present") or [])
+    out, done = [], set()
+    for who, f in facts.items():
+        tgt = f.get("looks_at") or ""
+        if who not in present or tgt not in names or tgt == who or who in done:
+            continue
+        back = facts.get(tgt) or {}
+        if back.get("looks_at") == who and tgt in present:
+            out.append(f"{names.get(who, who)} and {names[tgt]} look straight into each other's eyes and hold "
+                       f"that eye contact.")
+            done |= {who, tgt}
+        else:
+            out.append(f"{names.get(who, who)} keeps looking at {names[tgt]}.")
+            done.add(who)
+    if out:
+        out.append("Nobody looks into the camera.")
+    return " ".join(out)
+
+
+def clip_prompt(b: dict, style: dict, names: dict | None = None, nb: dict | None = None) -> str:
+    gaze = gaze_text(b, names or {}, nb)
+    return f"{b['motion'].strip()} {gaze} Static camera unless stated. {_look(style)}."
 
 
 # ── jobs ───────────────────────────────────────────────────────────────
@@ -1450,7 +1477,7 @@ def make_clips(cx: _Ctx, beat_ids=None, force=False):
                 raise OverBudget(f"Stopped before {b['id']}: the next Vivix clip ({price} credits) would pass this "
                                  f"job's budget of {budget} credits ({spent} spent). Make video again to continue.")
             hi = (720, 1280) if cx.size["video"][0] < cx.size["video"][1] else (1280, 720)
-            seconds = film_video.render_vivix(cx.job, cx.s, clip_prompt(b, cx.style), cx.abs(first),
+            seconds = film_video.render_vivix(cx.job, cx.s, clip_prompt(b, cx.style, cx.names, nb), cx.abs(first),
                                               cx.abs(last) if last else None, seconds, dest, hi)
             spent += price
             cx.film["credits_spent"] = int(cx.film.get("credits_spent") or 0) + price
@@ -1461,11 +1488,12 @@ def make_clips(cx: _Ctx, beat_ids=None, force=False):
             if voice:                               # the clip lasts as long as the line, plus a breath
                 seconds = max(seconds, round(duration_of(voice) + 0.5, 2))
             film_video.render_clip(cx.s, film_video.prompt_for(b, cx.names, _look(cx.style),
-                                                               [d["speaker"] for d in on_screen_lines(b)]),
+                                                               [d["speaker"] for d in on_screen_lines(b)],
+                                                               gaze=gaze_text(b, cx.names, nb)),
                                    cx.abs(first), cx.abs(last) if last else None, seconds, cx.seed + n, dest,
                                    cx.size["video"], voice=voice)
         else:
-            render_clip(cx.s, clip_prompt(b, cx.style), cx.abs(first), cx.abs(last) if last else None, seconds,
+            render_clip(cx.s, clip_prompt(b, cx.style, cx.names, nb), cx.abs(first), cx.abs(last) if last else None, seconds,
                         cx.size["video"], cx.seed + n, dest)
         b["clip"] = {"file": store.rel(dest), "mode": cp["mode"], "to": cp["to"], "seconds": seconds,
                      "from": _clip_key(b, nb), "trim": None, "checks": [], "engine": engine,

@@ -138,7 +138,7 @@ def _copy(src, dst):
     return dst
 
 
-def prompt_for(beat: dict, names: dict, look: str, speaking: list[str]) -> str:
+def prompt_for(beat: dict, names: dict, look: str, speaking: list[str], gaze: str = "") -> str:
     """LTX prompt: the movement, who speaks (their mouth moves with the line), everyone else listening, and a
     living, natural performance (breathing, blinks, small weight shifts) instead of a frozen pose."""
     parts = [beat.get("motion") or beat.get("text") or ""]
@@ -146,6 +146,8 @@ def prompt_for(beat: dict, names: dict, look: str, speaking: list[str]) -> str:
         if d.get("speaker") in speaking:
             parts.append(f"{names.get(d['speaker'], d['speaker'])} speaks the line \"{d.get('line')}\" "
                          f"{('(' + d['emotion'] + ')') if d.get('emotion') else ''}, lips moving with the words.")
+    if gaze:
+        parts.append(gaze)
     quiet = [names.get(c, c) for c in beat.get("present") or [] if c not in speaking]
     if quiet:
         parts.append(", ".join(quiet) + (" listens" if speaking else " stays silent") + ", mouth closed.")

@@ -13,3 +13,6 @@ Made by `python -m studio.bench`. First try = beats whose first batch of picture
 | 2026-12-06 | poses2 | bench_entrance | 6 | 3 | 48 | 6 | 0 | 25.5 | 9.62 | 1: "everything is wrong" (spin on the turn, close-up looks the wrong way, his reaction aimed past her) |
 | 2026-12-06 | poses2 | bench_dialogue | 6 | 6 | 24 | 0 | 0 | 45.9 | 9.72 | ok story; motion robotic, eye contact weak, lines silent |
 | 2026-12-06 | poses2 | bench_walk | 8 | 0 | 12 | 2 | 1 | - | - | |
+| 2026-12-06 | vivix | bench_entrance | 6 | 4 | 40 | 4 | 0 | 22.0 | 15.06 | 0: scene, positions, camera fundamentally wrong; dropped as a test film |
+| 2026-12-06 | vivix | bench_dialogue | 6 | 5 | 28 | 1 | 0 | 40.3 | 17.38 | 5: good enough |
+| 2026-12-06 | vivix | bench_walk | 7 | 6 | 32 | 1 | 0 | 60.7 | 22.62 | 4: eye contact must improve |

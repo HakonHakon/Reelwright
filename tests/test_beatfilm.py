@@ -444,3 +444,11 @@ def test_vivix_clips_spend_within_the_credit_budget(project, engines, monkeypatc
     film = store.get_episode(sid, eid)["film"]
     assert len(made) == 2 and made[0] == (True, (720, 1280)) and film["credits_spent"] == 50
     assert calls["clips"] == []                                        # nothing went to the local engines
+
+
+def test_video_prompts_say_who_looks_at_whom():
+    names = {"maryam": "Maryam", "hakon": "Hakon"}
+    b = {"present": ["maryam", "hakon"], "motion": "She turns.", "facts": [{"who": "maryam", "looks_at": ""}]}
+    nb = {"present": ["maryam", "hakon"], "facts": [{"who": "maryam", "looks_at": "hakon"}, {"who": "hakon", "looks_at": "maryam"}]}
+    p = beatfilm.clip_prompt(b, {"look": "film"}, names, nb)
+    assert "Maryam and Hakon look straight into each other's eyes" in p and "Nobody looks into the camera" in p

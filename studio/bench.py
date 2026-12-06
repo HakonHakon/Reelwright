@@ -1,4 +1,4 @@
-"""Film scorecard: three fixed test films made the same way every time, so a pipeline change is only kept when it
+"""Film scorecard: one fixed test film (The Tap) made the same way every time, so a pipeline change is only kept when it
 moves the numbers.
 
     .venv/bin/python -m studio.bench start [label]   # queue the three films in the running studio (needs :8020)
@@ -19,15 +19,8 @@ from . import character_library, settings, store
 
 API = "http://127.0.0.1:8020"
 FILMS = {
-    "bench_entrance": ("Pink Kitchen", (
-        "Maryam stands alone in her kitchen at sunset, calmly sipping coffee. Hakon walks in through the doorway behind "
-        "her wearing a bright pink sports bra and pink leggings and strikes a proud pose. She doesn't notice at first, "
-        "then turns, sees him and is completely shocked. Close-up on her shocked face looking at him. Cut to Hakon, "
-        "grinning proudly at her and flexing. About 10 seconds, no dialogue.")),
-    "bench_dialogue": ("The Envelope", (
-        "Night, a small kitchen table. Maryam and Hakon sit facing each other. Hakon slides an envelope across the "
-        "table to her. She opens it, reads it, then looks up at him with happy tears and says: \"You got the "
-        "tickets?\" Hakon smiles and nods: \"Paris. Next week.\" About 12 seconds.")),
+    # bench_entrance (Pink Kitchen) dropped 2026-12-06: Hakon scored it 0 as a test scene (staging fundamentally off).
+    # bench_dialogue (The Envelope) scored 5 with Vivix on 2026-12-06; Hakon: one test project only, The Tap.
     "bench_walk": ("The Tap", (
         "Dusk on a quiet city sidewalk. Maryam walks toward the camera talking on her phone. Hakon runs up behind "
         "her and taps her shoulder. She turns round, sees him, lowers the phone and hugs him. About 10 seconds, no "

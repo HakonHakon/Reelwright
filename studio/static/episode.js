@@ -3,8 +3,8 @@
 
 // "Film" is the beat film (film.js): checked keyframes, then video between them. The numbered stages after it are
 // the older per-shot workflow, kept for manual work.
-const TABS = [["film", "Film", null, "Film"], ["story", "1. Story", null, "Story"], ["shots", "2. Shot list", "shots", "Shots"], ["frames", "3. Multi-shot video", "frames", "Create"],
-  ["animatic", "4. Animatic", "animatic", "Animatic"], ["takes", "5. Takes", "takes", "Takes"], ["cut", "6. Cut", null, "Cut"]];
+// Film is the main workflow. Keep the established Takes editor available during and after migration.
+const TABS = [["film", "Film", null, "Film"], ["takes", "Takes editor", "takes", "Takes"]];
 const FRAMINGS = ["extreme wide", "wide", "full", "medium wide", "medium", "medium close-up", "close-up", "extreme close-up", "over-the-shoulder", "two-shot", "insert"];
 const POSITIONS = ["left", "right", "center", "background", "foreground"];
 const CAMERAS = ["static", "static, eye level", "static, low angle", "slow push-in", "slow push-in, eye level", "slow tilt up", "tracking", "handheld"];
@@ -33,7 +33,7 @@ function planNotices(e) {
 // The panel is drawn at its final height straight away (last result, or a placeholder of the same height) and
 // filled in when the readiness check returns, so nothing below it jumps while the page is in use.
 const ELEMENTS_HTML = {};
-const ELEMENT_TABS = ["story", "shots", "frames"];   // the Film tab shows its own cast and set   // where references are approved; Takes/Cut keep the editor's space
+const ELEMENT_TABS = [];   // Cast & sets now lives inside Film.
 const ELEMENTS_PLACEHOLDER = `<details class="card"><summary><b>Elements</b> <span class="chip">…</span>
   <span class="muted small">Characters and locations are kept consistent by their reference images.</span></summary></details>`;
 async function paintElements(host, ctx) {
@@ -332,15 +332,16 @@ async function openMovieDirectorForShot(ctx, shotId, asset) {
 async function viewEpisode(view, sid, eid, tab, filmSection = "story") {
   const [d, e] = await Promise.all([getSeries(sid), GET(`/api/s/${sid}/e/${eid}`)]);
   const ctx = { sid, eid, d, e, base: `/api/s/${sid}/e/${eid}`, chars: d.bible.characters, locs: d.bible.locations, filmSection };
-  const movieDirectorPage = d.series.production_type === "movie" && tab === "director";
-  document.body.classList.toggle("movie-director-mode", movieDirectorPage);
-  Director.open = movieDirectorPage;
+  const legacyEpisode = !!(e.shots?.length && !e.film?.scenes?.length);
+  if (tab === "director" || (!legacyEpisode && !["film", "takes"].includes(tab))) { location.hash = `#/s/${sid}/e/${eid}/film`; return; }
+  document.body.classList.remove("movie-director-mode");
+  Director.open = false;
   Director.movieStateAt = e.movie_director?.updated_at || "";
   crumbs([[d.series.name, `#/s/${sid}`], [e.title, null]]);
   view.innerHTML = `<div id="ep-head"></div><div id="director-panel"></div><div id="tab"></div>`;
   const paintHead = () => {
     const e = ctx.e, g = e.gates || {};
-    const done = { film: !!e.film?.output?.file, story: e.shots.length > 0 || (e.scenes || []).length > 0, shots: !!g.shots, frames: !!g.frames, animatic: !!g.animatic, takes: !!g.takes, cut: !!(e.outputs && e.outputs.final) };
+    const done = { film: !!e.film?.output?.file, takes: !!g.takes };
     const nDone = Object.values(done).filter(Boolean).length;
     $("#ep-head").innerHTML = `
     <div class="page-head"><div class="grow"><h1>${esc(e.title)}</h1>
@@ -364,12 +365,11 @@ async function viewEpisode(view, sid, eid, tab, filmSection = "story") {
   };
   paintHead();
   paintDirector($("#director-panel"), ctx);
-  if (!movieDirectorPage) document.body.classList.add("has-stepper");  // phones: the stage stepper takes the bottom bar
+  document.body.classList.add("has-stepper");  // phones: the stage stepper takes the bottom bar
   const el = $("#tab");
   // Keep the Takes editor available for existing episodes; other legacy tabs land on the read-only converter view.
-  const legacyEpisode = !movieDirectorPage && tab !== "takes" && e.shots?.length && !e.film?.scenes?.length;
-  const fn = { film: tabFilm, story: tabStory, shots: tabShots, frames: tabFrames, animatic: tabAnimatic, takes: tabTakes, cut: tabCut }[tab] || tabStory;
-  if (legacyEpisode) {
+  const fn = tab === "takes" ? tabTakes : tabFilm;
+  if (legacyEpisode && tab !== "takes") {
     const rows = e.shots.map((shot, i) => {
       const candidates = shot.frame?.candidates || [], frame = candidates[shot.frame?.selected] || (shot.first_frame ? { file: shot.first_frame } : null);
       const takes = shot.takes?.items || [], take = takes[shot.takes?.selected] || null;
@@ -381,30 +381,7 @@ async function viewEpisode(view, sid, eid, tab, filmSection = "story") {
       try { await POST(`${ctx.base}/convert_film`, {}); location.hash = `#/s/${sid}/e/${eid}/film`; }
       catch (error) { toast(String(error.message || error), true); }
     };
-  } else if (!movieDirectorPage) await fn(el, ctx);
-  else {
-    Director.moviePoll = setInterval(async () => {
-      if (!location.hash.includes(`/e/${encodeURIComponent(eid)}/director`)) { clearInterval(Director.moviePoll); Director.moviePoll = null; return; }
-      if (Director.moviePollBusy) return;
-      Director.moviePollBusy = true;
-      try {
-        const state = await POST(`${ctx.base}/movie-director/pulse`, {});
-        if (!location.hash.includes(`/e/${encodeURIComponent(eid)}/director`)) return;
-        ctx.e.movie_director = state;
-        Director.movieStateAt = state.updated_at || Director.movieStateAt;
-        const host = $("#director-panel");
-        paintDirectorProgress(host, ctx, state);
-        const messages = (await GET(`${ctx.base}/director`)).messages || [];
-        if (directorChatStamp(messages) !== Director.chatStamp) {
-          if (document.activeElement?.id === "dir-input") Director.chatDirty = true;
-          else await paintDirector(host, ctx, state, messages);
-        }
-      } catch {
-        const status = $("#dir-progress", $("#director-panel"));
-        if (status) status.innerHTML = `<div class="dir-progress-top"><b>Reconnecting to the Director…</b><span>Progress is saved</span></div><div class="dir-progress-track"><i class="indeterminate"></i></div>`;
-      } finally { Director.moviePollBusy = false; }
-    }, 2500);
-  }
+  } else await fn(el, ctx);
   const bulkRoot = () => (tab === "takes" ? $("#take-library", el) : el);
   const setupBulk = () => {
     if (tab !== "frames" && tab !== "takes") return;

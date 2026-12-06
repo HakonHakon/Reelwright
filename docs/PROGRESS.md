@@ -219,6 +219,10 @@ Plan: `docs/FILM-TAB-PLAN.md`.
   episodes to preserve the user's existing Take editor; other unconverted legacy views land on the read-only
   conversion screen. The existing Take timeline browser regression passed. Next: Phase 8, remove legacy navigation and only dead code,
   keeping the Take editor and its routes working.
+- Phase 8 started: retired Story, Shot list, Multi-shot video, Animatic and old Cut from episode navigation, removed
+  the Elements panel, and redirected the old movie-director page to Film. Film and the original Takes editor remain
+  the only episode navigation entries. The Takes browser regression passed after keeping its route available for
+  legacy episodes. Next, audit and remove only endpoints/jobs/modules no longer used by Film or Takes.
 
 ## main: Beat film, the Film tab (2026-12-05/06)
 Local-first replacement for per-shot generation; the per-shot stages stay as the numbered tabs. Code:

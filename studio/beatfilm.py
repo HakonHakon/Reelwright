@@ -1127,17 +1127,132 @@ def _progress(cx: _Ctx, done: int, total: int):
         cx.job.progress = [done, total]
 
 
+def _font(size: int, bold: bool = False):
+    from PIL import ImageFont
+    name = "DejaVuSans-Bold.ttf" if bold else "DejaVuSans.ttf"
+    for path in (f"/usr/share/fonts/truetype/dejavu/{name}", name):
+        try:
+            return ImageFont.truetype(path, size)
+        except OSError:
+            continue
+    return ImageFont.load_default()
+
+
+def _wrap(draw, text: str, font, width: int, lines: int) -> list[str]:
+    words, out, cur = (text or "").split(), [], ""
+    for w in words:
+        test = f"{cur} {w}".strip()
+        if draw.textlength(test, font=font) <= width:
+            cur = test
+        else:
+            out.append(cur)
+            cur = w
+        if len(out) == lines:
+            break
+    if cur and len(out) < lines:
+        out.append(cur)
+    if len(out) == lines and " ".join(out) != " ".join(words):
+        out[-1] = out[-1].rstrip(".,;") + "…"
+    return out
+
+
+def storyboard_page(film: dict, title: str, dest: str, panel_w: int = 360) -> str | None:
+    """One comic-book page of the film: every beat's chosen picture as a numbered panel in film order, with its
+    caption under it; scenes start a new row with their title; a stopped or failing beat gets a red frame."""
+    from PIL import Image, ImageDraw
+    panels = []
+    for sc in film.get("scenes") or []:
+        for n, b in enumerate(sc.get("beats") or [], 1):
+            panels.append((sc, n, b))
+    if not panels:
+        return None
+    first = next((store.abs_media(b["keyframe"]["selected"]) for _, _, b in panels
+                  if (b.get("keyframe") or {}).get("selected")), None)
+    ratio = 16 / 9
+    if first and os.path.exists(first):
+        with Image.open(first) as im:
+            ratio = im.height / im.width
+    ph = int(panel_w * ratio)
+    cols = 4 if ratio > 1 else 3
+    gutter, cap_h, head_h, scene_h = 18, 64, 110, 40
+    f_title, f_scene, f_num, f_cap = _font(34, True), _font(22, True), _font(20, True), _font(16)
+    # layout: rows per scene
+    rows = []
+    for sc in film.get("scenes") or []:
+        beats = sc.get("beats") or []
+        for k in range(0, len(beats), cols):
+            rows.append((sc if k == 0 else None, [(sc, k + j + 1, b) for j, b in enumerate(beats[k:k + cols])]))
+    width = cols * panel_w + (cols + 1) * gutter
+    height = head_h + sum((scene_h if sc else 0) + ph + cap_h + gutter for sc, _ in rows) + gutter
+    page = Image.new("RGB", (width, height), (250, 248, 242))
+    d = ImageDraw.Draw(page)
+    d.text((gutter, 24), title or "Storyboard", font=f_title, fill=(20, 20, 20))
+    brief = _wrap(d, film.get("brief") or "", f_cap, width - 2 * gutter, 2)
+    for k, line in enumerate(brief):
+        d.text((gutter, 66 + 20 * k), line, font=f_cap, fill=(90, 90, 90))
+    y = head_h
+    for sc, row in rows:
+        if sc:
+            d.text((gutter, y + 8), f"{sc.get('id')}  {sc.get('title') or ''}", font=f_scene, fill=(20, 20, 20))
+            y += scene_h
+        for j, (s_, n, b) in enumerate(row):
+            x = gutter + j * (panel_w + gutter)
+            kf = b.get("keyframe") or {}
+            path = store.abs_media(kf["selected"]) if kf.get("selected") else None
+            if path and os.path.exists(path):
+                with Image.open(path) as im:
+                    page.paste(im.convert("RGB").resize((panel_w, ph)), (x, y))
+            else:
+                d.rectangle((x, y, x + panel_w, y + ph), fill=(225, 222, 215))
+                d.text((x + 16, y + ph // 2 - 10), "not drawn yet", font=f_cap, fill=(120, 120, 120))
+            bad = kf.get("status") in ("stuck", "failing")
+            d.rectangle((x - 2, y - 2, x + panel_w + 1, y + ph + 1), outline=(200, 30, 30) if bad else (20, 20, 20),
+                        width=4 if bad else 3)
+            # number badge
+            d.rectangle((x, y, x + 40, y + 30), fill=(20, 20, 20))
+            d.text((x + 8, y + 4), str(n), font=f_num, fill=(255, 255, 255))
+            if kf.get("status") == "stuck":
+                d.rectangle((x + panel_w - 150, y, x + panel_w, y + 30), fill=(200, 30, 30))
+                d.text((x + panel_w - 142, y + 6), "stopped here", font=f_cap, fill=(255, 255, 255))
+            shot = "new shot" if b.get("cut") else "same shot"
+            cap = f"{b.get('text') or ''} ({b.get('framing') or ''}, {shot})"
+            for k, line in enumerate(_wrap(d, cap, f_cap, panel_w, 3)):
+                d.text((x, y + ph + 6 + 19 * k), line, font=f_cap, fill=(30, 30, 30))
+        y += ph + cap_h + gutter
+    os.makedirs(os.path.dirname(dest), exist_ok=True)
+    page.save(dest, quality=90)
+    return dest
+
+
+def make_storyboard(cx: _Ctx) -> str | None:
+    """The storyboard page, made again whenever pictures change (kept in film["storyboard"])."""
+    try:
+        dest = os.path.join(cx.dir, "out", f"storyboard_{cx.seed}.jpg")
+        title = (store.get_episode(cx.sid, cx.eid) or {}).get("title") or cx.film.get("title") or "Storyboard"
+        if storyboard_page(cx.film, title, dest):
+            cx.film["storyboard"] = store.rel(dest)
+            cx.save()
+            return dest
+    except Exception as exc:
+        cx.say(f"(storyboard not made: {exc})")
+    return None
+
+
 def make_keyframes(cx: _Ctx, beat_ids=None, force=False):
-    """Draw missing keyframes; with beat_ids, redraw those and every later beat of their scenes."""
+    """Draw missing keyframes; with beat_ids, redraw those and every later beat of their scenes. The storyboard page
+    is made at the end, and also when a beat stops the film (it then shows where)."""
     make_plates(cx)
     for sc in cx.film["scenes"]:
         make_costumes(cx, sc)
     redo = set(dependents(cx.film, beat_ids)) if beat_ids else set()
     todo = [(sc, i) for sc in cx.film["scenes"] for i, b in enumerate(sc["beats"]) if not redo or b["id"] in redo]
-    for n, (sc, i) in enumerate(todo):
-        _progress(cx, n, len(todo))
-        b = sc["beats"][i]
-        make_keyframe(cx, sc, i, force=force or b["id"] in redo)
+    try:
+        for n, (sc, i) in enumerate(todo):
+            _progress(cx, n, len(todo))
+            b = sc["beats"][i]
+            make_keyframe(cx, sc, i, force=force or b["id"] in redo)
+    finally:
+        make_storyboard(cx)
     _progress(cx, len(todo), len(todo))
 
 

@@ -112,6 +112,9 @@ async function tabFilm(el, ctx) {
       <label class="row small" style="margin-top:8px"><input type="checkbox" id="film-control" ${f.director_control !== false ? "checked" : ""}>
         The Director has full control: it applies its own changes and starts the jobs itself (ask it in the Director panel, any language).</label>
     </section>
+    ${f.storyboard ? `<section class="film-storyboard"><h2>Storyboard</h2>
+      <img src="${media(f.storyboard)}" data-zoom="${media(f.storyboard)}" alt="Storyboard: every beat's picture in order">
+      <div class="row small"><a href="${media(f.storyboard)}" download>storyboard.jpg</a><span class="muted">Made again whenever pictures change.</span></div></section>` : ""}
     ${out.file ? `<section class="final-film"><h2>Film · ${fmtSec(out.seconds || 0)}</h2>
       <video class="film-video" playsinline preload="metadata" controls src="${media(out.file)}"></video>
       <div class="row"><a href="${media(out.file)}" download>film.mp4</a></div></section>` : ""}

@@ -390,3 +390,12 @@ def test_replanning_keeps_the_costumes_and_the_director_can_start_the_film(proje
     cast = store.get_episode(sid, eid)["film"]["scenes"][0]["cast"][0]
     assert "ALREADY DRESSED, wardrobe exactly: pink sports bra" in seen["user"]
     assert cast == {"id": "hakon", "wardrobe": "pink sports bra", "costume": "series/x/costume_hakon.png"}
+
+
+def test_keyframes_end_with_a_storyboard_page(project, engines):
+    sid, eid = project
+    beatfilm.job_keyframes(Job(), sid, eid)
+    film = store.get_episode(sid, eid)["film"]
+    page = store.abs_media(film["storyboard"])
+    with Image.open(page) as im:
+        assert im.width > 1000 and im.height > 400          # four panels across, one row of beats plus the title

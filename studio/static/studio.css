@@ -1589,3 +1589,5 @@ body.movie-director-mode .dir-compose textarea { max-height: 220px; }
 @media (max-width: 640px) { .beat-body { grid-template-columns: 1fr; } .beat-pic img, .beat-empty { max-width: 260px; } }
 
 .director-note { margin-top: 6px; padding: 6px 8px; border-left: 3px solid var(--edge); background: var(--paper-2); border-radius: 4px; }
+
+.film-storyboard img { width: 100%; max-width: 1100px; border-radius: 8px; cursor: zoom-in; display: block; margin: 8px 0; }

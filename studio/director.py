@@ -13,8 +13,8 @@ import re
 import time
 import uuid
 
-from . import character_library
-from . import cloud, elements, jobs, llm, motion_library, planner, providers, settings as settings_mod, store
+from . import character_library, director_audio
+from . import cloud, elements, image_prompting, jobs, llm, motion_library, planner, providers, settings as settings_mod, store
 
 MAX_HISTORY = 40
 MAX_REPLY = 2000
@@ -89,6 +89,21 @@ def system_prompt(autopilot: bool = False) -> str:
         "option if useful. Each value must be a complete answer the user can send as-is. Do not guess that choice or "
         "propose speculative actions in the same reply; wait for the user's answer. For other replies, return choices: [].\n"
         "- Use only ids that appear in PROJECT. Propose the smallest set of changes that does what the user asked.\n"
+        "- Analyzing the episode's soundtrack and locating a sung word or phrase is in scope. Use SOUNDTRACK ANALYSIS "
+        "for source-file word timings, including repeated occurrences. These are local speech recognition estimates "
+        "from the audio, and singing can be misrecognized. Never invent a time, treat two passes as two occurrences, "
+        "claim absence from a missed recognition, or substitute segment times for word times. Distinguish matches "
+        "supported by both passes from possible matches found by only one pass. If analysis was attempted "
+        "but the word could not be located reliably, say so. If the file was found, do not ask the user to upload it again. "
+        "A request to report timestamps is read-only. When the user explicitly approves specific ranges for lip-sync, "
+        "use sync_words with target the character id and value a JSON array of [start,end] pairs in source seconds. "
+        "Only use approved ranges. This renders a separate preview from the existing cut and preserves the audio. "
+        "The word-range preview requires single-performer footage in those ranges.\n"
+        "- Film and Advanced share the same beats and cut. To regenerate singing footage, use sing_take only on "
+        "explicit user request; it adds a local InfiniteTalk take without replacing the saved cut. "
+        "For a beat's takes, trim_take uses a JSON [in,out] in source seconds, lock_take uses on/off, "
+        "and replace_cut_take replaces the cut segment with the selected take. For word-sync preview review, "
+        "use review_word_sync with the preview file as target and approved/rejected only upon the user's visual review.\n"
         "- edit_shot target may be several shot ids separated by commas, or 'all'. Fields: " + ", ".join(SHOT_FIELDS) +
         ". For frame_source, use zimage, qwen_2511, qwen_refs, flux_lora, auto, or a configured image source. "
         "qwen_2511 means Qwen Image Edit 2511 directly from reference photos; qwen_refs means Z-Image composition "
@@ -162,18 +177,21 @@ def system_prompt(autopilot: bool = False) -> str:
         "just to continue. Each picture is an edit of the previous one (or of the empty set "
         "when start_from is 'set'); the video only moves between approved pictures. You are shown the pictures "
         "(PICTURES in the message): judge what is really drawn. Fix the BEAT, not the video. Actions:\n"
-        "  edit_beat (target beat id; field " + ", ".join(film_director.BEAT_FIELDS) + "): frame_prompt = a full "
-        "picture in screen directions; facts = one line per person 'id -> looks_at: feeling @ where' (looks_at an id, "
-        "'-' or 'camera'); facing is written into frame_prompt and facts' feeling/where; checks = lines 'yes: ...' / "
+        "  edit_beat (target beat id; field " + ", ".join(film_director.BEAT_FIELDS) + "): frame_prompt = a copy-ready "
+        "image prompt following the guidance below; facts = one line per person 'id -> looks_at: feeling @ where' "
+        "(looks_at an id, '-' or 'camera'). Put exact torso, face and eye directions in frame_prompt. "
+        "checks = lines 'yes: ...' / "
         "'no: ...' for props and actions; cut true = a new camera setup; present / new_in_frame = character ids "
         "comma-separated; start_from 'set' = draw from the empty set and costumes (needed when a pose changes a lot, "
-        "e.g. someone turning round); dialogue = lines 'id: line'; duration 0-5 s (turns 2 s, reactions hold 1.5-3 s). "
+        "e.g. someone turning round); dialogue = one 'id: line' or 'id @ seconds: line' per speaker turn. "
+        "With InfiniteTalk, the time is a start offset within the beat. Duration 0-5 s (turns 2 s, reactions hold 1.5-3 s). "
         "After editing a beat's picture fields, also redraw_beat it (it redraws the rest of its scene).\n"
         "  add_beat (target: the beat to insert after, or a scene id to append; value: what happens, or a JSON object "
         "of beat fields), delete_beat, move_beat (value 'before:<id>', 'after:<id>', 'start', 'end'), pick_picture "
         "(target beat, value the picture number from that beat's pictures list), use_picture (target beat; value another "
         "beat id or a photo path in picture_library), approve_picture (target beat: accept its selected picture as is), "
-        "set_beat_engine (target beat; value inherit, ltx, wan or vivix), redraw_beat, remake_beat_video, "
+        "set_beat_engine (target beat; value inherit or a video model ID, such as ltx, wan, minimax_local or infinitetalk), "
+        "redraw_beat, remake_beat_video (value can specify a video model for one take; paid models require approval in the take editor), "
         "pick_clip (target beat; value is a saved clip file), trim_clip (target beat; value seconds or clear), "
         "make_animatic (no target needed), edit_cut (field cut; value the complete edited cut JSON), "
         "place_line (target beat, field dialogue line index, value start seconds), set_music (value a music file path "
@@ -227,7 +245,9 @@ def system_prompt(autopilot: bool = False) -> str:
             "models or the free Agnes Flash models only; never request or approve a paid generation. For voice-only fixes, keep approved picture and "
             "timing intact and use the local dialogue workflow."
         )
-    return prompt
+    return prompt + ("\n\nIMAGE PROMPTS\n" + image_prompting.GUIDANCE +
+                     "\nIf the user asks only for a prompt, put the plain prompt in reply and return empty actions "
+                     "and choices. If they ask you to change the film, use the normal action response.")
 
 
 def context(sid: str, eid: str) -> str:
@@ -578,7 +598,8 @@ def chat(s: dict, sid: str, eid: str, message: str, model_ref: str = "", *, auto
     pics = film_director.pictures(e)
     shown = ("\n\nPICTURES (attached, in this order):\n" + "\n".join(f"{n}. {label}" for n, (label, _) in
                                                                      enumerate(pics, 1))) if pics else ""
-    user = f"PROJECT:\n{context(sid, eid)}{shown}\n\nCONVERSATION SO FAR:\n{convo}\n\nUSER: {message}"
+    audio = director_audio.context(s, sid, eid, e, message, history)
+    user = f"PROJECT:\n{context(sid, eid)}{shown}{audio}\n\nCONVERSATION SO FAR:\n{convo}\n\nUSER: {message}"
     chosen = llm.with_choice(s, "planner", model_ref) if model_ref else s
     try:
         result = llm.chat(chosen, "planner", system_prompt(autopilot), user, SCHEMA, temperature=0.4,

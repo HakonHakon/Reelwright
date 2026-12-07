@@ -76,6 +76,19 @@ def test_clone_rejects_active_job(client, monkeypatch):
     assert [e["id"] for e in store.list_episodes(sid)] == [eid]
 
 
+def test_episode_sidebar_summary_includes_film_beat_count(client):
+    sid = client.post("/api/series", json={"name": "Film"}).json()["id"]
+    eid = client.post(f"/api/s/{sid}/episodes", json={"title": "Pilot"}).json()["id"]
+    store.update_episode(sid, eid, lambda e: e.update(film={"scenes": [
+        {"beats": [{"id": "B1"}, {"id": "B2"}]}, {"beats": [{"id": "B3"}]},
+    ]}))
+
+    summary = next(row for row in client.get(f"/api/s/{sid}").json()["episodes"] if row["id"] == eid)
+    assert summary["has_film"] is True
+    assert summary["film_beats"] == 3
+    assert summary["shots"] == 0
+
+
 def test_project_and_episode_deletion_is_recoverable(client):
     sid, eid, _ = project(client)
     base = f"/api/s/{sid}"

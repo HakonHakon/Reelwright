@@ -21,7 +21,7 @@ from fastapi.responses import FileResponse, HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
 from PIL import Image, ImageOps
 
-from . import beatfilm, character_library, film_cut, film_director, migrate_film, shot_craft
+from . import beatfilm, character_library, film_cut, film_director, film_manual, film_word_sync, migrate_film, shot_craft, staging
 from . import comfy as comfy_mod
 from . import movie_director
 from . import agnes, assistant, beats, director, elements, blocking, expressions, motion_library, chatgpt_plan, claude_bridge, cloud, dialogue, elevenlabs, higgsfield, jobs, llm, media, planner, prompts, store, providers, timeline, voices, openart, openart_mcp, openart_images
@@ -33,6 +33,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 SHOT_PARSER_URL = os.environ.get("SHOT_PARSER_URL", "http://127.0.0.1:8765").rstrip("/")
 _MOVIE_LOCKS: dict[tuple[str, str], threading.RLock] = {}
 _MOVIE_LOCKS_GUARD = threading.Lock()
+_FILM_CREDIT_QUOTES: dict[str, dict] = {}
+_FILM_CREDIT_QUOTES_LOCK = threading.Lock()
 app = FastAPI(title="Reelwright")
 app.mount("/static", StaticFiles(directory=os.path.join(HERE, "static")), name="static")
 
@@ -343,7 +345,7 @@ def _ai_view(refresh_openart: bool = False):
     s = _s()
     conns = [{**c, "key": cloud.key_source(s, c["id"])} for c in cloud.connections(s)]
     plan_status = chatgpt_plan.status()
-    choices = cloud.choices(s, llm.installed(s["ollama_host"]))
+    choices = cloud.choices(s, llm.installed(s["ollama_host"]), refresh_images=refresh_openart)
     try:
         choices["image"].extend(openart_images.choices(refresh_openart))
     except (openart.OpenArtError, openart_mcp.OpenArtMCPError, ValueError):
@@ -645,7 +647,7 @@ async def assistant_create(
     videos: str = Form(""),
     video_plan: str = Form(""),
 ):
-    """Create a project and queue its bible/scene/shot planning with local uploads."""
+    """Create a project and queue its Film bible/scene/beat planning with local uploads."""
     story = story.strip()
     production_type = production_type.strip().lower()
     if production_type not in {"movie", "series"}:
@@ -681,7 +683,7 @@ async def assistant_create(
 
     s = _s()
     conn, _model = ("", "")
-    selected_ref = "codex" if production_type == "movie" else model_ref.strip() or llm.ref(s, "planner")
+    selected_ref = model_ref.strip() or llm.ref(s, "planner")
     if selected_ref:
         try:
             conn, _model = cloud.resolve_text(s, selected_ref)
@@ -691,11 +693,9 @@ async def assistant_create(
         _require_loopback(request)
         if not chatgpt_plan.status().get("sharing"):
             raise HTTPException(400, "Connect ChatGPT and approve plan usage before selecting this model.")
-    engine = video_engine.strip() or "infinitetalk"
-    try:
-        providers.validate_model(engine, video_model.strip())
-    except ValueError as exc:
-        raise HTTPException(400, str(exc)) from exc
+    # Keep accepting the legacy form fields while the Assistant UI migrates. Film creation only
+    # plans; its video model is selected later from the Film production controls.
+    engine = video_engine.strip() or "wan"
 
     with tempfile.TemporaryDirectory(prefix="reelwright-assistant-") as staging:
         staged_music = None
@@ -806,15 +806,11 @@ async def assistant_create(
                 if os.path.splitext(item["file"])[1].lower() not in image_exts:
                     ep.setdefault("audio_assets", []).append(item["file"])
         store.update_episode(sid, eid, initialize)
-        if production_type == "movie":
-            movie_director.start(sid, eid)
         job = jobs.QUEUE.submit("assistant", f"Create project: {title}", jobs.job_assistant_build,
                                 sid=sid, eid=eid,
                                 model_ref=selected_ref, video_engine=engine,
                                 video_model=video_model.strip(), loop_music=loop_music_value,
-                                generate_frames=(generate_frames_value and production_type != "movie"),
-                                generate_sheets=(production_type != "movie"))
-        movie_director.track_job(sid, eid, job, "planning", None)
+                                generate_frames=False, generate_sheets=False, film_mode=True)
     return {"series": series, "episode": store.get_episode(sid, eid), "job": job.public()}
 
 
@@ -926,8 +922,25 @@ def _image_choice(source) -> str:
     return source
 
 
+def _film_image_billing_problem(source):
+    try:
+        return beatfilm.image_billing_problem(_s(), source)
+    except cloud.CloudError as exc:
+        return str(exc)
+
+
+def _guard_asset_image_model(source):
+    if source not in beatfilm.LOCAL_IMAGE_MODELS and not (
+            cloud.is_image_source(source) or openart_images.is_source(source)):
+        raise ValueError("Choose a connected image model.")
+    problem = _film_image_billing_problem(source)
+    if problem:
+        raise ValueError(problem)
+
+
 def _asset_image_lines(source: str, items: list[tuple[str, str]], aspect: str) -> list[dict]:
     """Get a live OpenArt price for each (operation id, mode), without submitting an image job."""
+    _guard_asset_image_model(source)
     parsed = openart_images.parse_source(source)
     if not parsed:
         return []
@@ -1013,12 +1026,13 @@ def series_get(sid: str):
 
 @app.put("/api/s/{sid}/style")
 def style_put(sid: str, body: dict = Body(...)):
-    if "film_images" in body and body["film_images"] not in beatfilm.FILM_IMAGE_CHOICES:
+    if "film_images" in body and not beatfilm.valid_image_model(body["film_images"]):
         raise HTTPException(400, "Unknown picture model for the Film tab")
-    if "film_video" in body and body["film_video"] not in beatfilm.FILM_VIDEO_CHOICES:
-        raise HTTPException(400, "Unknown video model for the Film tab")
     try:
-        providers.validate_model(body.get("default_engine") or store.get_style(sid)["default_engine"])
+        if body.get("film_video"):
+            film_manual.validate_video(body["film_video"])
+        providers.validate_model(body.get("default_engine") or store.get_style(sid)["default_engine"],
+                                 body.get("default_video_model") or "")
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
     return store.save_style(sid, body)
@@ -3969,19 +3983,59 @@ def get_film_cut(sid: str, eid: str):
 def save_film_cut(sid: str, eid: str, body: dict = Body(...)):
     _film_episode(sid, eid)
     _film_busy(sid, eid)
-    episode = _film_episode(sid, eid)
-    try:
-        saved = film_cut.validate(episode, body, settings_mod.for_episode(_s(), episode))
-    except (ValueError, TypeError, media.MediaError) as exc:
-        raise HTTPException(400, str(exc)) from exc
-
     def apply(ep):
+        try:
+            saved = film_cut.validate(ep, body, settings_mod.for_episode(_s(), ep))
+        except (ValueError, TypeError, media.MediaError) as exc:
+            raise HTTPException(400, str(exc)) from exc
         f = beatfilm.normalize(ep.get("film"))
         f["cut"] = saved
         f["music"] = {**(f.get("music") or {}), "tags": saved["music"]["tags"]}
         ep["film"] = f
     store.update_episode(sid, eid, apply)
-    return film_cut.view(store.get_episode(sid, eid), settings_mod.for_episode(_s(), episode))
+    return get_film_cut(sid, eid)
+
+
+@app.post("/api/s/{sid}/e/{eid}/film/cut/replace-take")
+def film_replace_take(sid: str, eid: str, body: dict = Body(...)):
+    _film_episode(sid, eid)
+    _film_busy(sid, eid)
+    def apply(ep):
+        try:
+            ep["film"]["cut"] = film_cut.replace_take(ep, body.get("beat"), body.get("revision"),
+                                                       settings_mod.for_episode(_s(), ep))
+        except (ValueError, TypeError, media.MediaError) as exc:
+            raise HTTPException(400, str(exc)) from exc
+    store.update_episode(sid, eid, apply)
+    return get_film_cut(sid, eid)
+
+
+@app.get("/api/s/{sid}/e/{eid}/film/cut/waveform")
+def film_cut_waveform(sid: str, eid: str, file: str):
+    ep = _film_episode(sid, eid)
+    cfg = settings_mod.for_episode(_s(), ep)
+    view = film_cut.view(ep, cfg)
+    if file not in view["music_files"] and file not in {line.get("audio") for line in view["cut"]["dialogue"]}:
+        raise HTTPException(404, "Choose audio from this film")
+    try:
+        path = store.abs_media(file)
+        info = media.probe(cfg["ffprobe"], path)
+        return {"duration": info["duration"], "peaks": media.audio_peaks(cfg["ffmpeg"], path)}
+    except (ValueError, OSError, media.MediaError) as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@app.post("/api/s/{sid}/e/{eid}/film/word-sync/review")
+def film_review_word_sync(sid: str, eid: str, body: dict = Body(...)):
+    _film_episode(sid, eid)
+    _film_busy(sid, eid)
+    def apply(ep):
+        try:
+            film_word_sync.review(ep.get("film") or {}, body.get("file"), body.get("review"))
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+    store.update_episode(sid, eid, apply)
+    return {"review": body["review"]}
 
 
 @app.post("/api/s/{sid}/e/{eid}/film/music/upload")
@@ -4019,6 +4073,10 @@ def _film_start(sid: str, eid: str, step: str, body: dict, chain: bool = False):
              "plates": (beatfilm.job_plates, "Draw sets"), "keyframes": (beatfilm.job_keyframes, "Draw keyframes"),
              "clips": (beatfilm.job_clips, "Make video"), "cut": (film_cut.job_render, "Render Film cut"),
              "animatic": (beatfilm.job_animatic, "Make stills animatic"),
+             "word-sync": (film_word_sync.render, "Word-range lip-sync"),
+             "sing-take": (film_word_sync.render_song_take, "Generate local singing take"),
+             "manual-video": (film_manual.job_video, "Generate take"),
+             "manual-image": (film_manual.job_asset_image, "Generate Film picture"),
              "music": (film_cut.job_music, "Generate film score")}
     if step not in steps:
         _404("film step")
@@ -4026,6 +4084,34 @@ def _film_start(sid: str, eid: str, step: str, body: dict, chain: bool = False):
         _film_busy(sid, eid)
     fn, title = steps[step]
     params = {"sid": sid, "eid": eid}
+    if step in {"manual-video", "manual-image"}:
+        try:
+            if step == "manual-video":
+                params["beat_id"] = str(body.get("beat") or "")
+                params["request"] = film_manual.video_request(settings_mod.for_episode(_s(), ep), ep, store.bible(sid),
+                                                              params["beat_id"], str(body.get("model") or ""),
+                                                              str(body.get("audio_source") or ""), body.get("audio_start"))
+                lines = film_manual.video_lines(params["request"], params["beat_id"])
+            else:
+                asset, lines = _film_manual_asset(sid, eid, body)
+                params.update(asset)
+            if lines:
+                params["openart_approval"] = openart.consume_quote(
+                    str(body.get("quote_id") or ""), sid, eid, lines, 1)
+        except (ValueError, TypeError, media.MediaError, openart.OpenArtError, openart_mcp.OpenArtMCPError) as exc:
+            raise HTTPException(400, str(exc)) from exc
+    if step == "sing-take":
+        params["beat_id"] = str(body.get("beat") or "")
+        try:
+            film_word_sync.song_take_plan(ep, params["beat_id"], settings_mod.for_episode(_s(), ep))
+        except (ValueError, media.MediaError) as exc:
+            raise HTTPException(400, str(exc)) from exc
+    if step == "word-sync":
+        params.update(ranges=body.get("ranges"), speaker=str(body.get("speaker") or ""))
+        try:
+            film_word_sync.plan(ep, params["ranges"], params["speaker"])
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
     if step in ("plan", "make"):
         brief = str(body.get("brief") or "").strip()
         if step == "plan" and not brief and not (ep.get("film") or {}).get("brief"):
@@ -4033,11 +4119,97 @@ def _film_start(sid: str, eid: str, step: str, body: dict, chain: bool = False):
         params["brief"] = brief
     elif step in ("keyframes", "clips"):
         params.update(beat_ids=_film_ids(body), force=bool(body.get("force")))
+        film_state = beatfilm.normalize((ep.get("film") or {}))
+        if step == "keyframes":
+            requested = set(params["beat_ids"])
+            selected_beats = [b for scene in film_state.get("scenes", []) for b in scene.get("beats", [])
+                              if not requested or b.get("id") in requested]
+            paid_beats = [b.get("id") for b in selected_beats
+                          if str(b.get("image_model") or "").startswith((openart_images.CLI_PREFIX, openart_images.MCP_PREFIX))]
+            unquotable_beats = [b.get("id") for b in selected_beats
+                                if _film_image_billing_problem(str(b.get("image_model") or ""))]
+            if paid_beats and not body.get("source"):
+                raise HTTPException(409, "These beats use OpenArt credits. Redraw one beat at a time to see its exact credit quote and approve it.")
+            if unquotable_beats and not body.get("source"):
+                raise HTTPException(409, "These API models may bill your provider account, but no pre-generation price quote is available. They are blocked to prevent an unapproved charge.")
+        if step == "keyframes" and body.get("source"):
+            source = str(body["source"])
+            if not beatfilm.valid_image_model(source):
+                raise HTTPException(400, "That image model is not connected or available.")
+            if problem := _film_image_billing_problem(source):
+                raise HTTPException(409, problem)
+            if len(params["beat_ids"]) != 1 or not any(
+                    b["id"] == params["beat_ids"][0] for _, _, b in beatfilm.beats(film_state)):
+                raise HTTPException(400, "Choose one existing beat for a model-specific redraw.")
+            params.update(source=source, exact=True)
+            parsed = openart_images.parse_source(source)
+            if parsed:
+                if len(params["beat_ids"]) != 1:
+                    raise HTTPException(400, "OpenArt redraws one beat at a time.")
+                lines, count = _openart_film_lines(sid, eid, body)
+                quote_id = str(body.get("quote_id") or "")
+                if not quote_id:
+                    raise HTTPException(400, "OpenArt credit approval is required before drawing this beat.")
+                if int(body.get("candidates") or 0) != count:
+                    raise HTTPException(400, "The OpenArt quote changed; request approval again.")
+                try:
+                    params["openart_approval"] = openart.consume_quote(quote_id, sid, eid, lines, count)
+                except (ValueError, openart.OpenArtError) as exc:
+                    raise HTTPException(400, str(exc)) from exc
     elif step == "plates":
         params["scene_id"] = str(body.get("scene_id") or "") or None
+    if step in ("clips", "make"):
+        if step == "make" and str(body.get("brief") or "").strip() and \
+                str(body.get("brief") or "").strip() != str(((ep.get("film") or {}).get("brief") or "")).strip():
+            old_film = beatfilm.normalize(ep.get("film") or {})
+            has_vivix = ((store.bible(sid).get("style") or {}).get("film_video") == "vivix" or
+                         any(b.get("engine") == "vivix" for scene in old_film.get("scenes", [])
+                             for b in scene.get("beats", [])))
+            if has_vivix:
+                raise HTTPException(409, "Re-plan beats before a Vivix render; the new plan must be quoted first.")
+        paid_clips = _film_vivix_clips(sid, ep, body, step)
+        if step == "make" and not (ep.get("film") or {}).get("scenes") and \
+                ((store.bible(sid).get("style") or {}).get("film_video") == "vivix"):
+            raise HTTPException(409, "Plan the beats first so Film can show the exact Vivix credit total before you approve a render.")
+        if paid_clips and not body.get("credit_approved"):
+            raise HTTPException(409, "Get and approve the current Vivix credit quote before starting this Film job.")
+        if paid_clips:
+            quote_id = str(body.get("credit_quote_id") or "")
+            with _FILM_CREDIT_QUOTES_LOCK:
+                quote = _FILM_CREDIT_QUOTES.pop(quote_id, None)
+            if not quote or quote.get("expires_at", 0) < time.time() or \
+                    (quote.get("sid"), quote.get("eid"), quote.get("step"), quote.get("clips")) != \
+                    (sid, eid, step, paid_clips):
+                raise HTTPException(409, "The Vivix credit quote expired or changed. Request a fresh quote and approve it.")
+            aspect = (store.bible(sid).get("style") or {}).get("aspect") or "9:16"
+            ratio = "16:9" if beatfilm.sizes(aspect)["image"][0] > beatfilm.sizes(aspect)["image"][1] else "9:16"
+            from . import film_video
+            current_price = int(film_video.vivix_quote(ratio))
+            if quote.get("credits_per_clip") != current_price or quote.get("total_credits") != paid_clips * 2 * current_price:
+                raise HTTPException(409, "Vivix pricing changed after approval. Request a fresh quote and approve the new total.")
+    if step in {"make", "plates", "keyframes"} and not body.get("source"):
+        default_image = (store.get_style(sid).get("film_images") or "")
+        if (step == "make" or step == "plates" or any(not b.get("image_model") for b in selected_beats)) and (
+                openart_images.is_source(default_image) or _film_image_billing_problem(default_image)):
+            raise HTTPException(409, "The project image model requires individual approval. Use Generate in the card editor to see the price.")
+    if step == "make":
+        all_beats = [b for scene in beatfilm.normalize((ep.get("film") or {})).get("scenes", [])
+                     for b in scene.get("beats", [])]
+        paid_beats = [b.get("id") for b in all_beats
+                      if str(b.get("image_model") or "").startswith((openart_images.CLI_PREFIX, openart_images.MCP_PREFIX))]
+        if paid_beats:
+            raise HTTPException(409, "This film has beats assigned to OpenArt credits. Redraw each one individually so you can approve its exact quote before it starts.")
+        if any(_film_image_billing_problem(str(b.get("image_model") or "")) for b in all_beats):
+            raise HTTPException(409, "This film has an API image model without pre-generation pricing. It is blocked to prevent an unapproved provider charge.")
     if step not in ("plan", "make") and not (ep.get("film") or {}).get("scenes"):
         raise HTTPException(400, "Plan the beats first")
-    out = _submit("film", f"{title} {eid}", fn, **params)
+    approval = params.get("openart_approval")
+    try:
+        out = _submit("film", f"{title} {eid}", fn, **params)
+    except Exception:
+        if approval:
+            openart.release_quote(approval)
+        raise
     job = jobs.QUEUE.jobs.get(out.get("id")) if isinstance(out, dict) else None
     if job is not None:
         job.on_finish = lambda j: _film_job_ended(sid, eid, j)
@@ -4047,6 +4219,182 @@ def _film_start(sid: str, eid: str, step: str, body: dict, chain: bool = False):
                                                "params": {k: v for k, v in params.items() if k not in ("sid", "eid")}}
     store.update_episode(sid, eid, running)
     return out
+
+
+def _openart_film_lines(sid: str, eid: str, body: dict) -> tuple[list[dict], int]:
+    """The quote for one explicit Film beat redraw. One OpenArt generation, no automatic retries."""
+    source = str(body.get("source") or "")
+    parsed = openart_images.parse_source(source)
+    if not parsed:
+        return [], 0
+    engine, model = openart_images.validate_source(source)
+    ids = _film_ids(body)
+    if len(ids) != 1:
+        raise ValueError("OpenArt redraws one beat at a time.")
+    film = beatfilm.normalize(_film_episode(sid, eid).get("film"))
+    sc, index, beat = beatfilm.find_beat(film, ids[0])
+    cx = beatfilm._Ctx(jobs.Job("film", "Image quote", None, {}), sid, eid)
+    refs = [path for path in beatfilm._beat_inputs(cx, sc, index) if os.path.isfile(path)]
+    selected = beat["keyframe"].get("selected")
+    if not refs and selected and os.path.isfile(store.abs_media(selected)):
+        refs.append(store.abs_media(selected))
+    if beat.get("custom_pose_map"):
+        refs.append(store.abs_media(beat["custom_pose_map"]))
+    if refs:
+        openart_images.resolve_refs(refs)
+    auto_pose = beat.get("present") and beatfilm.cfg(cx.s).get("staging", True)
+    mode = "image2image" if refs or auto_pose else "text2image"
+    bible = store.bible(sid)
+    aspect = (bible.get("style") or {}).get("aspect") or "9:16"
+    quote = openart_images.quote(engine, model, mode, aspect, {})
+    return ([{"engine": engine, "shot_id": beat["id"], "model": model, "mode": mode,
+              "credits_per_generation": int(quote["credits_per_generation"])}], 1)
+
+
+def _film_vivix_clips(sid: str, ep: dict, body: dict, step: str) -> int:
+    """Count planned Vivix clips so all Film paths (including Director calls) require explicit approval."""
+    film = beatfilm.normalize(ep.get("film") or {})
+    requested = set(_film_ids(body)) if step == "clips" else None
+    count = 0
+    default = (store.bible(sid).get("style") or {}).get("film_video") or "ltx"
+    changed = step == "make" and bool(str(body.get("brief") or "").strip()) and (
+        str(body["brief"]).strip() != str(film.get("brief") or "").strip())
+    for scene in film["scenes"]:
+        by_id = {beat["id"]: beat for beat in scene["beats"]}
+        for item in beatfilm.clip_plan(scene):
+            beat = by_id[item["beat"]]
+            clip = beat.get("clip") or {}
+            if (requested is not None and beat["id"] not in requested) or clip.get("locked"):
+                continue
+            engine = beat.get("engine") or default
+            if engine != "vivix":
+                continue
+            expected = beatfilm._clip_key(beat, by_id.get(item["to"]), engine)
+            previous = clip.get("from") or []
+            current = clip.get("file") and (previous == expected or
+                       (previous == expected[:2] and (clip.get("engine") or default) == engine))
+            if body.get("force") or changed or not current:
+                count += 1
+    return count
+
+
+def _vivix_clip_quote(sid: str, ep: dict, body: dict, step: str) -> dict:
+    count = _film_vivix_clips(sid, ep, body, step)
+    aspect = (store.bible(sid).get("style") or {}).get("aspect") or "9:16"
+    ratio = "16:9" if beatfilm.sizes(aspect)["image"][0] > beatfilm.sizes(aspect)["image"][1] else "9:16"
+    from . import film_video
+    price = int(film_video.vivix_quote(ratio)) if count else 0
+    attempts = 2  # make_clips can submit once more after a failed technical check
+    maximum = count * attempts * price
+    return {"required": maximum > 0, "clips": count, "credits_per_clip": price,
+            "max_attempts_per_clip": attempts, "total_credits": maximum}
+
+
+@app.post("/api/s/{sid}/e/{eid}/film/credit-quote")
+def film_credit_quote(sid: str, eid: str, body: dict = Body(default={} )):
+    ep = _film_episode(sid, eid)
+    step = str(body.get("step") or "clips")
+    if step not in ("clips", "make"):
+        raise HTTPException(400, "Quote Film clips or Make film.")
+    try:
+        quote = _vivix_clip_quote(sid, ep, body, step)
+        if quote["required"]:
+            quote_id = uuid.uuid4().hex
+            with _FILM_CREDIT_QUOTES_LOCK:
+                now = time.time()
+                for key in [key for key, value in _FILM_CREDIT_QUOTES.items() if value.get("expires_at", 0) < now]:
+                    _FILM_CREDIT_QUOTES.pop(key, None)
+                _FILM_CREDIT_QUOTES[quote_id] = {"sid": sid, "eid": eid, "step": step,
+                                                  "clips": quote["clips"], "credits_per_clip": quote["credits_per_clip"],
+                                                  "total_credits": quote["total_credits"], "expires_at": now + 300}
+            quote["quote_id"] = quote_id
+        return quote
+    except Exception as exc:
+        raise HTTPException(400, f"Could not get the Vivix credit estimate: {exc}") from exc
+
+
+@app.post("/api/s/{sid}/e/{eid}/film/keyframes/quote")
+def film_keyframes_quote(sid: str, eid: str, body: dict = Body(default={})):
+    _film_episode(sid, eid)
+    source = str(body.get("source") or "")
+    try:
+        if not beatfilm.valid_image_model(source):
+            raise ValueError("That image model is not connected or available.")
+        if problem := _film_image_billing_problem(source):
+            raise ValueError(problem)
+        lines, count = _openart_film_lines(sid, eid, body)
+        if not lines:
+            return {"required": False}
+        quote = openart.create_quote(sid, eid, lines, count,
+                                     _s().get("openart_budget") or settings_mod.DEFAULTS["openart_budget"])
+        return {**quote, "required": True, "count": count, "total_images": len(lines) * count}
+    except (KeyError, ValueError, TypeError, openart.OpenArtError, openart_mcp.OpenArtMCPError) as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+def _film_manual_asset(sid, eid, body):
+    source = str(body.get("source") or "")
+    scene_id = str(body.get("scene") or "")
+    cid = str(body.get("character") or "")
+    _guard_asset_image_model("img:" + source if source.startswith("agnes:") else
+                             "zimage" if source == "local" else source)
+    job = jobs.Job("film", "Image quote", None, {})
+    cx = beatfilm._Ctx(job, sid, eid)
+    _, _, refs, operation = film_manual.asset_inputs(cx, scene_id, cid, source)
+    lines = _asset_image_lines(source, [(operation, "image2image" if refs else "text2image")],
+                               cx.style.get("aspect") or "9:16") if openart_images.is_source(source) else []
+    return {"scene_id": scene_id, "cid": cid, "source": source}, lines
+
+
+@app.post("/api/s/{sid}/e/{eid}/film/{kind}/quote")
+def film_manual_quote(sid: str, eid: str, kind: str, body: dict = Body(default={})):
+    ep = _film_episode(sid, eid)
+    try:
+        if kind == "manual-image":
+            _, lines = _film_manual_asset(sid, eid, body)
+        elif kind == "manual-video":
+            beat = str(body.get("beat") or "")
+            request = film_manual.video_request(settings_mod.for_episode(_s(), ep), ep, store.bible(sid),
+                                                beat, str(body.get("model") or ""), str(body.get("audio_source") or ""),
+                                                body.get("audio_start"))
+            lines = film_manual.video_lines(request, beat)
+        else:
+            _404("Film quote")
+        if not lines:
+            return {"required": False}
+        budget = _s().get("openart_budget") or settings_mod.DEFAULTS["openart_budget"]
+        return {**openart.create_quote(sid, eid, lines, 1, budget), "required": True, "count": 1, "total_images": 1}
+    except (ValueError, TypeError, media.MediaError, openart.OpenArtError, openart_mcp.OpenArtMCPError) as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@app.post("/api/s/{sid}/e/{eid}/film/beat/{beat_id}/motion")
+async def film_motion_upload(sid: str, eid: str, beat_id: str, file: UploadFile = File(...)):
+    ep = _film_episode(sid, eid)
+    _film_busy(sid, eid)
+    try:
+        beatfilm.find_beat(beatfilm.normalize(ep.get("film")), beat_id)
+    except KeyError:
+        _404("beat")
+    suffix = os.path.splitext(file.filename or "")[1]
+    path = await _save_upload(file, os.path.join(store.ep_dir(sid, eid), "film", "motion"),
+                              f"motion_{time.time_ns()}{suffix}")
+    try:
+        if not media.probe(_s()["ffprobe"], path)["width"]:
+            raise ValueError("Upload a playable motion video.")
+        _film_busy(sid, eid)
+        def save(episode):
+            film = beatfilm.normalize(episode.get("film"))
+            _, _, beat = beatfilm.find_beat(film, beat_id)
+            beat["motion_ref"] = store.rel(path)
+            episode["film"] = film
+        store.update_episode(sid, eid, save)
+    except (ValueError, media.MediaError, HTTPException, KeyError) as exc:
+        os.unlink(path)
+        if isinstance(exc, HTTPException):
+            raise
+        raise HTTPException(400, "Upload a playable motion video.") from exc
+    return {"file": store.rel(path)}
 
 
 def _film_jobs(sid, eid, states=("queued", "running")):
@@ -4164,7 +4512,7 @@ def _set_action_status(sid, eid, aid, status, error=""):
 
 FILM_BEAT_FIELDS = {"text": str, "frame_prompt": str, "motion": str, "framing": str, "duration": (int, float),
                     "cut": bool, "present": list, "new_in_frame": list, "checks": list, "dialogue": list,
-                    "facts": list, "start_from": str, "engine": str}
+                    "facts": list, "start_from": str, "end_reference": str, "engine": str, "image_model": str}
 FILM_SCENE_FIELDS = {"title": str, "location": str, "blocking": str, "cast": list, "positions": list}
 
 
@@ -4185,6 +4533,7 @@ def film_edit(sid: str, eid: str, body: dict = Body(default={})):
     {beat: id, use: source-beat-or-library-photo} |
     {scene: id, plate: file} | {beat: id, approve: bool}"""
     _film_episode(sid, eid)
+    _film_busy(sid, eid)
     chars = set(store.bible(sid)["characters"])
     result = {}
 
@@ -4199,6 +4548,7 @@ def film_edit(sid: str, eid: str, body: dict = Body(default={})):
                 sc, _, b = beatfilm.find_beat(film, body["beat"])
             except KeyError:
                 raise HTTPException(404, "beat not found") from None
+            prior_engine = b.get("engine")
             for k, v in (body.get("set") or {}).items():
                 if k not in FILM_BEAT_FIELDS or not isinstance(v, FILM_BEAT_FIELDS[k]) or isinstance(v, bool) != (k == "cut"):
                     raise HTTPException(400, f"cannot set {k}")
@@ -4206,18 +4556,28 @@ def film_edit(sid: str, eid: str, body: dict = Body(default={})):
                     raise HTTPException(400, f"unknown character in {k}")
                 if k == "start_from" and v not in ("previous", "set"):
                     raise HTTPException(400, "start_from is previous or set")
+                if k == "end_reference" and v not in {"", "hold", *(x["id"] for x in sc["beats"] if x is not b)}:
+                    raise HTTPException(400, "Choose another beat in this scene for the end picture")
                 if k == "framing" and v not in beatfilm.FRAMINGS:
                     raise HTTPException(400, "unknown framing")
+                if k == "image_model" and not beatfilm.valid_image_model(v):
+                    raise HTTPException(400, "that image model is not connected or available")
                 if k == "facts":
                     v = [{"who": str(f.get("who", "")), "looks_at": str(f.get("looks_at", "")),
                           "feeling": str(f.get("feeling", ""))[:60], "where": str(f.get("where", ""))[:200],
-                          "facing": str(f.get("facing", "")) if f.get("facing") in ("camera", "away", "left", "right") else ""}
+                          "facing": str(f.get("facing", "")) if f.get("facing") in ("camera", "away", "left", "right") else "",
+                          **({"pose": str(f["pose"])} if f.get("pose") in staging.POSE_TYPES else {})}
                          for f in v if isinstance(f, dict)]
                     if not {f["who"] for f in v} <= chars or not {f["looks_at"] for f in v} <= chars | {"", "camera"}:
                         raise HTTPException(400, "facts name an unknown character")
                 if k == "checks":
                     v = [{"q": str(c.get("q", ""))[:300], "expect": bool(c.get("expect", True))}
                          for c in v if isinstance(c, dict) and str(c.get("q", "")).strip()]
+                if k == "dialogue":
+                    try:
+                        v = film_director.dialogue_lines(v, chars, b.get("dialogue") or [])
+                    except film_director.Invalid as exc:
+                        raise HTTPException(400, str(exc)) from exc
                 b[k] = v
             if "select" in body:
                 files = {c["file"] for c in [*(b["keyframe"].get("candidates") or []),
@@ -4242,43 +4602,37 @@ def film_edit(sid: str, eid: str, body: dict = Body(default={})):
                     kf.setdefault("candidates", []).append({**source, "file": path})
                 kf["selected"], kf["manual"], kf["approved"], kf["status"] = path, path if source.get("manual") else None, True, "approved"
             if "engine" in (body.get("set") or {}):
-                engine = (body["set"].get("engine") or "").strip().lower()
-                if engine not in ("", "ltx", "wan", "vivix"):
-                    raise HTTPException(400, "unknown beat video engine")
+                engine = (body["set"].get("engine") or "").strip()
+                if engine and engine != prior_engine:
+                    try:
+                        film_manual.validate_video(engine)
+                    except (ValueError, openart.OpenArtError, openart_mcp.OpenArtMCPError) as exc:
+                        raise HTTPException(400, str(exc)) from exc
                 b["engine"] = engine
             if "approve" in body:
                 if body["approve"] and not b["keyframe"].get("selected"):
                     raise HTTPException(400, "this beat has no picture to approve")
                 b["keyframe"]["approved"] = bool(body["approve"])
                 b["keyframe"]["status"] = "approved" if body["approve"] else "failing"
-            if "pick_clip" in body or "trim_clip" in body:
-                clip = b.setdefault("clip", {})
-                history = clip.setdefault("history", [])
+            try:
                 if "pick_clip" in body:
-                    choice = str(body["pick_clip"])
-                    candidate = next((x for x in history if isinstance(x, dict) and x.get("file") == choice), None)
-                    if not candidate:
-                        raise HTTPException(400, "not one of this beat's clips")
-                    clip.update({k: copy.deepcopy(v) for k, v in candidate.items() if k not in ("history", "selected")})
-                    clip["history"], clip["selected"] = history, choice
+                    beatfilm.pick_clip(b, body["pick_clip"])
+                if "take_lock" in body or "take_trim" in body:
+                    beatfilm.edit_take(b, lock=body.get("take_lock"), trim=body.get("take_trim"))
                 if "trim_clip" in body:
+                    clip = b.get("clip") or {}
+                    if clip.get("locked"):
+                        raise ValueError("Unlock the take before trimming it")
                     raw = body["trim_clip"]
                     if raw in (None, ""):
                         clip["trim_manual"] = None
+                        for item in clip.get("history") or []:
+                            if item.get("file") == clip.get("file"):
+                                item["trim_manual"] = None
                     else:
-                        try:
-                            trim = float(raw)
-                            path = store.abs_media(clip["file"])
-                            duration = beatfilm.duration_of(path)
-                        except (TypeError, ValueError, KeyError, OSError):
-                            raise HTTPException(400, "trim needs a valid clip and a time in seconds") from None
-                        if not math.isfinite(trim) or trim <= 0 or (duration and trim > duration + 0.05):
-                            raise HTTPException(400, "trim must be after zero and within the clip duration")
-                        clip["trim_manual"] = round(trim, 2)
-                    for item in history:
-                        if isinstance(item, dict) and item.get("file") == clip.get("file"):
-                            item["trim_manual"] = clip["trim_manual"]
-                            break
+                        beatfilm.edit_take(b, trim=[clip.get("trim_in_manual", 0), raw])
+            except (ValueError, TypeError, KeyError, OSError) as exc:
+                raise HTTPException(400, str(exc)) from exc
         elif body.get("scene"):
             sc = next((x for x in film["scenes"] if x["id"] == body["scene"]), None) or _404("scene")
             for k, v in (body.get("set") or {}).items():
@@ -4337,11 +4691,7 @@ def film_cast_library(sid: str, eid: str, scene_id: str, body: dict = Body(...))
     return {"character": person, "film": store.get_episode(sid, eid).get("film")}
 
 
-@app.post("/api/s/{sid}/e/{eid}/film/{beat_id}/picture")
-async def film_upload_picture(sid: str, eid: str, beat_id: str, file: UploadFile = File(...)):
-    """Upload a manual beat picture. It is selected for review but never treated as approved automatically."""
-    _film_episode(sid, eid)
-    _film_busy(sid, eid)
+async def _read_film_image(file: UploadFile) -> Image.Image:
     data = await file.read(30 * 1024 * 1024 + 1)
     if len(data) > 30 * 1024 * 1024:
         raise HTTPException(413, "Choose a picture smaller than 30 MB")
@@ -4355,6 +4705,67 @@ async def film_upload_picture(sid: str, eid: str, beat_id: str, file: UploadFile
         raise
     except (OSError, ValueError, Image.DecompressionBombError) as exc:
         raise HTTPException(415, "This picture could not be opened. Try a JPEG, PNG or WebP image.") from exc
+    return image
+
+
+@app.get("/api/film/pose-preview/{pose}")
+def film_pose_preview(pose: str):
+    if pose not in staging.POSE_TYPES:
+        raise HTTPException(404, "Unknown pose preset")
+    return Response(staging.pose_preview(pose), media_type="image/svg+xml",
+                    headers={"Cache-Control": "public, max-age=86400"})
+
+
+@app.post("/api/s/{sid}/e/{eid}/film/{beat_id}/pose")
+async def film_upload_pose(sid: str, eid: str, beat_id: str, file: UploadFile = File(...)):
+    _film_episode(sid, eid)
+    _film_busy(sid, eid)
+    image = await _read_film_image(file)
+    _film_busy(sid, eid)
+    film = beatfilm.normalize(_film_episode(sid, eid).get("film"))
+    try:
+        beatfilm.find_beat(film, beat_id)
+    except KeyError:
+        raise HTTPException(404, "Beat not found") from None
+    image.thumbnail((2048, 2048))
+    folder = os.path.join(store.ep_dir(sid, eid), "film", "poses")
+    os.makedirs(folder, exist_ok=True)
+    dest = os.path.join(folder, f"{uuid.uuid4().hex}.png")
+    image.save(dest)
+    return _set_film_pose(sid, eid, beat_id, store.rel(dest))
+
+
+@app.delete("/api/s/{sid}/e/{eid}/film/{beat_id}/pose")
+def film_remove_pose(sid: str, eid: str, beat_id: str):
+    _film_episode(sid, eid)
+    _film_busy(sid, eid)
+    return _set_film_pose(sid, eid, beat_id, None)
+
+
+def _set_film_pose(sid: str, eid: str, beat_id: str, file: str | None):
+    def apply(ep):
+        film = beatfilm.normalize(ep.get("film"))
+        try:
+            _, _, beat = beatfilm.find_beat(film, beat_id)
+        except KeyError:
+            raise HTTPException(404, "Beat not found") from None
+        if beat.get("pose_map") == beat.get("custom_pose_map"):
+            beat.pop("pose_map", None)
+        if file:
+            beat["custom_pose_map"] = file
+        else:
+            beat.pop("custom_pose_map", None)
+        ep["film"] = film
+    store.update_episode(sid, eid, apply)
+    return {"file": file}
+
+
+@app.post("/api/s/{sid}/e/{eid}/film/{beat_id}/picture")
+async def film_upload_picture(sid: str, eid: str, beat_id: str, file: UploadFile = File(...)):
+    """Upload a manual beat picture. It is selected for review but never treated as approved automatically."""
+    _film_episode(sid, eid)
+    _film_busy(sid, eid)
+    image = await _read_film_image(file)
 
     film = beatfilm.normalize(_ep(sid, eid).get("film"))
     try:
@@ -5521,7 +5932,7 @@ def video_models(refresh: bool = False):
                        "available": False, "note": oa.get("note") or "No image-to-video models are available."})
     oa_mcp = openart_mcp.status()
     try:
-        mcp_models = openart_mcp.video_models() if oa_mcp["connected"] else []
+        mcp_models = openart_mcp.video_models(force=refresh) if oa_mcp["connected"] else []
     except openart_mcp.OpenArtMCPError:
         mcp_models = []
     result.extend(mcp_models)

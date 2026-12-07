@@ -774,6 +774,8 @@ def _render_images(job, s, c, source, prompt, seed, n, loras, prefix, init_image
                 "input_images": list(ref_files or []), "ref_labels": list(ref_labels or []),
                 "settings": {"mode": mode, "aspect": aspect, **(image_options or {})}})
         line = openart.authorize_generation(openart_approval, shot_id, model, int(n), engine)
+        if line.get("mode") and line["mode"] != mode:
+            raise ValueError("The image inputs changed the generation mode. Request a new credit quote.")
         try:
             data = openart_images.generate(job, engine, model, mode, prompt, n, aspect, ref_files or [],
                                            image_options, ref_labels)
@@ -803,6 +805,10 @@ def _render_images(job, s, c, source, prompt, seed, n, loras, prefix, init_image
         return [{"data": d} for d in data]
     if source == "qwen_refs":
         wf = workflows.qwen_edit_image(s, prompt, seed, w, h, n, ref_images or [], prefix)
+    elif source == "qwen_2511":
+        wf = workflows.qwen2511_image(s, prompt, seed, w, h, n, ref_images or [], prefix)
+    elif source == "flux2_klein":
+        wf = workflows.flux2_klein_image(s, prompt, seed, w, h, n, loras, prefix, init_image, denoise)
     elif source == "flux_lora":
         families = {item.get("model_family", "flux1") for item in loras}
         if len(families) > 1:
@@ -1215,7 +1221,7 @@ def job_character_sheet(job, sid, cid, source="flux_lora", openart_approval=None
     b = store.bible(sid)
     ch = b["characters"][cid]
     # Cloud models keep the face of the character's first uploaded photo.
-    refs = [r for r in (ch.get("refs") or [])[:1] if os.path.exists(store.abs_media(r))] \
+    refs = [r for r in (ch.get("refs") or []) if os.path.isfile(store.abs_media(r))][:1] \
         if cloud.is_image_source(source) or is_openart_image else []
     loras = []
     if source == "flux_lora" and (ch.get("image_lora") or {}).get("name"):
@@ -1225,6 +1231,12 @@ def job_character_sheet(job, sid, cid, source="flux_lora", openart_approval=None
     out_dir = os.path.join(store.char_dir(sid, cid), "sheet")
     if source == "qwen_refs":
         return _qwen_character_sheet(job, s, c, sid, ch, out_dir, add_angles=add_angles)
+    ref_names = []
+    if source == "qwen_2511":
+        refs = [ref for ref in ch.get("refs") or [] if os.path.isfile(store.abs_media(ref))][:3]
+        if not refs:
+            raise ValueError("Upload a character photo to use Qwen Image Edit.")
+        ref_names = [c.upload(store.abs_media(ref), f"{cid}_sheet_reference_{i}.png") for i, ref in enumerate(refs)]
     views = prompts.character_sheet_prompts(ch, b)
     job.progress = [0, len(views)]
     new = []
@@ -1235,7 +1247,7 @@ def job_character_sheet(job, sid, cid, source="flux_lora", openart_approval=None
         if refs:
             prompt = f"Image 1 is {ch.get('name')}; keep exactly this person's face, hair, skin tone and age. " + prompt
         items = _render_images(job, s, c, source, prompt, seed, 1, loras, f"studio/{sid}/{cid}_{view}",
-                               ref_files=refs, openart_approval=openart_approval,
+                               ref_images=ref_names, ref_files=refs, openart_approval=openart_approval,
                                shot_id=f"character:{cid}:{view}", sid=sid, eid=openart.ASSET_SCOPE_ID,
                                aspect=b["style"].get("aspect") or "16:9")
         for p in _save_outputs(c, items, out_dir, f"{view}_"):
@@ -1331,10 +1343,18 @@ def job_location_plate(job, sid, lid, variant, source="zimage", count=4, openart
     b = store.bible(sid)
     loc = b["locations"][lid]
     prompt = prompts.location_plate_prompt(loc, variant, b)
+    ref_names = []
+    if source in {"qwen_refs", "qwen_2511"}:
+        plate = (loc.get("plates") or {}).get(variant)
+        if isinstance(plate, dict):
+            plate = plate.get("file")
+        if not plate or not os.path.isfile(store.abs_media(plate)):
+            raise ValueError("Approve a location picture for this variant to use an image-edit model.")
+        ref_names = [c.upload(store.abs_media(plate), f"{lid}_plate_reference.png")]
     seed = _seed()
     job.say(f"Rendering {count} plates for {loc['name']} / {variant} ({source})...")
     items = _render_images(job, s, c, source, prompt, seed, count, [], f"studio/{sid}/{lid}_{variant}",
-                           openart_approval=openart_approval, shot_id=f"location:{lid}:{variant}",
+                           ref_images=ref_names, openart_approval=openart_approval, shot_id=f"location:{lid}:{variant}",
                            sid=sid, eid=openart.ASSET_SCOPE_ID, aspect=b["style"].get("aspect") or "16:9")
     paths = _save_outputs(c, items, os.path.join(store.loc_dir(sid, lid), "candidates"),
                           f"{prompts.canonical_time(variant) or 'plate'}_")
@@ -1378,9 +1398,12 @@ def assign_engines(shots, sid, e, job=None):
     for shot in shots:
         if shot.get("engine"):
             continue
-        engine, model, reason = providers.choose_engine(shot, default, "", lip_sync_to_song=has_song)
+        engine, model, reason = providers.choose_engine(
+            shot, default, style.get("default_video_model") or "", lip_sync_to_song=has_song)
         if engine != default:
             shot["engine"], shot["engine_reason"] = engine, reason
+        elif model:
+            shot["engine"], shot["video_model"] = default, model
 
 
 def job_plan(job, sid, eid, model=""):
@@ -1404,8 +1427,13 @@ def job_plan(job, sid, eid, model=""):
 
 
 def job_assistant_build(job, sid, eid, reference_files=None, model_ref="", video_engine="infinitetalk",
-                        video_model="", loop_music=True, generate_frames=False, generate_sheets=True):
-    """Build a new local project from the Assistant brief, uploads, and existing planning pipeline."""
+                        video_model="", loop_music=True, generate_frames=False, generate_sheets=True,
+                        film_mode=False):
+    """Build a new project from the Assistant brief and uploads.
+
+    Film mode is planning only: it writes the new Film beat structure and never queues image/video work.
+    The old shot-list path remains available to callers that explicitly need legacy episode planning.
+    """
     from . import chatgpt_plan, timeline
 
     s, _ = _ctx()
@@ -1417,10 +1445,11 @@ def job_assistant_build(job, sid, eid, reference_files=None, model_ref="", video
     if model_ref:
         s = llm.with_choice(s, "planner", model_ref)
     engine_model = video_model or ""
-    providers.validate_model(video_engine, engine_model)
-    problem = providers.engine_problem(s, video_engine)
-    if problem:
-        raise ValueError(problem)
+    if not film_mode:
+        providers.validate_model(video_engine, engine_model)
+        problem = providers.engine_problem(s, video_engine)
+        if problem:
+            raise ValueError(problem)
 
     job.say(f"Drafting the character and location bible for {e['title']}…")
     llm.prepare(s, "planner", job.say)
@@ -1621,6 +1650,30 @@ def job_assistant_build(job, sid, eid, reference_files=None, model_ref="", video
         looks = planner.brief_character_looks(s, planning_story, store.bible(sid), log=job.say)
         for cid in planner.apply_brief_looks(sid, looks):
             job.say(f"The brief sets {cid}'s look: {looks[cid]} (overrides the photo; the face stays the photo's).")
+        if film_mode:
+            from . import beatfilm
+            bible = store.bible(sid)
+            cast = [{"id": c["id"], "name": c.get("name") or c["id"],
+                     "appearance": c.get("appearance") or ""}
+                    for c in (bible.get("characters") or {}).values()]
+            job.say("Planning Film scenes and beats…")
+            film = beatfilm.plan(s, planning_story, cast, bible.get("style") or {}, aspect)
+            film["director_control"] = True
+            if (e.get("music") or {}).get("file"):
+                music_file = e["music"]["file"]
+                film["music"] = {"file": music_file, "tags": ""}
+                film["music_library"] = [music_file]
+
+            def save_film(ep):
+                ep["film"] = film
+                assistant_state = ep.setdefault("assistant", {})
+                assistant_state.update(status="planned", reference_count=len(refs), warnings=warnings,
+                                       planner=llm.describe(s, "planner"))
+
+            store.update_episode(sid, eid, save_film)
+            count = sum(len(scene.get("beats") or []) for scene in film.get("scenes") or [])
+            job.say(f"Film plan ready: {len(film.get('scenes') or [])} scene(s), {count} beats. No media was rendered.")
+            return
         job.say("Planning scenes and shots…")
         scenes, shots, check = planner.plan_episode(s, sid, planning_story, log=job.say,
                                                     reference_mode=bool(watched) and video_plan == "recreate")
@@ -3639,7 +3692,7 @@ def slice_song(s, vocals, start, seconds, dst):
     return dst
 
 
-def song_vocals(job, s, c, sid, eid, song):
+def song_vocals(job, s, c, sid, eid, song, *, max_wait=None):
     """The song's isolated vocals as 16 kHz mono, separated once per song file (cached by its content hash)."""
     import hashlib
     h = hashlib.sha256()
@@ -3655,7 +3708,9 @@ def song_vocals(job, s, c, sid, eid, song):
         return dst
     job.say("Isolating the singer's vocals from the song (once per song)...")
     uploaded = c.upload(song, f"studio_{eid}_song_{key}{os.path.splitext(song)[1]}")
-    res = c.run(workflows.separate_vocals(uploaded, f"studio/{eid}/song_vocals"), cancel=lambda: job.cancel_flag)
+    timeout = {} if max_wait is None else {"max_wait": max_wait}
+    res = c.run(workflows.separate_vocals(uploaded, f"studio/{eid}/song_vocals"), cancel=lambda: job.cancel_flag,
+                **timeout)
     if not res.get("audios"):
         raise RuntimeError("Vocal isolation produced no audio")
     raw = os.path.join(cache, f"{key}_vocals_raw" + (os.path.splitext(res["audios"][0]["filename"])[1] or ".flac"))

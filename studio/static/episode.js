@@ -2,7 +2,6 @@
 "use strict";
 
 // Film is the sole episode workflow. Legacy episodes use the read-only conversion view.
-const TABS = [["film", "Film", null, "Film"]];
 const FRAMINGS = ["extreme wide", "wide", "full", "medium wide", "medium", "medium close-up", "close-up", "extreme close-up", "over-the-shoulder", "two-shot", "insert"];
 const POSITIONS = ["left", "right", "center", "background", "foreground"];
 const CAMERAS = ["static", "static, eye level", "static, low angle", "slow push-in", "slow push-in, eye level", "slow tilt up", "tracking", "handheld"];
@@ -28,7 +27,7 @@ function planNotices(e) {
 
 // The Director: chat about this episode; it proposes changes, you apply them one by one (studio/director.py).
 // It opens as a side panel (a full-screen sheet on phones) that stays open while you move between stages.
-const Director = { open: false, busy: false, draft: "", moviePoll: null, moviePollBusy: false, movieStateAt: "", chatStamp: "", chatDirty: false };
+const Director = { open: false, busy: false, draft: "", waitingSince: 0, waitingTimer: null, moviePoll: null, moviePollBusy: false, movieStateAt: "", chatStamp: "", chatDirty: false };
 const isLegacyMovie = (ctx) => ctx.d.series.production_type === "movie" && !ctx.e.film?.scenes?.length;
 const DIRECTOR_FIELDS = { action: "What happens", camera: "Camera", framing: "Framing", duration_s: "Length", engine: "Video engine",
   video_model: "Video model", video_mode: "Video mode", location_id: "Location", time_of_day: "Time of day", light: "Light", characters: "Cast",
@@ -167,6 +166,43 @@ function paintDirectorProgress(host, ctx, state = ctx.e.movie_director) {
     } catch (error) { toast(String(error.message || error), true); }
   };
 }
+function syncDirectorWaiting(host) {
+  if (!Director.busy) {
+    clearInterval(Director.waitingTimer);
+    Director.waitingTimer = null;
+    Director.waitingSince = 0;
+    return;
+  }
+  if (!Director.waitingSince) Director.waitingSince = Date.now();
+  const update = () => {
+    const elapsed = host?.querySelector("#dir-wait-elapsed");
+    if (!elapsed) return;
+    const seconds = Math.floor((Date.now() - Director.waitingSince) / 1000);
+    elapsed.textContent = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+    const label = host.querySelector("#dir-wait-label");
+    if (label) label.textContent = seconds >= 15 ? "Still working on your request…" : "Working on your request…";
+  };
+  update();
+  if (!Director.waitingTimer) Director.waitingTimer = setInterval(update, 1000);
+}
+function showDirectorWaiting(host, message) {
+  const thread = host?.querySelector("#dir-thread");
+  if (!thread) return;
+  thread.querySelector(".dir-empty")?.remove();
+  const user = document.createElement("div");
+  user.className = "dir-msg user";
+  user.innerHTML = `<p>${esc(message).replace(/\n/g, "<br>")}</p>`;
+  const wait = document.createElement("div");
+  wait.className = "dir-msg bot dir-thinking";
+  wait.setAttribute("role", "status");
+  wait.innerHTML = `<div class="dir-wait-copy"><b id="dir-wait-label" aria-live="polite">Working on your request…</b><span id="dir-wait-elapsed">0:00</span></div><div class="dir-wait-track" role="progressbar" aria-label="Waiting for the Director's response"><i></i></div>`;
+  thread.append(user, wait);
+  const input = host.querySelector("#dir-input"), send = host.querySelector("#dir-send");
+  if (input) { input.value = ""; input.disabled = true; }
+  if (send) { send.disabled = true; send.textContent = "Thinking…"; }
+  thread.scrollTop = thread.scrollHeight;
+  syncDirectorWaiting(host);
+}
 // Phones: keep the composer above the on-screen keyboard. Fixed sheets stay pinned to the layout viewport,
 // which the keyboard covers on iOS Safari and Android Chrome, so lift the sheet by the hidden part.
 function directorKeyboardFit() {
@@ -223,7 +259,7 @@ async function paintDirector(host, ctx, workflow = ctx.e.movie_director, supplie
     ${isLegacyMovie(ctx) ? `<section class="dir-progress" id="dir-progress" aria-live="polite"></section>` : ""}
     <div class="dir-thread" id="dir-thread">${thread || `<div class="dir-empty"><b>${isLegacyMovie(ctx) ? "Direct the whole feature film, one review at a time" : "Ask for a change in your own words"}</b>
         <div class="dir-examples">${examples.map((x) => `<button type="button" class="dir-example">${esc(x)}</button>`).join("")}</div></div>`}
-      ${Director.busy ? `<div class="dir-msg bot dir-thinking"><p>Thinking about it…</p></div>` : ""}
+      ${Director.busy ? `<div class="dir-msg bot dir-thinking" role="status"><div class="dir-wait-copy"><b id="dir-wait-label" aria-live="polite">Working on your request…</b><span id="dir-wait-elapsed">0:00</span></div><div class="dir-wait-track" role="progressbar" aria-label="Waiting for the Director's response"><i></i></div></div>` : ""}
       <button type="button" class="dir-jump" id="dir-jump" hidden aria-label="Jump to the latest message">${ic("chev")}<span>Latest</span></button></div>
     ${pending.length > 1 ? `<div class="dir-applybar"><span>${pending.length} changes waiting</span><button type="button" class="primary" id="dir-apply-all">Apply all ${pending.length}</button></div>` : ""}
     <form class="dir-compose" id="dir-form"><label class="sr-only" for="dir-input">Message the Director</label>
@@ -243,6 +279,7 @@ async function paintDirector(host, ctx, workflow = ctx.e.movie_director, supplie
   threadEl.onscroll = syncJump; syncJump();
   jump.onclick = () => threadEl.scrollTo({ top: threadEl.scrollHeight, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
   directorKeyboardFit();
+  syncDirectorWaiting(host);
   paintDirectorProgress(host, ctx, workflow);
   const input = $("#dir-input", host);
   const fit = () => { input.style.height = "auto"; input.style.height = `${Math.min(input.scrollHeight, 160)}px`; };
@@ -278,7 +315,7 @@ async function paintDirector(host, ctx, workflow = ctx.e.movie_director, supplie
     e?.preventDefault();
     const text = input.value.trim();
     if (!text || Director.busy) return;
-    Director.busy = true; Director.draft = ""; paintDirector(host, ctx);
+    Director.busy = true; Director.waitingSince = Date.now(); Director.draft = ""; showDirectorWaiting(host, text);
     try {
       await POST(`${ctx.base}/director/chat`, { message: text });
       if (isLegacyMovie(ctx)) {
@@ -321,14 +358,26 @@ async function viewEpisode(view, sid, eid, tab, filmSection = "story") {
   view.innerHTML = `<div id="ep-head"></div><div id="director-panel"></div><div id="tab"></div>`;
   const paintHead = () => {
     const e = ctx.e;
-    const done = { film: !!e.film?.output?.file };
-    const nDone = Object.values(done).filter(Boolean).length;
+    const scenes = e.film?.scenes || [];
+    const beats = scenes.flatMap(sc => sc.beats || []);
+    const passed = beats.filter(b => b.keyframe?.status === "passed" || b.keyframe?.approved).length;
+    let clips = 0, clipsDone = 0;
+    for (const sc of scenes) (sc.beats || []).forEach((b, i) => {
+      const next = sc.beats[i + 1];
+      if ((next && !next.cut) || (b.duration || 0) >= 0.4) {
+        clips++;
+        if (b.clip?.file) clipsDone++;
+      }
+    });
+    const filmSummary = legacyEpisode
+      ? `${e.shots.length} legacy shots · read-only`
+      : beats.length
+        ? `${beats.length} beats · ${passed}/${beats.length} pictures passed · ${clipsDone}/${clips} clips`
+        : "No beats yet · start with the story";
     $("#ep-head").innerHTML = `
-    <div class="page-head"><div class="grow"><h1>${esc(e.title)}</h1>
-      <div class="row sub"><span class="chip">${e.shots.length} shots</span><span class="chip">runtime ${fmtSec(e._runtime)}</span><span class="chip">est. render ${fmtSec(e._estimate_s)} at ${e._settings.takes_per_shot} takes/shot</span><span class="chip ${nDone === TABS.length ? "good" : "accent"}">${nDone}/${TABS.length} stages done</span></div></div></div>
-    ${planNotices(e)}
-    <nav class="tabs" aria-label="Episode stages">${TABS.map(([k, label, gate, short], i) => `<a href="#/s/${sid}/e/${eid}/${k}" class="${k === tab ? "on" : ""} ${done[k] ? "done" : ""}" ${k === tab ? 'aria-current="page"' : ""}><span class="n">${done[k] ? ic("check") : i + 1}</span><span class="tl">${label.replace(/^\d+\.\s*/, "")}</span><span class="ts">${short}</span>${gate && g[gate] ? `<span class="gate chip good">approved</span>` : ""}</a>`).join("")}</nav>
-    <div class="progress"><div style="width:${Math.round((nDone / TABS.length) * 100)}%"></div></div>`;
+    <div class="page-head film-page-head"><div class="grow"><div class="eyebrow">FILM</div><h1>${esc(e.title)}</h1>
+      <div class="row sub"><span class="chip">${filmSummary}</span></div></div></div>
+    ${planNotices(e)}`;
     // The Director button lives in the sticky top bar, so it stays in reach however far the page is scrolled.
     const toggle = $("#director-toggle");
     toggle.hidden = legacyEpisode;
@@ -343,7 +392,7 @@ async function viewEpisode(view, sid, eid, tab, filmSection = "story") {
   };
   paintHead();
   if (!legacyEpisode) paintDirector($("#director-panel"), ctx);
-  document.body.classList.add("has-stepper");  // phones: the stage stepper takes the bottom bar
+  document.body.classList.add("has-stepper");  // phones: Film sections replace the global bottom navigation
   const el = $("#tab");
   if (legacyEpisode) {
     const rows = e.shots.map((shot, i) => {

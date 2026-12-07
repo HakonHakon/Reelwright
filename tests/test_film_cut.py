@@ -102,3 +102,79 @@ def test_cut_render_exports_mp4_srt_and_edl(cut_project):
     assert os.path.isfile(store.abs_media(result["edl"]))
     assert os.path.basename(store.abs_media(video)) in open(store.abs_media(result["edl"]), encoding="utf-8").read()
     assert result["seconds"] > 0
+
+
+def test_take_lock_and_explicit_cut_replacement(cut_project):
+    import shutil
+    sid, eid, video, _ = cut_project
+    client = TestClient(app)
+    base = f"/api/s/{sid}/e/{eid}"
+    cut = client.get(f"{base}/film/cut").json()["cut"]
+    assert client.put(f"{base}/film/cut", json=cut).status_code == 200
+    other = video.replace("take.mp4", "alternate.mp4")
+    shutil.copyfile(store.abs_media(video), store.abs_media(other))
+    def add_take(ep):
+        beat = beatfilm.find_beat(ep["film"], "SC1_B1")[2]
+        beat["clip"]["history"].append({"file": other, "seconds": 2, "engine": "ltx"})
+    store.update_episode(sid, eid, add_take)
+    edit = f"{base}/film_edit"
+    def change(**body):
+        return client.post(edit, json={"beat": "SC1_B1", **body})
+    assert change(take_lock=True).is_success
+    assert change(pick_clip=other).status_code == 400
+    assert change(take_lock=False).is_success
+    assert change(pick_clip=other).is_success
+    assert client.get(f"{base}/film/cut").json()["cut"]["segments"][0]["file"] == video
+    replace = f"{base}/film/cut/replace-take"
+    assert client.post(replace, json={"beat": "SC1_B1", "revision": 0}).status_code == 400
+    result = client.post(replace, json={"beat": "SC1_B1", "revision": 1}).json()["cut"]
+    assert result["segments"][0]["file"] == other and result["revision"] == 2
+
+
+def test_soundtrack_offsets_map_word_ranges_and_preserve_export(cut_project, monkeypatch):
+    from studio import film_word_sync, lipsync
+    sid, eid, video, music = cut_project
+    cfg = settings.load()
+    def prepare(ep):
+        film = ep["film"]
+        _, _, beat = beatfilm.find_beat(film, "SC1_B1")
+        beat["present"] = ["maryam"]
+        cut = film_cut.initial(film)
+        cut["music"].update(source_in=.5, start_frame=6)
+        cut["made"] = {"file": video, "revision": 0}
+        film["cut"] = cut
+        ep["outputs"]["timeline_versions"] = [
+            {"file": video, "frames": 48, "edit": film_cut.timeline_edit(cut, film, 24)}]
+    ep = store.update_episode(sid, eid, prepare)
+    *_, windows = film_word_sync.plan(ep, [[1, 1.25]], "maryam")
+    assert windows == [(18, 24, 0, 48)]
+    with pytest.raises(ValueError, match="outside"):
+        film_word_sync.plan(ep, [[.1, .2]], "maryam")
+    _, track, start, length = film_word_sync.song_take_plan(
+        {**ep, "film": {**ep["film"], "cut": {**ep["film"]["cut"],
+          "music": {**ep["film"]["cut"]["music"], "start_frame": 0}}}}, "SC1_B1",
+        {**cfg, "video": {**cfg["video"], "fps": 24}})
+    assert (track, start, length) == (music, .5, 2)
+    monkeypatch.setattr(film_word_sync.comfy.Comfy, "has_node", lambda *args: True)
+    monkeypatch.setattr(jobs, "_gpu_prepare", lambda *args: None)
+    monkeypatch.setattr(jobs, "song_vocals", lambda *args, **kwargs: store.abs_media(music))
+    def green(job, cfg, client, clip, voice, path, frames, w, h, fps, token):
+        subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"color=green:s={w}x{h}:r={fps}",
+                        "-frames:v", str(frames), "-c:v", "libx264", path], check=True)
+    monkeypatch.setattr(lipsync, "correct_clip", green)
+    film_word_sync.render(Job(), sid, eid, [[1, 1.25]], "maryam")
+    saved = store.get_episode(sid, eid)["film"]
+    item = saved["word_sync_versions"][0]
+    assert item["review"] == "pending" and item["cut_ranges"] == [[.75, 1.0]]
+    assert saved["cut"]["made"]["file"] == video
+    def audio_hash(path):
+        return subprocess.check_output(["ffmpeg", "-v", "error", "-i", path, "-map", "0:a:0",
+                                        "-c", "copy", "-f", "hash", "-"])
+    original, preview = map(store.abs_media, [video, item["file"]])
+    assert audio_hash(original) == audio_hash(preview)
+    def sample(path, t):
+        return subprocess.check_output(["ffmpeg", "-v", "error", "-ss", str(t), "-i", path, "-an",
+                                        "-vf", "scale=1:1", "-pix_fmt", "rgb24", "-frames:v", "1", "-f", "rawvideo", "-"])
+    assert sample(preview, .5) == sample(original, .5)
+    assert sample(preview, .875) != sample(original, .875)
+    assert sample(preview, 1.2) == sample(original, 1.2)

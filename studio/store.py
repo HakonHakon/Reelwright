@@ -400,7 +400,12 @@ def list_episodes(sid: str) -> list[dict]:
                 continue
             e = _read(os.path.join(base, eid, "episode.json"))
             if e:
-                out.append({k: e.get(k) for k in ("id", "title", "created")} | {"shots": len(e.get("shots", []))})
+                film = e.get("film") if isinstance(e.get("film"), dict) else {}
+                film_scenes = film.get("scenes") if isinstance(film.get("scenes"), list) else []
+                film_beats = sum(len(scene.get("beats") or []) for scene in film_scenes if isinstance(scene, dict))
+                out.append({k: e.get(k) for k in ("id", "title", "created")} | {
+                    "shots": len(e.get("shots", [])), "has_film": bool(film), "film_beats": film_beats,
+                })
     return out
 
 

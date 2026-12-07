@@ -335,3 +335,139 @@ def test_a_stopped_film_job_makes_the_director_ask_how_to_proceed(film, monkeypa
     turn = director.suggest_after_failure({}, sid, eid, "Stopped at beat SC1_B3 (she turns): no picture passed")
     assert [c["label"] for c in turn["choices"]][:2] == ["Restage it and retry", "Draw it from the empty set"]
     assert "SC1_B3" in turn["choices"][0]["value"]
+
+
+def test_manual_take_uses_exact_model_and_keeps_saved_cut(film, monkeypatch):
+    from studio import film_manual, media
+
+    sid, eid = film
+    client = TestClient(app)
+    episode = store.get_episode(sid, eid)
+    beat = episode["film"]["scenes"][0]["beats"][0]
+    bid = beat["id"]
+    store.update_episode(sid, eid, lambda ep: ep["film"].update(cut={"revision": 11, "segments": []}))
+    assert client.post(f"/api/s/{sid}/e/{eid}/film_edit", json={
+        "beat": bid, "set": {"duration": 2, "end_reference": "hold"}
+    }).status_code == 200
+    renders = []
+    monkeypatch.setattr(film_manual, "_local_video",
+                        lambda cx, engine, *args: renders.append((engine, args[-1])))
+    monkeypatch.setattr(media, "probe", lambda *_: {"duration": 2.1, "width": 256})
+    from studio import app as app_module
+    def submit(kind, title, fn, **params):
+        job = jobs.Job(kind, title, fn, params)
+        fn(job, **params)
+        return job.public()
+    monkeypatch.setattr(app_module, "_submit", submit)
+
+    base = f"/api/s/{sid}/e/{eid}/film/manual-video"
+    body = {"beat": bid, "model": "minimax_local"}
+    assert client.post(base + "/quote", json=body).json() == {"required": False}
+    response = client.post(base, json=body)
+    assert response.status_code == 200, response.text
+    saved = store.get_episode(sid, eid)["film"]
+    _, _, saved_beat = beatfilm.find_beat(saved, bid)
+    assert [engine for engine, _ in renders] == ["minimax_local"]
+    assert saved_beat["clip"]["history"][-1]["engine"] == "minimax_local"
+    assert saved["cut"] == {"revision": 11, "segments": []}
+
+
+def test_manual_paid_take_requires_exact_one_use_quote(film, monkeypatch):
+    from studio import app as app_module
+    from studio import openart
+
+    sid, eid = film
+    client = TestClient(app)
+    beat = store.get_episode(sid, eid)["film"]["scenes"][0]["beats"][0]
+    bid = beat["id"]
+    assert client.post(f"/api/s/{sid}/e/{eid}/film_edit", json={
+        "beat": bid, "set": {"duration": 2, "end_reference": "hold"}
+    }).status_code == 200
+    monkeypatch.setattr(openart, "status", lambda: {"installed": True, "connected": True})
+    monkeypatch.setattr(openart, "video_models", lambda: [{"id": "model-a"}, {"id": "model-b"}])
+    monkeypatch.setattr(openart, "model_quote", lambda model: {"credits_per_generation": 17})
+    monkeypatch.setattr(openart, "account", lambda: {"credits": 3000})
+    jobs_submitted = []
+    def submit(kind, title, fn, **params):
+        jobs_submitted.append(params)
+        return {"id": "mock"}
+    monkeypatch.setattr(app_module, "_submit", submit)
+    base = f"/api/s/{sid}/e/{eid}/film/manual-video"
+    request = {"beat": bid, "model": "openart:model-a"}
+    assert client.post(base, json=request).status_code == 400
+    assert not jobs_submitted
+    quote = client.post(base + "/quote", json=request).json()
+    assert quote["total_credits"] == 17
+    request["quote_id"] = quote["quote_id"]
+    assert client.post(base, json={**request, "model": "openart:model-b"}).status_code == 400
+    assert client.post(base, json=request).status_code == 200
+    assert client.post(base, json=request).status_code == 400
+    assert len(jobs_submitted) == 1
+    assert jobs_submitted[0]["request"]["model"] == "model-a"
+
+
+def test_manual_set_image_only_updates_the_selected_scene(film, monkeypatch):
+    from studio import app as app_module
+    sid, eid = film
+    current = store.get_episode(sid, eid)["film"]
+    scene = current["scenes"][0]
+    picture = scene["beats"][0]["keyframe"]["selected"]
+    selected = []
+    def render(cx, source, prompt, refs, seed, count, folder, stem, operation):
+        selected.append((source, operation, count))
+        return [store.abs_media(picture)]
+    monkeypatch.setattr(beatfilm, "render_model_images", render)
+    def submit(kind, title, fn, **params):
+        job = jobs.Job(kind, title, fn, params)
+        fn(job, **params)
+        return job.public()
+    monkeypatch.setattr(app_module, "_submit", submit)
+    response = TestClient(app).post(f"/api/s/{sid}/e/{eid}/film/manual-image",
+                                   json={"scene": scene["id"], "source": "flux2_klein"})
+    assert response.status_code == 200, response.text
+    assert selected == [("flux2_klein", f"set:{scene['id']}", 1)]
+    saved = store.get_episode(sid, eid)["film"]["scenes"][0]
+    assert saved["plate"]["candidates"][-1]["source"] == "flux2_klein"
+    assert saved["beats"] == scene["beats"]
+
+
+@pytest.mark.parametrize("model", ["infinitetalk", "ltx_lipsync"])
+def test_manual_lipsync_can_use_cut_soundtrack_without_dialogue(film, monkeypatch, model):
+    from studio import app as app_module
+    from studio import beatfilm, film_word_sync, media, providers
+
+    sid, eid = film
+    episode = store.get_episode(sid, eid)
+    beat = episode["film"]["scenes"][0]["beats"][0]
+    bid = beat["id"]
+    client = TestClient(app)
+    assert client.post(f"/api/s/{sid}/e/{eid}/film_edit", json={
+        "beat": bid, "set": {"duration": 2, "present": ["maryam"], "dialogue": []}
+    }).status_code == 200
+    store.update_episode(sid, eid, lambda ep: ep["film"].update(
+        cut={"revision": 11, "segments": [], "music": {"file": "track.wav"}}))
+    monkeypatch.setattr(providers, "engine_problem", lambda *_: "")
+    monkeypatch.setattr(media, "probe", lambda *args: {"duration": 20 if args[-1].endswith(".wav") else 2,
+                                                      "width": 256, "has_audio": True})
+    renders = []
+    monkeypatch.setattr(film_word_sync, "render_song_video",
+                        lambda cx, cfg, beat, track, start, seconds, engine, dest:
+                        renders.append((track, start, seconds, engine)))
+
+    def submit(kind, title, fn, **params):
+        job = jobs.Job(kind, title, fn, params)
+        fn(job, **params)
+        return job.public()
+
+    monkeypatch.setattr(app_module, "_submit", submit)
+    url = f"/api/s/{sid}/e/{eid}/film/manual-video"
+    body = {"beat": bid, "model": model, "audio_source": "soundtrack", "audio_start": 3.5}
+    assert client.post(url + "/quote", json={**body, "audio_source": "dialogue"}).status_code == 400
+    assert client.post(url + "/quote", json=body).json() == {"required": False}
+    response = client.post(url, json=body)
+    assert response.status_code == 200, response.text
+    assert renders == [("track.wav", 3.5, 2, model)]
+    saved = store.get_episode(sid, eid)["film"]
+    take = beatfilm.find_beat(saved, bid)[2]["clip"]
+    assert take["engine"] == model and take["song"]["source_in"] == 3.5
+    assert saved["cut"]["segments"] == []

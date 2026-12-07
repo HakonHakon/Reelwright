@@ -11,22 +11,22 @@ import os
 import re
 import uuid
 
-from . import beatfilm, film_cut, settings, store
+from . import beatfilm, film_cut, settings, staging, store
 
 ACTIONS = ["edit_beat", "add_beat", "delete_beat", "move_beat", "pick_picture", "use_picture", "approve_picture",
            "set_beat_engine", "redraw_beat", "remake_beat_video",
-           "pick_clip", "trim_clip", "make_animatic",
-           "edit_cut", "place_line", "set_music", "set_music_volume", "add_title", "make_music",
+           "pick_clip", "trim_clip", "trim_take", "lock_take", "replace_cut_take", "sing_take", "review_word_sync", "make_animatic",
+           "edit_cut", "place_line", "set_music", "set_music_volume", "add_title", "make_music", "sync_words",
            "edit_scene", "redraw_set", "redress", "pick_set_picture", "pick_costume_picture",
            "cast_library_character", "lock_character", "unlock_character", "draw_pictures", "make_videos",
            "set_director_control",
            "edit_film", "cut_film", "make_film", "plan_film", "stop_film"]
 BEAT_FIELDS = ["text", "frame_prompt", "motion", "duration", "framing", "checks", "facts", "cut", "present",
-               "new_in_frame", "start_from", "dialogue", "engine"]
+               "new_in_frame", "start_from", "end_reference", "dialogue", "engine", "image_model"]
 SCENE_FIELDS = ["title", "location", "blocking", "positions"]       # plus "wardrobe:<character id>"
 FILM_FIELDS = ["brief", "music"]
 JOB_ACTIONS = {"redraw_beat", "remake_beat_video", "redraw_set", "redress", "cut_film", "make_film", "plan_film",
-               "stop_film", "make_animatic", "make_music", "draw_pictures", "make_videos"}
+               "stop_film", "make_animatic", "make_music", "draw_pictures", "make_videos", "sync_words", "sing_take"}
 
 
 class Invalid(ValueError):
@@ -61,13 +61,38 @@ def _ids(value: str, known: set, what: str) -> list[str]:
     return ids
 
 
+def dialogue_lines(lines, chars, previous=()):
+    if len(lines) > 30:
+        raise Invalid("Use up to 30 lines per beat")
+    result = []
+    for row in lines:
+        if not isinstance(row, dict) or row.get("speaker") not in chars or not str(row.get("line") or "").strip():
+            raise Invalid("Choose a character and enter text for each dialogue line")
+        speaker, text = row["speaker"], str(row["line"]).strip()[:1500]
+        old = next((line for line in previous if (line.get("speaker"), line.get("line")) == (speaker, text)), {})
+        result.append({**old, "speaker": speaker, "line": text})
+        if row.get("start") is not None:
+            try:
+                result[-1]["start"] = film_cut._duration(row["start"], "Dialogue start", high=5)
+            except ValueError as exc:
+                raise Invalid(str(exc)) from exc
+        else:
+            result[-1].pop("start", None)
+    return result
+
+
 def beat_value(field: str, value, chars: set):
     """A beat field from the Director's text (or JSON value), validated."""
     if field == "engine":
-        engine = str(value or "").strip().lower()
-        if engine not in ("", "inherit", *beatfilm.FILM_VIDEO_CHOICES):
-            raise Invalid(f"video engine must be inherit, {', '.join(beatfilm.FILM_VIDEO_CHOICES)}")
-        return "" if engine == "inherit" else engine
+        from . import film_manual, openart, openart_mcp
+        engine = str(value or "").strip()
+        if engine.lower() in ("", "inherit"):
+            return ""
+        try:
+            film_manual.validate_video(engine)
+        except (ValueError, openart.OpenArtError, openart_mcp.OpenArtMCPError) as exc:
+            raise Invalid(str(exc)) from exc
+        return engine
     if field == "duration":
         try:
             return round(max(0.0, min(5.0, float(value))), 2)
@@ -88,6 +113,11 @@ def beat_value(field: str, value, chars: set):
         if str(value).strip() not in ("previous", "set"):
             raise Invalid("start_from is previous or set")
         return str(value).strip()
+    if field == "image_model":
+        model = str(value).strip()
+        if not beatfilm.valid_image_model(model):
+            raise Invalid("image_model must be a supported Film image model")
+        return model
     if field in ("present", "new_in_frame"):
         return value if isinstance(value, list) and set(value) <= chars else _ids(str(value), chars, field)
     if field == "checks":
@@ -111,6 +141,8 @@ def beat_value(field: str, value, chars: set):
                 raise Invalid("facts name an unknown character")
             if f.get("facing") and f["facing"] not in beatfilm.FACING_Q:
                 raise Invalid("facing is camera, away, left or right")
+            if f.get("pose") and f["pose"] not in staging.POSE_TYPES:
+                raise Invalid("unknown body pose")
         return facts
     if field == "dialogue":
         if isinstance(value, list):
@@ -118,13 +150,12 @@ def beat_value(field: str, value, chars: set):
         else:
             lines = []
             for line in str(value).splitlines():
-                m = re.match(r"\s*([\w-]+)\s*:\s*(.+)", line)
+                m = re.fullmatch(r"\s*([\w-]+)(?:\s*@\s*(\d+(?:\.\d+)?))?\s*:\s*(.+)", line)
                 if m:
-                    lines.append({"speaker": m.group(1), "line": m.group(2).strip()})
-        for d in lines:
-            if d.get("speaker") not in chars:
-                raise Invalid("dialogue lines are 'character_id: line'")
-        return lines
+                    lines.append({"speaker": m.group(1), "start": m.group(2), "line": m.group(3)})
+                elif line.strip():
+                    raise Invalid("Use 'character_id: line' or 'character_id @ seconds: line'")
+        return dialogue_lines(lines, chars)
     return str(value).strip()[:2000]
 
 
@@ -212,6 +243,38 @@ def check(sid: str, eid: str, kind: str, target: str, field: str, value: str) ->
     e = store.get_episode(sid, eid)
     film = _film(e)
     chars = set(store.bible(sid)["characters"])
+    if kind == "review_word_sync":
+        from . import film_word_sync
+        try:
+            film_word_sync.review(film, target, value.strip())
+        except ValueError as exc:
+            raise Invalid(str(exc)) from exc
+        return f"Mark the lip-sync preview {value.strip()}"
+    if kind in {"trim_take", "lock_take", "replace_cut_take", "sing_take"}:
+        _, _, beat = _beat(film, target)
+        try:
+            if kind == "trim_take":
+                beatfilm.edit_take(beat, trim=json.loads(value))
+            elif kind == "lock_take":
+                if value.strip().lower() not in ("on", "off"):
+                    raise ValueError("Use on or off")
+                beatfilm.edit_take(beat, lock=value.strip().lower() == "on")
+            elif kind == "replace_cut_take":
+                film_cut.replace_take(e, target, film_cut.current(film)["revision"], settings.for_episode(settings.load(), e))
+            else:
+                from . import film_word_sync
+                film_word_sync.song_take_plan(e, target, settings.for_episode(settings.load(), e))
+        except (ValueError, TypeError, OSError, film_cut.media.MediaError) as exc:
+            raise Invalid(str(exc)) from exc
+        return {"trim_take": "Trim selected take", "lock_take": "Set take lock", "replace_cut_take": "Replace take in cut",
+                "sing_take": "Generate a local singing take"}[kind] + f" for {target}"
+    if kind == "sync_words":
+        from . import film_word_sync
+        try:
+            film_word_sync.plan(e, json.loads(value), target)
+        except ValueError as exc:
+            raise Invalid(str(exc)) from exc
+        return f"Render a separate word-range lip-sync preview for {target}"
     if kind == "plan_film":
         brief = value.strip() or film.get("brief") or ""
         if not brief.strip():
@@ -232,8 +295,10 @@ def check(sid: str, eid: str, kind: str, target: str, field: str, value: str) ->
     if kind == "edit_beat":
         if field not in BEAT_FIELDS:
             raise Invalid(f"beats have no editable field {field!r} (use {', '.join(BEAT_FIELDS)})")
-        _beat(film, target)
-        beat_value(field, value, chars)
+        scene, _, beat = _beat(film, target)
+        parsed = beat_value(field, value, chars)
+        if field == "end_reference" and parsed not in {"", "hold", *(b["id"] for b in scene["beats"] if b is not beat)}:
+            raise Invalid("Choose another beat in this scene for the end picture")
         return f"Beat {target}: set {field} to {value.strip()[:80]!r}"
     if kind == "add_beat":
         scid = target.split("_B")[0] if "_B" in target else target.split(":")[0]
@@ -282,12 +347,15 @@ def check(sid: str, eid: str, kind: str, target: str, field: str, value: str) ->
         _, _, b = _beat(film, target)
         if not b["keyframe"].get("selected"):
             raise Invalid(f"beat {target} has no picture yet")
-        return f"Make beat {target}'s video again"
+        model = beat_value("engine", value, chars) if value.strip() else ""
+        return f"Make beat {target}'s video again" + (f" with {model}" if model else "")
     if kind == "pick_clip":
         _, _, b = _beat(film, target)
         file = value.strip()
-        if not any(c.get("file") == file for c in (b.get("clip") or {}).get("history") or []):
-            raise Invalid(f"{target} has no saved clip {file!r}")
+        try:
+            beatfilm.pick_clip(b, file)
+        except ValueError as exc:
+            raise Invalid(str(exc)) from exc
         return f"Use clip {file} for beat {target}"
     if kind == "trim_clip":
         _, _, b = _beat(film, target)
@@ -457,9 +525,30 @@ def apply(sid: str, eid: str, kind: str, target: str, field: str, value: str, su
             film["music"] = {**(film.get("music") or {}), "tags": film["cut"]["music"]["tags"]}
         edit(update)
 
-    if kind == "edit_beat":
+    if kind == "review_word_sync":
+        from . import film_word_sync
+        edit(lambda film: film_word_sync.review(film, target, value.strip()))
+    elif kind == "sing_take":
+        need_jobs()
+        result["job"] = submit_film("sing-take", beat=target)
+    elif kind == "lock_take":
+        edit(lambda film: beatfilm.edit_take(_beat(film, target)[2], lock=value.strip().lower() == "on"))
+    elif kind == "trim_take":
+        edit(lambda film: beatfilm.edit_take(_beat(film, target)[2], trim=json.loads(value)))
+    elif kind == "replace_cut_take":
+        episode = store.get_episode(sid, eid)
+        revision = film_cut.current(_film(episode))["revision"]
+        edit(lambda film: film.update(cut=film_cut.replace_take({**episode, "film": film}, target, revision,
+                                                                 settings.for_episode(settings.load(), episode))))
+    elif kind == "sync_words":
+        need_jobs()
+        result["job"] = submit_film("word-sync", speaker=target, ranges=json.loads(value))
+    elif kind == "edit_beat":
         new = beat_value(field, value, chars)
-        edit(lambda film: _beat(film, target)[2].__setitem__(field, new))
+        def update_beat(film):
+            beat = _beat(film, target)[2]
+            beat[field] = dialogue_lines(new, chars, beat.get("dialogue") or []) if field == "dialogue" else new
+        edit(update_beat)
     elif kind == "add_beat":
         beat = _parse_new_beat(value, chars)
 
@@ -530,13 +619,7 @@ def apply(sid: str, eid: str, kind: str, target: str, field: str, value: str, su
         engine = beat_value("engine", value, chars)
         edit(lambda film: _beat(film, target)[2].__setitem__("engine", engine))
     elif kind == "pick_clip":
-        def pick_clip(film):
-            clip = _beat(film, target)[2].setdefault("clip", {})
-            history = clip.setdefault("history", [])
-            item = next(x for x in history if x.get("file") == value.strip())
-            clip.update({k: item[k] for k in item if k not in ("history", "selected")})
-            clip["history"], clip["selected"] = history, value.strip()
-        edit(pick_clip)
+        edit(lambda film: beatfilm.pick_clip(_beat(film, target)[2], value.strip()))
     elif kind == "trim_clip":
         trim = None if value.strip().lower() in ("clear", "none", "auto") else round(float(value), 2)
         def trim_clip(film):
@@ -654,7 +737,17 @@ def apply(sid: str, eid: str, kind: str, target: str, field: str, value: str, su
         result["job"] = submit_film("keyframes", beat_ids=[target], force=True)
     elif kind == "remake_beat_video":
         need_jobs()
-        result["job"] = submit_film("clips", beat_ids=[target], force=True)
+        from . import film_manual
+        episode = store.get_episode(sid, eid)
+        _, _, beat = _beat(beatfilm.normalize(episode.get("film")), target)
+        model = value.strip() or beat.get("engine") or (store.get_style(sid).get("film_video") or "")
+        if (value.strip() or model in film_manual.LIP_SYNC_VIDEO or
+                model in film_manual.LOCAL_VIDEO - set(beatfilm.FILM_VIDEO_CHOICES) or ":" in model):
+            if model.partition(":")[0] in film_manual.OPENART_VIDEO or model == "vivix":
+                raise Invalid("Open the shot's take editor and select Generate take to review and approve the OpenArt price.")
+            result["job"] = submit_film("manual-video", beat=target, model=model or beatfilm.DEFAULT_FILM_VIDEO)
+        else:
+            result["job"] = submit_film("clips", beat_ids=[target], force=True)
     elif kind == "redraw_set":
         need_jobs()
         result["job"] = submit_film("plates", scene_id=target)
@@ -710,7 +803,7 @@ def context(e: dict, sid: str | None = None) -> dict | None:
             clip = b.get("clip") or {}
             beats.append({
                 "id": b["id"], "text": b["text"][:200], "new_shot": b["cut"], "framing": b["framing"],
-                "present": b["present"], "start_from": b.get("start_from") or "previous",
+                "present": b["present"], "start_from": b.get("start_from") or "previous", "end_reference": b.get("end_reference"),
                 "frame_prompt": b["frame_prompt"][:400], "motion": b["motion"][:200], "duration": b["duration"],
                 "facts": beatfilm.facts_to_text(b.get("facts")),
                 "checks": [f"{'yes' if c.get('expect', True) else 'no'}: {c.get('q')}" for c in b.get("checks") or []],
@@ -721,8 +814,10 @@ def context(e: dict, sid: str | None = None) -> dict | None:
                              for n, c in enumerate(cands, 1)][-8:],
                 "failed_checks": (sel.get("failed") or [])[:4],
                 "director_notes": [n.get("diagnosis", "")[:200] for n in (b.get("director_notes") or [])[-2:]],
-                "dialogue": [f"{d.get('speaker')}: {d.get('line')}" for d in b.get("dialogue") or []],
+                "dialogue": [{"speaker": d.get("speaker"), "line": d.get("line"), "start": d.get("start")}
+                             for d in b.get("dialogue") or []],
                 "video": ({"file": clip.get("file"), "engine": clip.get("engine"),
+                           "locked": bool(clip.get("locked")), "trim_in": clip.get("trim_in_manual"),
                            "selected": clip.get("selected"), "trim": clip.get("trim_manual", clip.get("trim")),
                            "history": [{"file": c.get("file"), "engine": c.get("engine"), "status": c.get("status")}
                                        for c in (clip.get("history") or [])[-8:]]} if clip.get("file") else "none")})
@@ -748,6 +843,8 @@ def context(e: dict, sid: str | None = None) -> dict | None:
             "cut": {"revision": cut["revision"], "segments": cut["segments"], "dialogue": cut["dialogue"],
                     "music": cut["music"], "titles": cut["titles"]},
             "status": "no beats yet: use plan_film" if not scenes else "",
+            "word_sync_previews": [{k: p.get(k) for k in ("file", "speaker", "ranges", "review")}
+                                   for p in (film.get("word_sync_versions") or [])[-3:]],
             "output": film.get("output", {}).get("file"), "scenes": scenes}
 
 

@@ -27,9 +27,7 @@ def _clip_for(beat, file=None):
     file = file or clip.get("file")
     if not file:
         return None
-    choices = list(clip.get("history") or [])
-    if clip.get("file") and not any(c.get("file") == clip["file"] for c in choices):
-        choices.append({k: v for k, v in clip.items() if k not in ("history", "selected")})
+    choices = beatfilm.clip_history(beat)
     return next((c for c in choices if c.get("file") == file), None)
 
 
@@ -40,12 +38,15 @@ def initial(film):
         clip = beat.get("clip") or {}
         if not clip.get("file"):
             continue
-        start = 1.0 / beatfilm.FPS_OUT if clip.get("to") else 0.0
+        start = clip.get("trim_in_manual", 1.0 / beatfilm.FPS_OUT if clip.get("to") else 0.0)
         end = clip.get("trim_manual") if clip.get("trim_manual") is not None else clip.get("trim")
         duration = float(clip.get("seconds") or 2.0)
         end = min(float(end), duration) if end is not None else duration
         if end <= start:
             start, end = 0.0, duration
+        if segment := beat.get("_cut_span"):
+            start, end = segment["in"], segment["out"]
+            offset += float(segment.get("gap") or 0)
         segments.append({"id": f"seg_{beat['id']}", "beat": beat["id"], "file": clip["file"],
                          "in": round(start, 3), "out": round(end, 3), "gap": 0.0})
         for index, line in enumerate(beat.get("dialogue") or []):
@@ -57,11 +58,13 @@ def initial(film):
             line_duration = min(max(audio_duration, min(1.0, len(text) / 13)), max(0.4, end - start))
             dialogue.append({"id": f"line_{beat['id']}_{index}", "beat": beat["id"], "index": index,
                              "speaker": line.get("speaker", ""), "text": text, "audio": line.get("audio"),
-                             "start": round(offset + 0.2, 3), "duration": round(line_duration, 3)})
+                             "start": round(offset + float(line.get("start", 0.2)), 3),
+                             "duration": round(line_duration, 3)})
         offset += (end - start)
     music = film.get("music") or {}
     return {"revision": 0, "segments": segments, "dialogue": dialogue,
-            "music": {"file": music.get("file"), "tags": music.get("tags", ""), "volume": 0.35, "duck": True},
+            "music": {"file": music.get("file"), "tags": music.get("tags", ""), "volume": 0.35, "duck": True,
+                      "source_in": 0, "start_frame": 0},
             "titles": [], "made": None}
 
 
@@ -71,11 +74,50 @@ def current(film):
         return initial(film)
     cut = copy.deepcopy(saved)
     cut.setdefault("revision", 0)
-    cut.setdefault("dialogue", initial(film)["dialogue"])
+    old_lines = {line["id"]: line for line in cut.get("dialogue") or []}
+    dialogue = initial({**film, "scenes": _cut_scene_order(film, cut["segments"])})["dialogue"]
+    for line in dialogue:
+        old = old_lines.get(line["id"])
+        if old and (line["speaker"], line["text"]) == (old["speaker"], old["text"]):
+            line.update(start=old["start"], duration=old["duration"])
+    cut["dialogue"] = dialogue
     cut.setdefault("music", initial(film)["music"])
+    cut["music"].setdefault("source_in", 0)
+    cut["music"].setdefault("start_frame", 0)
     cut.setdefault("titles", [])
     cut.setdefault("made", None)
     return cut
+
+
+def replace_take(episode, beat_id, revision, cfg):
+    film = beatfilm.normalize(episode.get("film"))
+    try:
+        _, _, beat = beatfilm.find_beat(film, beat_id)
+    except KeyError as exc:
+        raise ValueError("Unknown shot") from exc
+    cut = current(film)
+    cut["revision"] = revision
+    row = next((item for item in cut["segments"] if item["beat"] == beat_id), None)
+    clip = beat.get("clip") or {}
+    if not row or not clip.get("file"):
+        raise ValueError("Choose a take for a shot already in the cut")
+    duration = row["out"] - row["in"]
+    start = clip.get("trim_in_manual", 1.0 / beatfilm.FPS_OUT if clip.get("to") else 0)
+    if clip.get("trim_manual") is not None and start + duration > clip["trim_manual"] + .001:
+        raise ValueError("The take trim is shorter than the cut segment. Adjust it in Timeline first.")
+    row.update(file=clip["file"], **{"in": start, "out": start + duration})
+    return validate(episode, cut, cfg)
+
+
+def _cut_scene_order(film, segments):
+    """Use the saved cut's order and trims when placing new dialogue."""
+    by_id = {b["id"]: b for _, _, b in beatfilm.beats(film)}
+    beats = []
+    for segment in segments:
+        beat = by_id.get(segment["beat"])
+        if beat:
+            beats.append({**beat, "_cut_span": segment})
+    return [{"beats": beats}]
 
 
 def view(episode, cfg):
@@ -88,8 +130,10 @@ def view(episode, cfg):
         if item and item not in music_files and os.path.isfile(store.abs_media(item)):
             music_files.append(item)
     beats = {b["id"]: {"text": b["text"], "duration": b["duration"]} for _, _, b in beatfilm.beats(film)}
+    used = {segment["beat"] for segment in cut["segments"]}
+    available = [segment for segment in initial(film)["segments"] if segment["beat"] not in used]
     return {"cut": cut, "fps": int(cfg.get("video", {}).get("fps", 24)), "beats": beats,
-            "music_files": music_files}
+            "music_files": music_files, "available_segments": available}
 
 
 def validate(episode, body, cfg):
@@ -164,6 +208,12 @@ def validate(episode, body, cfg):
             raise ValueError("Choose a playable audio file")
     tags = str(music.get("tags") or "")[:300]
     volume = _duration(music.get("volume", 0.35), "Music volume", high=2)
+    source_in = round(_duration(music.get("source_in", 0), "Soundtrack source in") * fps) / fps
+    start_frame = music.get("start_frame", 0)
+    if type(start_frame) is not int or not 0 <= start_frame < max(1, round(total * fps)):
+        raise ValueError("Soundtrack start frame must be inside the cut")
+    if file and source_in >= info["duration"]:
+        raise ValueError("Soundtrack source in must be inside the audio")
     duck = music.get("duck", True)
     if not isinstance(duck, bool):
         raise ValueError("Music ducking must be on or off")
@@ -181,7 +231,8 @@ def validate(episode, body, cfg):
                    "duration": round(t["frames"] / fps, 3), "x": t["x"], "y": t["y"], "size": t["size"],
                    "color": t["color"], "box": t["box"]} for t in titles]
     return {"revision": old["revision"] + 1, "segments": segments, "dialogue": dialogue,
-            "music": {"file": file, "tags": tags, "volume": volume, "duck": duck},
+            "music": {"file": file, "tags": tags, "volume": volume, "duck": duck,
+                      "source_in": source_in, "start_frame": start_frame},
             "titles": title_data, "made": old.get("made")}
 
 
@@ -200,26 +251,30 @@ def timeline_edit(cut, film, fps):
         span = float(seg["out"]) - float(seg["in"])
         beat = beat_map[seg["beat"]]
         clip = _clip_for(beat, seg["file"])
-        clips.append({"id": seg["id"], "shot_id": None, "source": seg["file"], "source_in": seg["in"],
-                      "frames": max(1, round(span * fps)), "muted": False, "volume": 1, "lipsync": False,
+        clips.append({"id": seg["id"], "beat_id": seg["beat"], "shot_id": None, "source": seg["file"], "source_in": seg["in"],
+                      "frames": max(1, round(span * fps)), "muted": bool((clip or {}).get("song", {}).get("preview_audio")),
+                      "volume": 1, "lipsync": False,
                       "fade_in": 0, "fade_out": 0, "speed": 1, "transition": 0,
                       "reframe": dict(timeline.DEFAULT_REFRAME)})
-        if not (clip or {}).get("lipsync"):
-            for line in cut.get("dialogue") or []:
-                if line["beat"] != seg["beat"] or not line.get("audio"):
-                    continue
-                line_duration = min(float(line["duration"]), max(0.05, span))
-                audio.append({"id": line["id"], "file": line["audio"], "lane": 0, "source_in": 0,
-                              "start_frame": round(float(line["start"]) * fps), "frames": max(1, round(line_duration * fps)),
-                              "loop": False, "volume": 1, "muted": False, "fade_in": 0, "fade_out": 0,
-                              "guide": False})
-                duck_intervals.append((float(line["start"]), float(line["start"]) + line_duration))
+        for line in cut.get("dialogue") or []:
+            if line["beat"] != seg["beat"] or not line.get("audio"):
+                continue
+            if (clip or {}).get("lipsync") and line.get("speaker") in (beat.get("present") or []):
+                continue  # This line is already in the generated video.
+            line_duration = min(float(line["duration"]), max(0.05, span))
+            audio.append({"id": line["id"], "file": line["audio"], "lane": 0, "source_in": 0,
+                          "start_frame": round(float(line["start"]) * fps), "frames": max(1, round(line_duration * fps)),
+                          "loop": False, "volume": 1, "muted": False, "fade_in": 0, "fade_out": 0,
+                          "guide": False})
+            duck_intervals.append((float(line["start"]), float(line["start"]) + line_duration))
         cursor += span
-    total_frames = max(1, round(cursor * fps))
+    total_frames = max(1, sum(clip["frames"] for clip in clips))
     music = cut.get("music") or {}
     music_track = None
     if music.get("file"):
-        music_track = {"file": music["file"], "source_in": 0, "start_frame": 0, "frames": total_frames,
+        start_frame = int(music.get("start_frame") or 0)
+        music_track = {"file": music["file"], "source_in": music.get("source_in") or 0,
+                       "start_frame": start_frame, "frames": max(1, total_frames - start_frame),
                        "loop": True, "volume": float(music.get("volume", 0.35)), "muted": False,
                        "isolate_vocals": False, "duck": bool(music.get("duck", True)),
                        "duck_intervals": duck_intervals}

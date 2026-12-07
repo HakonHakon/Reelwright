@@ -298,3 +298,186 @@ Local-first replacement for per-shot generation; the per-shot stages stay as the
   `claude auth login` is run again.
 - Video-to-plan: characters drafted from a video are new characters. Attach photos in the chat to tie them to saved
   likenesses such as Hakon or Maryam.
+
+## Assistant → Film handoff (2026-12-06)
+- Kept the AI Assistant as the new-project entry point for an idea or an uploaded source video, with its chat,
+  breakdown, photo-role matching and soundtrack upload.
+- Assistant-created projects now draft the shared bible and Film beat plan directly, save soundtrack references into
+  Film Cut, and open the Film Story section when planning finishes. The created Film starts with Director control on.
+- Removed the old Assistant route into the legacy shot plan/Director. Project creation now stops after text planning;
+  it does not render frames, character sheets, images or video. Image/video choices remain in the Film production
+  sections.
+- Checks: Assistant/video brief/attachment tests passed (21 passed); full suite passed (651 passed, 3 skipped).
+  `node --check studio/static/studio.js` and `git diff --check` passed. No image/video generation was run.
+
+## UI/UX review (2026-12-06)
+- Reviewed Projects → project → Film Story → Beats/Storyboard, plus the Assistant new-project flow on desktop; checked
+  Projects and Film Story at a 390px mobile viewport.
+- Replaced the misleading legacy shot/runtime/stage summary with Film beat, approved-picture and clip counts. Removed
+  the redundant one-step Film stage bar; Film sections stay available in a bottom bar on phones.
+- Episode navigation now shows beat counts for Film episodes. The Projects setup warning uses plain language, links
+  to AI models, and keeps file/model identifiers in a disclosure.
+- Reduced empty chat space in the Assistant and removed a duplicated planning-only note. Corrected the Film Story
+  copy that implied every selected model runs locally.
+- Focused checks: 60 passed across Studio features, Assistant and mobile tests. JS syntax, Python compilation and
+  whitespace checks passed. Restarted `reelwright.service` with no active jobs to verify the updated Film API.
+  No image/video generation or OpenArt calls were made.
+
+## Cast & sets mobile layout (2026-12-06)
+- Set and costume pictures now scale up on phone screens while preserving their full aspect ratio. Set details stack below
+  the selected picture, and cast members use single-column cards to avoid narrow, cramped controls.
+- Reproduced the cramped 120px set thumbnail at a 390px viewport and refreshed the mobile stylesheet cache version.
+  No media generation was run.
+
+## Director chat waiting state (2026-12-06)
+- While the Director is preparing a reply, chat now shows an animated indeterminate progress bar and an elapsed timer.
+  The label changes to “Still working” after 15 seconds. This does not imply partial or backend-reported progress.
+- Updated the stylesheet and Director script cache versions. `node --check studio/static/episode.js` and `git diff --check` passed.
+  No image/video generation or credit use occurred.
+
+## Mobile pose map (2026-12-06)
+- Pose maps now stay within 48% of the phone viewport height while preserving the full image. Tapping opens the full-size
+  map in the image viewer. Updated Film script and stylesheet cache versions; no media generation was run.
+
+## Beat pose controls (2026-12-07)
+- Beat editing now has per-character body-pose presets: standing, chair/bed/floor sitting, reclining, three lying poses,
+  kneeling, crouching, squatting, bending, leaning, walking, running, reaching, arms raised and arms crossed. “Use beat
+  text” infers common poses from the beat description.
+- Pose selection is saved in beat facts, drawn into the OpenPose reference map and named in the image-generation prompt.
+  Verified Python compilation, Film JavaScript syntax, app startup, and delivery of the updated assets. Restarted the user
+  service with no queued/running jobs. No image/video generation or credit use occurred.
+
+## Director wait and per-beat image model (2026-12-07)
+- Director chat now adds its pending message and timer immediately, before the chat-history or Director request can wait.
+- Each beat's image-model picker now lists connected API, OpenArt CLI, and OpenArt MCP image models from the AI registry,
+  plus the project default and local editor. Unavailable saved choices remain visible until changed.
+- A beat redraw routes to the selected image provider; connected API models can return multiple candidates. OpenArt CLI/MCP
+  redraws quote one image and require approval before submitting; their single attempt cannot auto-retry. The Director still
+  uses the project chat model. Image/video generation and credit use were not performed.
+- Python compilation, app import, Film/Studio JavaScript syntax, and whitespace checks passed. Restarted the user service
+  with no queued or running jobs.
+
+## Film credit approvals (2026-12-07)
+- OpenArt beat redraws now quote the selected model and reference mode, show the exact credit total and balance, and queue
+  only after explicit approval. Fixed the quote path's missing reference-media helpers that prevented redraws from starting.
+- Vivix Film clip jobs (including Director/API requests) now require a short-lived, one-use quote approval. The dialog shows
+  the current per-clip rate and maximum retry-inclusive total; pricing is rechecked before queueing. Paid OpenArt preferences
+  cannot be run through batch/Director jobs without the individual quote path. API models without a pre-generation price quote
+  are blocked to prevent an unseen provider charge; Agnes trial images and local generation remain available.
+- No images or videos were generated and no credits were used. Python compilation, JavaScript syntax, route registration, and
+  whitespace checks passed; the service restarted successfully with no active jobs.
+
+## Film button render race (2026-12-07)
+- Reproduced the reported no-op in the browser: Film rendered its controls without attaching any click handlers. Concurrent
+  async Film tab renders could leave a stale render as the visible page. A render sequence and mounted-tab guard prevent
+  stale renders from replacing the current tab; beat Save and Save-and-redraw now also use a persistent capture-phase action
+  so a missing per-render handler cannot make those buttons inert. Redraw still follows the existing quote and explicit
+  approval flow for credit models.
+- No image/video job was started. Verified Film JavaScript syntax and whitespace; bumped Film and service-worker cache versions.
+- Reloaded the cache-busted page and clicked Save on the open beat; the app displayed “Saved” and remained on the Film page.
+  No redraw was clicked and the jobs endpoint showed no queued/running jobs.
+
+## Model-specific Film redraw crash (2026-12-07)
+- Compared the working Takes image path (`job_frames_once` → `job_frames`) with Film. Film's worker had omitted both
+  `source` and `openart_approval` from its accepted arguments even though `_film_start` passes them. It now accepts and
+  retains both, matching that established worker contract; Python compilation and whitespace checks pass.
+- Restarted while idle, then generated one local, zero-credit test batch for SC1_B1. The worker reached Qwen and created four
+  candidates, but all failed the waist-up framing check; the inspected candidate does correctly show Maryam seated on the bed.
+  No OpenArt or other credit-based provider was called and no credits were used. No retry was run.
+
+## Illustrated pose picker and uploads
+
+- Each character's pose list shows small previews drawn from the staging skeletons.
+- An uploaded pose reference overrides the presets for that beat on its next redraw. Removing the upload restores
+  the saved presets. Upload and removal leave the existing keyframe in place.
+- Verified all 19 preview endpoints and exercised image validation, upload, staging lookup, and removal on temporary
+  project data. No media generation or credit use was required.
+
+## Mobile Film editing
+
+- Moved Edit beat above the media and grouped timing, blocking, checks, and media management into disclosures.
+  Phone layouts use larger controls, a two-column pose picker, and a save bar above the six Film navigation links.
+- Checked the running app at a 390 px browser viewport. All Film links fit, the expanded beat had 19 pose choices,
+  and its save bar sat above the navigation without horizontal page overflow. No generation was started.
+
+## Director soundtrack timing
+
+- The Director uses the episode's existing soundtrack when asked about lyrics or word timing. VoiceStudio provides
+  word timestamps from the full mix and short isolated-vocal windows. The chat gets the timed text and the matches
+  supported by both passes. Analysis is cached by source file.
+- Verified with From Dream to Dance's existing soundtrack. The mix reported six matches for the requested word and
+  three overlapped with the isolated vocals pass. Verified the Director model input includes the real timings with
+  the model call stubbed. No render or credit use.
+
+## Word-range lip-sync and timed dialogue
+
+- Film Cut can render a separate local LatentSync preview from an existing export and its original soundtrack.
+  Only the requested frame ranges use the sync output. The soundtrack stream is copied from the source export.
+- Beat dialogue accepts a speaker and a start offset. Film's InfiniteTalk engine reuses the existing two-person
+  masks and independent audio streams. Verified that two test voices land in their own streams at their specified offsets.
+- Started Maryam's three approved ranges on the existing From Dream to Dance export, Film job 0d85fa6411.
+
+## Word-range sync using isolated vocals
+
+- Compared source and first preview frame by frame at the approved ranges. The mouth changed, but the effect
+  was subtle in the full-body shots. Confirmed the first preview copied the original export's audio payload.
+- Word sync now uses the cached isolated vocals with stronger local guidance. The guide falls silent outside the
+  requested word and a short lead-in and tail. Measured silence and level in the first guide sent to LatentSync.
+- Film Cut labels preview versions and offers one play button per range. Started local retry ed77cbe605 with the
+  same three approved windows and scheduled verification. No credits used.
+
+## Film Advanced production workspace
+
+- Added Advanced → Shots, Takes, and Timeline beside the standard Film workspace. Both read the same Film beats,
+  take history, and revisioned cut. Shot selection follows the workspace, with an unsaved-edit prompt.
+- Takes supports comparison, selection, locking, trims, and an explicit replacement in the saved cut. The
+  visual timeline adds frame stepping, scrubbing, clip reorder and trims, dialogue lanes, and soundtrack waveforms.
+- Soundtrack source in and cut start are saved separately. Local singing takes use the cut's soundtrack window.
+  Word-range corrections preserve the export audio and require playback review before approval. Timed dialogue
+  and the existing InfiniteTalk two-speaker tracks are available from Advanced Shots.
+- Full regression: 655 passed, 3 skipped. Final focused browser and cut checks: 7 passed. Checked word-range frame
+  insertion and identical audio using fixture media. No live generation or credits used.
+
+## Film cards and manual model selection
+
+- Beats, Shots, Video, Takes, Cast & sets and Cut now open their editors from cards. Take history and end pictures
+  use previews. The advanced timeline retains its playback, trimming, and reorder controls.
+- The image and video pickers share their respective catalogs. Manual generation targets one beat, take, set, or
+  costume and uses the chosen model. Character sheets and location plates also have a manual model picker.
+- OpenArt manual jobs require a fresh model-specific, one-use quote. Film rejects commercial API models with no
+  provable pre-generation price. Saved cuts retain their file and timing when a new take is generated.
+- The full regression passed with 658 tests and 3 skips. The final focused Film and mobile card tests passed with
+  20 tests. Provider tests used mocks. No live media generation or credit use.
+- Restarted Reelwright when its queue was idle. Verified the live Beat and Video pop-ups at 390 px on From Dream to Dance.
+
+## Manual generation in beat editors
+
+- Moved the image and video model pickers and their Generate buttons to the top of each beat and shot pop-up.
+  Storyboard cards and the Video, Takes, and Cut editors can also open that beat's generation controls.
+- Kept model choices across editor refreshes. Video explains when a picture needs generation or approval.
+- Restarted the idle app and verified that both actions are visible without scrolling at 390 px. Mocked browser
+  checks verified the selected model reaches the job and a paid video requires cost approval before submission.
+
+## Activity with pop-ups
+
+- Activity stays open beside desktop pop-ups and above phone pop-ups. Film editors have their own Activity toggle.
+- Verified desktop and phone editors with a confirmation open. The live frontend update loaded while the active
+  job continued. The focused Film and mobile suites passed all 27 tests.
+
+## Image-prompt guidance
+
+- The Director and beat planner share rules for copy-ready generation and edit prompts. The rules separate torso,
+  face and eye direction, specify crop boundaries, and keep corrective edits focused on visible changes.
+- A repair round checks the failed output against the beat before writing a correction. Complete authored edit
+  prompts keep their original framing and directions when passed to the renderer.
+- Restarted Reelwright after the active Film job finished. Full regression passed with 662 tests and 3 skips.
+  Verification did not start media generation or spend credits.
+
+## Lip-sync audio in manual video generation
+
+- InfiniteTalk and LTX Lip Sync now accept visible-character dialogue or the Cut soundtrack. The soundtrack option
+  uses the shot's cut timing or an explicit start in the soundtrack for a shot that has no cut segment yet.
+- The beat editor links directly to dialogue and visible cast. Manual lip-sync uses the approved first picture
+  even where the beat also has an ending picture. Soundtrack take previews include synced audio.
+- Restarted Reelwright and verified both model controls on the live phone layout. Full regression passed with
+  664 tests and 3 skips. The final focused checks passed 30 tests. No live generation or credits used.

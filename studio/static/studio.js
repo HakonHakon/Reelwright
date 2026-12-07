@@ -132,9 +132,47 @@ function pageMenu(view, actions) {
 document.addEventListener("click", (e) => { $$(".more-menu[open]").forEach((m) => { if (!m.contains(e.target) || e.target.closest(".more-pop button")) m.open = false; }); });
 // Seconds for humans: 1.1666667 -> "1.2s".
 const fmtDur = (s) => `${Math.round((+s || 0) * 10) / 10}s`;
-const VIDEO_ENGINES = ["infinitetalk", "minimax_local", "ltx", "ltx_lipsync", "wan", "minimax", "agnes", "higgsfield", "higgsfield_claude", "openart", "openart_mcp"];
-const ENGINE_NAMES = {infinitetalk: "InfiniteTalk (local, lip-sync)", minimax_local: "MiniMax H3 (local)", ltx: "LTX-2.3 (local)", ltx_lipsync: "LTX-2.3 lip-sync (local)", wan: "Wan 2.2 (local)", minimax: "MiniMax Hailuo (cloud)", agnes: "Agnes AI (cloud · API key)", higgsfield: "Higgsfield (cloud)", higgsfield_claude: "Higgsfield via Claude chat", openart: "OpenArt CLI (credits · approval required)", openart_mcp: "OpenArt MCP (credits · approval required)"};
-const engineOptions = (current) => VIDEO_ENGINES.map(x => `<option value="${x}" ${x === current ? "selected" : ""}>${esc(ENGINE_NAMES[x])}</option>`).join("");
+const LOCAL_VIDEO_CHOICES = [
+  ["ltx", "LTX-2.3"], ["wan", "Wan 2.2"], ["infinitetalk", "InfiniteTalk"], ["ltx_lipsync", "LTX-2.3 lip-sync"],
+  ["wan_animate", "Wan 2.2 Animate"], ["minimax_local", "MiniMax H3"],
+].map(([value, label]) => ({value, label: `${label} · local`}));
+const LOCAL_IMAGE_CHOICES = [
+  ["zimage", "Z-Image"], ["flux_lora", "Flux"], ["flux2_klein", "Flux 2 Klein"],
+  ["qwen_refs", "Qwen Image Edit 2509"], ["qwen_2511", "Qwen Image Edit 2511"],
+].map(([value, label]) => ({value, label: `${label} · local`}));
+let videoCatalogRequest;
+function loadVideoModels() {
+  if (App.videoModels) return Promise.resolve(App.videoModels);
+  if (!videoCatalogRequest) videoCatalogRequest = GET("/api/models")
+    .then(models => App.videoModels = models).catch(() => []).finally(() => { videoCatalogRequest = null; });
+  return videoCatalogRequest;
+}
+const splitVideoModel = value => {
+  const boundary = value.indexOf(":");
+  return boundary < 0 ? {engine: value, model: ""} : {engine: value.slice(0, boundary), model: value.slice(boundary + 1)};
+};
+function videoModelChoices() {
+  const local = new Set(LOCAL_VIDEO_CHOICES.map(item => item.value));
+  const discovered = App.videoModels?.map(item => ({
+    value: local.has(item.engine) ? item.engine : `${item.engine}:${item.id || ""}`,
+    label: item.name, note: item.available === false ? item.note || "Unavailable" : "",
+  })) || [];
+  const items = [...new Map([...LOCAL_VIDEO_CHOICES, ...discovered].map(item => [item.value, item])).values()];
+  return [...items, {value: "vivix", label: "Vivix W1 · OpenArt · fit to beat"}];
+}
+function imageModelChoices() {
+  return [...LOCAL_IMAGE_CHOICES, ...(App.ai?.choices?.image || []).map(model => ({
+    value: model.source, label: model.label, note: model.ready === false ? "Connection required" : "",
+  }))];
+}
+function modelOptions(choices, current, inherited) {
+  const items = inherited ? [{value: "", label: inherited}, ...choices] : [...choices];
+  if (current && !items.some(item => item.value === current))
+    items.unshift({value: current, label: current, note: "Saved selection"});
+  return items.map(({value, label, note}) =>
+    `<option value="${esc(value)}" ${value === current ? "selected" : ""} ${note ? `title="${esc(note)}"` : ""}>${esc(label)}${note ? " · " + esc(note.length > 40 ? "Unavailable" : note) : ""}</option>`).join("");
+}
+
 
 // ── toasts ───────────────────────────────────────────────────────────────
 function toast(msg, bad) {
@@ -151,7 +189,7 @@ function toast(msg, bad) {
 
 // ── modal + lightbox gallery ─────────────────────────────────────────────
 let modalCleanup = null;
-function modal(html) { closeModal(); $("#lightbox").classList.remove("on"); document.body.classList.add("modal-open"); $("#modal-body").innerHTML = html; $("#modal").classList.remove("hidden"); }
+function modal(html) { closeModal(); $("#lightbox").classList.remove("on"); document.body.classList.add("modal-open"); $("#modal-body").innerHTML = html; $("#modal").classList.remove("hidden"); syncActivityControls(); }
 let askDone = null;
 function closeModal() {
   document.body.classList.remove("modal-open");
@@ -247,25 +285,24 @@ function textPicker(id, role, title) {
   return `<select id="${id}" class="model-pick" aria-label="${esc(title)}" title="${esc(title)} (default set on the AI models page)">${opts.map((o) =>
     `<option value="${esc(o.ref)}" ${o.ref === def ? "selected" : ""}>${esc(o.label)}${o.ref === def ? " · default" : ""}${o.ready === false ? " · no key yet" : ""}</option>`).join("")}</select>`;
 }
-const imageOptions = (prefix = "") => (App.ai?.choices.image || []).map((c) =>
-  `<option value="${esc(c.source)}">${esc(prefix + c.label)}${c.ready === false ? " · no key yet" : ""}</option>`).join("");
-
 async function startImageJobWithApproval(quoteUrl, runUrl, body) {
   const source = String(body?.source || "");
-  const paid = source.startsWith("openart_cli_image:") || source.startsWith("openart_mcp_image:");
-  if (!paid) return startJob(runUrl, body);
-  let quote;
-  try { quote = await POST(quoteUrl, body); }
-  catch (error) { return toast(error.message || "Could not check the OpenArt image cost.", true); }
-  if (!quote.required) return startJob(runUrl, body);
-  const breakdown = (quote.lines || []).map(line =>
-    `${line.shot_id}: ${line.model} (${line.mode}), ${Number(line.credits_per_generation).toLocaleString()} × ${quote.count}`
-  ).join("; ");
-  const total = Number(quote.total_credits || 0).toLocaleString();
-  const connection = source.startsWith("openart_mcp_image:") ? "OpenArt MCP" : "OpenArt CLI";
-  const ok = await ask(`Approve up to ${total} ${connection} credits for ${Number(quote.total_images || 0).toLocaleString()} image(s)? ${breakdown}. Balance: ${Number(quote.balance || 0).toLocaleString()}. Monthly limit: ${Number(quote.limits?.monthly || 0).toLocaleString()}, project asset limit: ${Number(quote.limits?.episode || 0).toLocaleString()}, protected reserve: ${Number(quote.limits?.reserve || 0).toLocaleString()}. The app submits the prompt and references only after approval.`, `Approve ${total} credits`);
-  if (!ok) { POST(`/api/openart/quotes/${quote.quote_id}/cancel`, {}).catch(() => {}); return; }
-  return startJob(runUrl, {...body, quote_id: quote.quote_id, candidates: quote.count});
+  const cli = source.startsWith("openart_cli_image:");
+  const mcp = source.startsWith("openart_mcp_image:");
+  try {
+    const quote = cli || mcp || source.startsWith("img:") ? await POST(quoteUrl, body) : null;
+    if (!quote?.required) return await startJob(runUrl, body);
+    const total = Number(quote.total_credits || 0).toLocaleString();
+    const name = mcp ? "OpenArt MCP" : "OpenArt CLI";
+    const breakdown = (quote.lines || []).map(line =>
+      `${line.model} · ${Number(line.credits_per_generation).toLocaleString()} credits per image`
+    ).filter((line, index, lines) => lines.indexOf(line) === index).join(", ");
+    if (!(await ask(`Generate ${quote.total_images} image(s) for ${total} ${name} credits? ${breakdown}.`, `Approve ${total} credits`))) {
+      POST(`/api/openart/quotes/${quote.quote_id}/cancel`, {}).catch(() => {});
+      return;
+    }
+    return await startJob(runUrl, {...body, quote_id: quote.quote_id, candidates: quote.count});
+  } catch (error) { toast(String(error.message || error), true); }
 }
 
 function sourceLabel(s) {
@@ -287,7 +324,10 @@ function renderNav() {
     const chars = Object.values(d.bible.characters), locs = Object.values(d.bible.locations);
     html += `<div class="nav-sec">${esc(d.series.name)}</div>` +
       item(`#/s/${sid}`, "folder", "Overview") + item(`#/s/${sid}/style`, "palette", "Style & props") +
-      `<div class="nav-sec">Episodes</div>` + d.episodes.map((e) => item(`#/s/${sid}/e/${e.id}/story`, "clapper", e.title, `<span class="count">${e.shots}</span>`)).join("") +
+      `<div class="nav-sec">Episodes</div>` + d.episodes.map((e) => {
+        const count = e.has_film ? (e.film_beats ? `${e.film_beats} beats` : "Film") : (e.shots ? `${e.shots} shots` : "");
+        return item(`#/s/${sid}/e/${e.id}/story`, "clapper", e.title, count ? `<span class="count">${esc(count)}</span>` : "");
+      }).join("") +
       `<div class="nav-sec">Characters</div>` + chars.slice(0, 10).map((c) => item(`#/s/${sid}/c/${c.id}`, "user", c.name, c.draft ? `<span class="count">draft</span>` : "")).join("") +
       `<div class="nav-sec">Locations</div>` + locs.slice(0, 10).map((l) => item(`#/s/${sid}/l/${l.id}`, "pin", l.name, l.draft ? `<span class="count">draft</span>` : "")).join("");
   }
@@ -348,14 +388,38 @@ async function reloadApp(clearCaches = false) {
 }
 $("#refresh-btn").onclick = (event) => reloadApp(event.shiftKey || event.altKey);
 
-function openJobs(on = true) { $("#jobs").classList.toggle("on", on); $("#scrim").classList.toggle("on", on); }
-$("#jobs-btn").onclick = () => openJobs(!$("#jobs").classList.contains("on"));
+function syncActivityControls() {
+  const open = $("#jobs").classList.contains("on");
+  for (const button of document.querySelectorAll("#jobs-btn, #mobile-jobs, [data-film-activity]")) {
+    button.setAttribute("aria-expanded", String(open));
+  }
+  for (const dialog of document.querySelectorAll("#modal, [data-film-editor]")) {
+    dialog.setAttribute("aria-modal", String(!open));
+  }
+}
+
+function openJobs(on = true) {
+  const panel = $("#jobs");
+  const restoreFocus = !on && panel.contains(document.activeElement);
+  panel.classList.toggle("on", on);
+  panel.inert = !on;
+  document.body.classList.toggle("activity-open", on);
+  syncActivityControls();
+  if (restoreFocus) {
+    const launcher = $("#modal:not(.hidden) #ask-yes") || $("#modal:not(.hidden) button") ||
+      $("[data-film-editor]:not([hidden]) [data-film-activity]") || $("#jobs-btn");
+    launcher.focus();
+  }
+}
+function toggleJobs() { openJobs(!$("#jobs").classList.contains("on")); }
+$("#jobs-btn").onclick = toggleJobs;
 $("#jobs-close").onclick = () => openJobs(false);
-$("#scrim").onclick = () => { openJobs(false); openPalette(false); };
+$("#scrim").onclick = () => openPalette(false);
 
 async function pollJobs() {
   try {
     const jobs = await GET("/api/jobs");
+    if (typeof updateFilmEditorProgress === "function") updateFilmEditorProgress(jobs);
     const active = jobs.filter((j) => j.status === "running" || j.status === "queued");
     $("#jobs-title").textContent = active.length ? `Activity · ${active.length} running` : "Activity";
     $("#jobs-badge").hidden = !active.length; $("#jobs-badge").textContent = active.length;
@@ -459,7 +523,7 @@ function paintPalette() {
   $("#pal-list .on")?.scrollIntoView({ block: "nearest" });
 }
 async function openPalette(on = true) {
-  $("#palette").classList.toggle("on", on); $("#scrim").classList.toggle("on", on || $("#jobs").classList.contains("on"));
+  $("#palette").classList.toggle("on", on); $("#scrim").classList.toggle("on", on);
   if (!on) return;
   $("#pal-input").value = ""; PAL.sel = 0;
   await buildPalette(); paintPalette(); $("#pal-input").focus();
@@ -562,7 +626,7 @@ async function route() {
   }
 }
 window.addEventListener("hashchange", route);
-$("#view").addEventListener("input", (e) => { if (!e.target.matches("input[type=file], .bulk-check, .bulk-actions input, input[data-chk], input[data-chk-all], #take-model, #ntakes, #src-override, [data-edit-model]")) App.dirty = true; });
+$("#view").addEventListener("input", (e) => { if (!e.target.matches("input[type=file], [data-ui-only], .bulk-check, .bulk-actions input, input[data-chk], input[data-chk-all], #take-model, #ntakes, #src-override, [data-edit-model]")) App.dirty = true; });
 window.addEventListener("beforeunload", (e) => { if (App.dirty) { e.preventDefault(); e.returnValue = ""; } });
 
 // ── shared bits ──────────────────────────────────────────────────────────
@@ -592,7 +656,7 @@ async function viewHome(view) {
     <div class="page-head"><div><h1>${list.length ? "Projects" : "Start your first project"}</h1>
       <p class="sub">${list.length ? `${pl(list.length, "project")}, ${pl(details.reduce((a, d) => a + (d ? d.episodes.length : 0), 0), "episode")}, ${pl(details.reduce((a, d) => a + (d ? Object.keys(d.bible.characters).length : 0), 0), "character")} · Recently edited first by default; use the arrows to set a custom order.` : "A project holds a story world: its characters, locations and episodes."}</p></div></div>
     ${st.comfy === false ? `<div class="notice">${ic("alert")}<span>ComfyUI is not reachable at ${esc(st.comfy_host)}. Start Comfy Desktop - planning works without it, rendering doesn't.</span></div>` : ""}
-    ${(st.missing || []).length ? `<div class="notice">${ic("alert")}<span>Not found: ${esc(st.missing.join(", "))}. Fix names in Settings or install them.</span></div>` : ""}
+    ${(st.missing || []).length ? `<div class="notice" role="status">${ic("alert")}<div><b>Some configured AI models or files are unavailable.</b> Some planning or rendering actions may need setup. <a href="#/ai">Review AI models</a>.<details><summary>Show missing items</summary><ul>${st.missing.map(x => `<li><code>${esc(x)}</code></li>`).join("")}</ul></details></div></div>` : ""}
     <div class="sheets">${list.map((s, k) => {
       const d = details[k];
       const imgs = d ? [...Object.values(d.bible.characters).map(charThumb), ...Object.values(d.bible.locations).map(locThumb)].filter(Boolean).slice(0, 3) : [];
@@ -761,7 +825,7 @@ function loraSelect(id, value) {
   return `<select id="${id}">${opts.map((o) => `<option value="${esc(o)}" ${o === value ? "selected" : ""}>${o ? esc(o) : "- none -"}</option>`).join("")}</select>`;
 }
 const sourceSelect = (id, value, allowInherit = true) => {
-  const opts = (allowInherit ? [""] : []).concat(["flux_lora", "zimage", "qwen_refs", "qwen_2511"], (App.ai?.choices.image || []).map((c) => c.source), ["auto", "upload"]);
+  const opts = (allowInherit ? [""] : []).concat(imageModelChoices().map(c => c.value), ["auto", "upload"]);
   if (value && !opts.includes(value)) opts.push(value);
   return `<select id="${id}">${opts.map((o) => `<option value="${esc(o)}" ${o === (value || "") ? "selected" : ""}>${o ? esc(sourceLabel(o)) : "inherit"}</option>`).join("")}</select>`;
 };
@@ -907,7 +971,7 @@ async function viewCharacter(view, sid, cid) {
     ${(c.refs || []).length === 1 ? `<div class="notice small">Only one reference: faces turned away from the camera will not match. Render the sheet from this photo and use its three-quarter and profile views, or upload more photos.</div>` : ""}
     <div class="row" style="margin-top:8px"><input type="file" id="ref-file" accept="image/*" multiple><select id="ref-view" aria-label="Angle of the photos to upload">${REF_VIEWS.map(([v, l]) => `<option value="${v}">${l}</option>`).join("")}</select><button id="ref-up">Upload references</button><button id="ref-fill">Fill fields from picture</button><span class="muted small">Several files at once; choose their angle first.</span></div></section>
     <section id="sheet-sec"><h2>Character sheet</h2>
-    <div class="row"><button class="primary" id="sheet-qwen" title="Redraws this person from up to 3 of their photos in front, three-quarter, profile and full-body views, so the sheet keeps the real face. Local and free.">Render from photos (Qwen Edit)</button><button id="sheet-flux">Render with Flux + LoRA</button><button id="sheet-z">Render with Z-Image</button>${imageOptions() ? `<span class="row"><select id="sheet-cloud" aria-label="Cloud image model">${imageOptions()}</select><button id="sheet-cloud-go" title="Keeps the face of the first reference photo">Render with this model</button></span>` : ""}
+    <div class="row"><label>Image model <select id="sheet-model" data-ui-only>${modelOptions(imageModelChoices(), "qwen_2511")}</select></label><button class="primary" id="sheet-generate">Generate sheet</button>
       <span class="muted small">Front, three-quarter, full body, profile. Save first if you changed the description.</span></div>
     <div class="cards" style="margin-top:12px">${(c.sheet || []).slice().reverse().map((s) => `<div class="card"><img class="thumb square" src="${media(s.file)}" data-zoom="${media(s.file)}" data-sheet="${esc(s.file)}">
       <div class="row small muted" style="margin-top:6px"><span class="grow">${esc(s.view)} · ${sourceLabel(s.source)}${s.likeness != null ? ` · <span title="Face match with the photo (detector). Below 0.3 may not read as this person; 0.8+ looks copied.">likeness ${s.likeness}</span>` : ""}</span>
@@ -959,11 +1023,8 @@ async function viewCharacter(view, sid, cid) {
     catch (err) { toast(String(err.message || err), true); }
   };
   $("#del").onclick = async () => { if (await ask(`Delete ${c.name}? Files are kept in a .deleted folder.`, "Delete", true)) { await api("DELETE", `/api/s/${sid}/characters/${cid}`); location.hash = `#/s/${sid}`; } };
-  $("#sheet-qwen").onclick = () => startJob(`/api/s/${sid}/characters/${cid}/sheet`, { source: "qwen_refs" });
-  $("#sheet-flux").onclick = () => startJob(`/api/s/${sid}/characters/${cid}/sheet`, { source: "flux_lora" });
-  $("#sheet-z").onclick = () => startJob(`/api/s/${sid}/characters/${cid}/sheet`, { source: "zimage" });
-  if ($("#sheet-cloud-go")) $("#sheet-cloud-go").onclick = () => {
-    const body = { source: $("#sheet-cloud").value }, url = `/api/s/${sid}/characters/${cid}/sheet`;
+  $("#sheet-generate").onclick = () => {
+    const body = { source: $("#sheet-model").value }, url = `/api/s/${sid}/characters/${cid}/sheet`;
     startImageJobWithApproval(`${url}/quote`, url, body);
   };
   const upload = async (kind, input, view = "") => {
@@ -1081,7 +1142,7 @@ async function viewLocation(view, sid, lid) {
     </div>
     <h2>Establishing plates</h2>
     <div class="row"><select id="p-var">${variants.map((v) => `<option>${esc(v)}</option>`).join("")}</select>
-      <button class="primary" id="gen-z">Render 4 with Z-Image</button><button id="gen-f">Render 4 with Flux</button>${imageOptions() ? `<select id="gen-cloud" aria-label="Cloud image model">${imageOptions()}</select><button id="gen-cloud-go">Render with this model</button>` : ""}
+      <label>Image model <select id="plate-model" data-ui-only>${modelOptions(imageModelChoices(), "zimage")}</select></label><button class="primary" id="plate-generate">Generate set pictures</button>
       <input type="file" id="p-file" accept="image/*"><button id="p-up">Upload</button></div>
     <h3>Approved</h3>
     <div class="cards">${Object.entries(l.plates || {}).map(([v, f]) => `<div class="card"><img class="thumb" src="${media(f)}" data-zoom="${media(f)}"><div class="small muted">${esc(v)}</div></div>`).join("") || `<p class="muted">none</p>`}</div>
@@ -1094,17 +1155,8 @@ async function viewLocation(view, sid, lid) {
     toast("Saved."); route();
   };
   $("#del").onclick = async () => { if (await ask(`Delete ${l.name}?`, "Delete", true)) { await api("DELETE", `/api/s/${sid}/locations/${lid}`); location.hash = `#/s/${sid}`; } };
-  $("#gen-z").onclick = () => startJob(`/api/s/${sid}/locations/${lid}/plates`, { variant: $("#p-var").value, source: "zimage" });
-  $("#gen-f").onclick = () => startJob(`/api/s/${sid}/locations/${lid}/plates`, { variant: $("#p-var").value, source: "flux_lora" });
-  const updateCloudPlateCount = () => {
-    const source = $("#gen-cloud")?.value || "";
-    $("#gen-cloud-go").textContent = source.startsWith("openart_cli_image:") || source.startsWith("openart_mcp_image:")
-      ? "Render 1 with this model" : "Render 4 with this model";
-  };
-  $("#gen-cloud")?.addEventListener("change", updateCloudPlateCount);
-  updateCloudPlateCount();
-  if ($("#gen-cloud-go")) $("#gen-cloud-go").onclick = () => {
-    const body = { variant: $("#p-var").value, source: $("#gen-cloud").value }, url = `/api/s/${sid}/locations/${lid}/plates`;
+  $("#plate-generate").onclick = () => {
+    const body = { variant: $("#p-var").value, source: $("#plate-model").value }, url = `/api/s/${sid}/locations/${lid}/plates`;
     startImageJobWithApproval(`${url}/quote`, url, body);
   };
   $("#p-up").onclick = async () => {
@@ -1148,12 +1200,8 @@ const FILM_IMAGE_CHOICES = [
   ["agnes:agnes-image-2.1-flash", "Agnes Image 2.1 Flash · cloud, free on the trial"],
   ["agnes:agnes-image-2.0-flash", "Agnes Image 2.0 Flash · cloud, free on the trial"],
   ["local", "This PC · Z-Image for sets, Qwen Image Edit 2511 for beats"]];
-const FILM_VIDEO_CHOICES = [
-  ["ltx", "LTX-2.3 · natural acting, lips follow the spoken lines, sound"],
-  ["wan", "Wan 2.2 · silent, voices laid over the picture"],
-  ["vivix", "Vivix W1 on OpenArt · cloud 720p, silent · 25 credits per clip, stops at 400 per job"]];
 async function viewStyle(view, sid) {
-  const d = await getSeries(sid);
+  const [d] = await Promise.all([getSeries(sid), loadVideoModels()]);
   const st = d.bible.style;
   crumbs([[d.series.name, `#/s/${sid}`], ["Style", null]]);
   view.innerHTML = `
@@ -1163,17 +1211,17 @@ async function viewStyle(view, sid) {
       <div class="full"><label>Colour grade (end of every image prompt)</label><input id="f-grade" value="${esc(st.grade)}"></div>
       <div class="full"><label>Negative prompt (images)</label><input id="f-neg" value="${esc(st.negative)}"></div>
       <div><label>Default first-frame source</label>${sourceSelect("f-src", st.default_frame_source, false)}</div>
-      <div><label>Default video engine</label><select id="f-eng">${engineOptions(st.default_engine)}</select></div>
-      <div class="full"><label for="f-film-img">Film tab pictures (sets, costumes and beat keyframes)</label><select id="f-film-img">${FILM_IMAGE_CHOICES.map(([v, l]) => `<option value="${v}" ${v === (st.film_images || FILM_IMAGE_CHOICES[0][0]) ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>
-        <div class="muted small">Every picture is still checked the same way; if Agnes is busy or has no key, pictures are drawn on this PC instead.</div></div>
-      <div class="full"><label for="f-film-vid">Film tab video (made on this PC)</label><select id="f-film-vid">${FILM_VIDEO_CHOICES.map(([v, l]) => `<option value="${v}" ${v === (st.film_video || "ltx") ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></div>
+      <div><label>Default shot video model <select id="f-eng">${modelOptions(videoModelChoices().filter(item => item.value !== "vivix"), st.default_engine + (st.default_video_model ? ":" + st.default_video_model : ""))}</select></label></div>
+      <div class="full"><label for="f-film-img">Film image model</label><select id="f-film-img">${modelOptions([...FILM_IMAGE_CHOICES.map(([value,label]) => ({value,label})), ...imageModelChoices()], st.film_images || FILM_IMAGE_CHOICES[0][0])}</select></div>
+      <div class="full"><label for="f-film-vid">Film video model</label><select id="f-film-vid">${modelOptions(videoModelChoices(), st.film_video || "ltx")}</select></div>
       <div class="full"><label>Music policy (notes)</label><input id="f-music" value="${esc(st.music_policy)}"></div>
       <div class="full"><label>Props - one per line, "id: description"</label><textarea id="f-props">${esc((d.bible.props || []).map((p) => `${p.id}: ${p.description}`).join("\n"))}</textarea></div>
       <div class="full row save-bar"><button class="primary" id="save">Save style</button></div>
     </div>
     <p class="muted small">Shots without any LoRA character use Z-Image automatically when the default is Flux + LoRA.</p>`;
   $("#save").onclick = async () => {
-    await PUT(`/api/s/${sid}/style`, { look: $("#f-look").value, grade: $("#f-grade").value, negative: $("#f-neg").value, default_frame_source: $("#f-src").value, default_engine: $("#f-eng").value, music_policy: $("#f-music").value, film_images: $("#f-film-img").value, film_video: $("#f-film-vid").value });
+    const video = splitVideoModel($("#f-eng").value);
+    await PUT(`/api/s/${sid}/style`, { look: $("#f-look").value, grade: $("#f-grade").value, negative: $("#f-neg").value, default_frame_source: $("#f-src").value, default_engine: video.engine, default_video_model: video.model, music_policy: $("#f-music").value, film_images: $("#f-film-img").value, film_video: $("#f-film-vid").value });
     await PUT(`/api/s/${sid}/props`, Object.entries(textToKv($("#f-props").value)).map(([id, description]) => ({ id, description })));
     toast("Saved."); route();
   };
@@ -1465,10 +1513,7 @@ async function viewAI(view) {
 
 async function viewAssistant(view) {
   crumbs([["AI assistant", null]]);
-  const [ai, videoModels] = await Promise.all([
-    loadAI().catch(() => null),
-    GET("/api/models").catch(() => []),
-  ]);
+  const ai = await loadAI().catch(() => null);
   if (!ai) { view.innerHTML = `<div class="notice">AI settings could not be loaded.</div>`; return; }
 
   let planStatus = {status: "disconnected", sharing: false};
@@ -1478,20 +1523,11 @@ async function viewAssistant(view) {
     if (planStatus.sharing) planModels = (await GET("/api/chatgpt/models")).models || [];
   } catch { /* ChatGPT sign-in is intentionally available only on the host computer. */ }
 
-  const messages = [{role: "assistant", content: "Tell me about the feature film or series episode you want to make. Attach a visual reference, character or location photo, soundtrack, or source video. For a feature film, I’ll plan it, then direct image and video production from the Director chat. I’ll ask you when a choice needs your input."}];
+  const messages = [{role: "assistant", content: "Tell me the film idea, or upload a source video to break down. You can also attach character or location photos and a soundtrack. I’ll build the Film story, cast, style and beat plan; then use the Film sections and Director to continue."}];
   let projectName = "", episodeTitle = "", storyDraft = "", productionType = "movie";
   let modelRef = planStatus.sharing && planModels.length
     ? `chatgpt_plan:${planModels[0].slug}` : ai.defaults.planner || "";
-  // Dialogue shots always get InfiniteTalk lip-sync on the server; this choice is for every other shot.
-  const motionDefault = videoModels.find(m => m.available && m.engine === "openart_mcp" && m.id === "kling-3-omni")
-    || videoModels.find(m => m.available && m.engine === "openart_mcp")
-    || videoModels.find(m => m.available && m.engine === "wan")
-    || videoModels.find(m => m.available) || {engine: "wan", id: "wan"};
-  const modelOf = m => (m.id && m.id !== m.engine ? m.id : "");
-  let videoEngine = motionDefault.engine;
-  let videoModel = modelOf(motionDefault);
-  let loopMusic = true;
-  let generateFrames = false;
+  // Film creation produces a plan only. Image and video models are chosen in their Film sections.
   let attachments = [], pending = [], attachmentRoles = [], characterNames = [];
   // Videos the Assistant has watched: keyframes + transcript read by the chosen model (see /api/assistant/watch).
   let videoPlan = "", videoPlanMine = false, busyLabel = "Thinking…";
@@ -1555,13 +1591,11 @@ async function viewAssistant(view) {
     }
     return options.map(item => `<option value="${esc(item.ref)}" ${item.ref === modelRef ? "selected" : ""}>${esc(item.label)}${item.ready === false ? " · not connected" : ""}</option>`).join("");
   };
-  const engineOptionsHtml = () => videoModels.filter(m => m.available).map(m =>
-    `<option value="${esc(m.engine)}|${esc(modelOf(m))}" ${m.engine === videoEngine && modelOf(m) === videoModel ? "selected" : ""}>${esc(m.name)}</option>`).join("");
   const transcript = () => messages.map(m => `<div class="assistant-message ${m.role === "user" ? "user" : "bot"}"><b>${m.role === "user" ? "You" : "Reelwright assistant"}</b><div>${esc(m.content).replace(/\n/g, "<br>")}</div>${m.files?.length ? `<div class="assistant-chips">${chips(m.files, false)}</div>` : ""}${(m.files || []).filter(f => f.watch).map(watchStrip).join("")}</div>`).join("");
   const render = () => {
     view.innerHTML = `
       <div class="page-head"><div><h1>Create with Assistant</h1>
-      <p class="sub">Give the Director a brief and references. It plans the film, then directs image and video production in chat and asks when a decision needs you.</p></div></div>
+      <p class="sub">Start with a film idea or a source video. The Assistant creates the Film story, cast, style and beat plan; continue in the Film sections with Director control.</p></div></div>
       <div class="assistant-layout">
         <section class="card assistant-chat">
           <div id="assistant-thread" class="assistant-thread">${transcript()}</div>
@@ -1581,11 +1615,8 @@ async function viewAssistant(view) {
             <div class="full"><label>Files from the chat — confirm who or what each one is</label><div id="assistant-files">${attachments.length ? attachments.map((f, i) => `<div class="assistant-file">${fileThumb(f)}<div class="assistant-file-body"><span class="assistant-file-name" title="${esc(f.name)}">${esc(f.name)}</span>${roleSelect(f, i)}</div><button class="link" data-unattach="${i}" aria-label="Remove ${esc(f.name)}">Remove</button></div>`).join("") : `<span class="muted small">Attach photos, songs or videos in the chat with 📎.</span>`}${unmatchedPhotos().length && knownCharacters().length ? `<p class="small" style="margin:.3em 0 0;color:var(--warn,#b45309)">⚠ ${unmatchedPhotos().length} photo(s) not matched to a character. Unmatched photos are given out in upload order, which can put a face on the wrong person.</p>` : ""}</div></div>
             ${watched().length ? `<div class="full"><label for="assistant-video-plan">Watched video${watched().length > 1 ? "s" : ""}</label><select id="assistant-video-plan">${[["recreate", "Recreate it shot by shot (same shots, timing and lines)"], ["inspire", "Use it as inspiration (look, mood, structure)"]].map(([v, l]) => `<option value="${v}" ${v === (videoPlan || "inspire") ? "selected" : ""}>${l}</option>`).join("")}</select></div>` : ""}
             <div><label for="assistant-model">Planning model</label><select id="assistant-model">${modelOptions()}</select></div>
-            <div><label for="assistant-engine">Video model for shots without dialogue</label><select id="assistant-engine">${engineOptionsHtml()}</select></div>
-            <div class="full"><label class="row check"><input id="assistant-loop" type="checkbox" ${loopMusic ? "checked" : ""}> Loop a shorter soundtrack to cover the planned video</label></div>
-            <div class="full"><label class="row check"><input id="assistant-frames" type="checkbox" ${generateFrames ? "checked" : ""} ${productionType === "movie" ? "disabled" : ""}> Render first-frame candidates after planning</label></div>
-            <p class="muted small full" style="margin:0">A feature film is created as one feature-length project. After planning, the Director opens in chat. Give it notes and answer its clickable questions there; production workspaces remain available for manual control. Paid generations still show their quote before they start.</p>
-            <div class="full row"><button id="assistant-build" class="primary" ${busy || !storyDraft.trim() ? "disabled" : ""}>${productionType === "movie" ? "Start with Director" : "Create plan in Realwright"}</button><a href="#/ai" class="link">Manage AI connections</a></div>
+            <div class="full muted small">Planning only: no images or video are generated here. Source video breakdowns, photos and soundtrack are saved with the project.</div>
+            <div class="full row"><button id="assistant-build" class="primary" ${busy || !storyDraft.trim() ? "disabled" : ""}>Create Film project</button><a href="#/ai" class="link">Manage AI connections</a></div>
             ${build ? `<div class="notice full" id="assistant-build-status">${esc(build.message)} ${build.url ? `<a href="${esc(build.url)}">Open project</a>` : ""}</div>` : ""}
           </div>
           ${planStatus.sharing ? `<div class="card assistant-account"><b>ChatGPT plan connected</b><span class="muted small">${esc(planStatus.identity?.email || "")}</span><a href="#/ai">Manage sign-in and usage</a></div>`
@@ -1599,16 +1630,12 @@ async function viewAssistant(view) {
     $("#assistant-episode", view).oninput = e => { episodeTitle = e.target.value; };
     $("#assistant-production-type", view).onchange = e => {
       productionType = e.target.value;
-      if (productionType === "movie") generateFrames = false;
       render();
     };
     $("#assistant-story", view).oninput = e => { storyDraft = e.target.value; $("#assistant-build", view).disabled = busy || !storyDraft.trim(); };
     $("#assistant-model", view).onchange = e => { modelRef = e.target.value; };
     const planSelect = $("#assistant-video-plan", view);
     if (planSelect) planSelect.onchange = e => { videoPlan = e.target.value; videoPlanMine = true; };
-    $("#assistant-engine", view).onchange = e => { [videoEngine, videoModel = ""] = e.target.value.split("|"); };
-    $("#assistant-loop", view).onchange = e => { loopMusic = e.target.checked; };
-    $("#assistant-frames", view).onchange = e => { generateFrames = e.target.checked; };
     $("#assistant-attach", view).onclick = () => $("#assistant-attach-input", view).click();
     $("#assistant-attach-input", view).onchange = e => {
       const draft = $("#assistant-message", view).value;
@@ -1707,17 +1734,13 @@ async function viewAssistant(view) {
       form.append("episode_title", episodeTitle);
       form.append("story", storyDraft);
       form.append("model_ref", modelRef);
-      form.append("video_engine", videoEngine);
-      form.append("video_model", videoModel);
-      form.append("loop_music", String(loopMusic));
-      form.append("generate_frames", String(generateFrames));
       attachments.forEach(f => form.append("attachments", f.file, f.name));
       form.append("attachment_roles", JSON.stringify(attachmentRoles.map(({name, role}) => ({name, role}))));
       form.append("videos", JSON.stringify(watched().map(f => ({name: f.name, text: f.watch.text}))));
       form.append("video_plan", watched().length ? (videoPlan || "inspire") : "");
       const result = await FORM("/api/assistant/create", form);
       const seriesId = result.series.id, episodeId = result.episode.id, jobId = result.job.id;
-      build = {message: productionType === "movie" ? "Creating the feature film plan and visual bible…" : "Creating the character/location bible and shot plan…",
+      build = {message: "Creating the Film story, visual bible and beat plan…",
         url: `#/s/${seriesId}/e/${episodeId}/story`, jobId, seriesId, episodeId};
       busy = false; render();
       const poll = async () => {
@@ -1726,9 +1749,9 @@ async function viewAssistant(view) {
           const job = rows.find(item => item.id === jobId);
           if (!job) return;
           if (job.status === "done") {
-            build = {...build, message: productionType === "movie" ? "Feature film plan ready. Opening the Director chat…" : "Project created. Review the shot list and frames before rendering."};
+            build = {...build, message: "Film plan ready. Opening Film Story…"};
             render();
-            if (productionType === "movie") setTimeout(() => { location.hash = `#/s/${seriesId}/e/${episodeId}/director`; }, 500);
+            setTimeout(() => { location.hash = `#/s/${seriesId}/e/${episodeId}/film/story`; }, 500);
             return;
           }
           if (job.status === "error" || job.status === "cancelled") {
@@ -1754,6 +1777,7 @@ async function viewModels(view, refreshHiggsfield = false) {
   const modelUrl = refreshHiggsfield ? "/api/models?refresh=true" : "/api/models";
   const [settings, models, hf, oa, oaMcp, ai] = await Promise.all([GET("/api/settings"), GET(modelUrl), GET("/api/higgsfield/status"), GET("/api/openart/status"), GET("/api/openart/mcp/status"), GET(`/api/ai${refreshHiggsfield ? "?refresh=true" : ""}`)]);
   App.ai = ai;
+  App.videoModels = models;
   const cfg = settings.effective, face = cfg.face_correction;
   const oaBudget = settings.user.openart_budget || cfg.openart_budget || {monthly_limit:12000, episode_limit:2400, reserve:1800};
   view.innerHTML = `<h1>Models</h1><h2>Video generation</h2>
@@ -1795,7 +1819,7 @@ async function viewModels(view, refreshHiggsfield = false) {
       <div><label for="oa-reserve">Protected balance reserve (credits)</label><input id="oa-reserve" type="number" min="0" max="120000" step="100" value="${oaBudget.reserve}"></div>
       <p class="muted small full">Defaults are 12,000 monthly, 2,400 per episode, and 1,800 held in reserve. Approved estimates count against these local limits. Failed or cancelled OpenArt jobs may still consume credits until the provider confirms a refund.</p>
     </div>
-    <div class="card form-grid"><div><label for="new-engine">Default video engine for new projects</label><select id="new-engine">${engineOptions(cfg.style_defaults?.default_engine || "infinitetalk")}</select></div></div>
+    <div class="card form-grid"><div><label for="new-engine">Default video engine for new projects</label><select id="new-engine">${modelOptions(videoModelChoices().filter(item => item.value !== "vivix"), (cfg.style_defaults?.default_engine || "infinitetalk") + (cfg.style_defaults?.default_video_model ? ":" + cfg.style_defaults.default_video_model : ""))}</select></div></div>
     <div class="card model-list">${models.map(m => { const [nm, ...rest] = String(m.name).split(" · "); return `<div class="model-row"><b>${esc(nm)}</b><span class="grow"></span>${rest.join(" · ").split(", ").filter(Boolean).map(t => `<span class="chip ${/cloud|openart/i.test(t) ? "warn" : /silent/.test(t) ? "" : "good"}">${esc(t)}</span>`).join("")}</div>`; }).join("")}</div>
     <h2>Lip-sync · local</h2><p>LatentSync 1.6 synchronizes existing shots to an uploaded music or voice recording. Optional Demucs vocal isolation separates the singing voice for guidance while keeping the full music mix in the export. Upload audio in Cut, choose the character and shots, then review the new version. Runs in ComfyUI on this PC with no paid API.</p>
     <h2>MiniMax H3 · local</h2><p>Generates video and sound on this PC through ComfyUI, with no API key or per-generation API fee. Uses quantized open weights and 4-step Turbo sampling. Local clips are at least 4 seconds; trim shorter shots in Takes. Model weight license: <a href="https://huggingface.co/MiniMaxAI/MiniMax-H3/blob/main/LICENSE" target="_blank" rel="noopener">MiniMax H3 Community License</a>.</p>
@@ -1858,8 +1882,9 @@ async function viewModels(view, refreshHiggsfield = false) {
     toast("Higgsfield disconnected."); await viewModels(view);
   };
   $("#save-models").onclick = async () => {
+    const video = splitVideoModel($("#new-engine").value);
     const user = {...settings.user,
-      style_defaults: {...(settings.user.style_defaults || {}), default_engine: $("#new-engine").value},
+      style_defaults: {...(settings.user.style_defaults || {}), default_engine: video.engine, default_video_model: video.model},
       openart_budget: {monthly_limit:Number($("#oa-monthly").value), episode_limit:Number($("#oa-episode").value), reserve:Number($("#oa-reserve").value)},
       minimax: {...(settings.user.minimax || {}), model: $("#mm-model").value, resolution: $("#mm-resolution").value},
       agnes: {...(settings.user.agnes || {}), model: $("#ag-model").value, size: $("#ag-size").value},

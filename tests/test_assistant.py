@@ -140,9 +140,12 @@ def test_assistant_create_saves_uploads_and_queues_build(monkeypatch, tmp_path):
     assert queued["kind"] == "assistant"
     assert queued["params"]["sid"] == sid and queued["params"]["eid"] == eid
     assert "reference_files" not in queued["params"]
+    assert queued["params"]["film_mode"] is True
+    assert queued["params"]["generate_frames"] is False
+    assert queued["params"]["generate_sheets"] is False
 
 
-def test_assistant_build_creates_bible_shots_and_attaches_reference_photos(monkeypatch, tmp_path):
+def test_assistant_build_creates_film_beats_and_attaches_reference_photos_without_rendering(monkeypatch, tmp_path):
     monkeypatch.setattr(settings, "DATA_ROOT", str(tmp_path))
     monkeypatch.setattr(settings, "SETTINGS_PATH", str(tmp_path / "settings.json"))
     sid = store.create_series("Film")["id"]
@@ -170,17 +173,20 @@ def test_assistant_build_creates_bible_shots_and_attaches_reference_photos(monke
         "music_policy": "Use the uploaded song as the sole soundtrack.",
     })
     monkeypatch.setattr(planner, "draft_bible", lambda *args, **kwargs: {"characters": [saved_char["id"]], "locations": [saved_loc["id"]]})
-    monkeypatch.setattr(planner, "plan_episode", lambda *args, **kwargs: (
-        [{"id": "S01", "summary": "Studio performance"}],
-        [planner.new_shot(id="S01_SH01", scene_id="S01", location_id=saved_loc["id"],
-                          characters=[{"id": saved_char["id"], "position": "center", "outfit": "default"}],
-                          duration_s=4, duration_locked=True)],
-        {"ok": True, "message": "Plan matches the brief: 1 shots, 4.0s."},
-    ))
+    monkeypatch.setattr("studio.beatfilm.plan", lambda *args, **kwargs: {
+        "brief": args[1], "scenes": [{"id": "SC1", "title": "Studio", "beats": [
+            {"id": "SC1_B1", "text": "Performer sings in the studio.", "duration": 4}
+        ]}]
+    })
+    monkeypatch.setattr(jobs, "job_frames", lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("must not render")))
+    monkeypatch.setattr(jobs, "job_character_sheet", lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("must not render")))
     job = jobs.Job("assistant", "Build", None, {})
-    jobs.job_assistant_build(job, sid, episode["id"], reference_files=[ref_rel], video_engine="infinitetalk")
+    jobs.job_assistant_build(job, sid, episode["id"], reference_files=[ref_rel], film_mode=True,
+                             generate_frames=True, generate_sheets=True)
     built = store.get_episode(sid, episode["id"])
     character = store.get_character(sid, saved_char["id"])
-    assert len(built["shots"]) == 1 and built["scenes"][0]["id"] == "S01"
+    assert built["film"]["scenes"][0]["beats"][0]["id"] == "SC1_B1"
+    assert built["film"]["director_control"] is True
+    assert built.get("shots") == []
     assert character["refs"] and character["refs"][0].endswith(".jpg")
     assert built["assistant"]["status"] == "planned"

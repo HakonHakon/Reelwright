@@ -13,7 +13,7 @@
 <link rel="apple-touch-icon" href="/static/icons/apple-touch-icon.png">
 <meta name="color-scheme" content="dark light">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23181a19'/%3E%3Crect x='14' y='4' width='4' height='24' fill='%23d8341f'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="/static/studio.css?v=film-cut-20261206-1">
+<link rel="stylesheet" href="/static/studio.css?v=film-lipsync-source-1">
 <script>try { var t = localStorage.getItem("rw-theme") || (matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark"); document.documentElement.dataset.theme = t; } catch (e) {}</script>
 </head>
 <body>
@@ -64,7 +64,7 @@
       <button class="search-btn" id="search-btn" aria-label="Search"><svg class="i"><use href="#i-search"/></svg><span class="grow">Search or jump to…</span><span class="kbd">Ctrl K</span></button>
       <button id="director-toggle" class="director-toggle topbar-director" hidden aria-expanded="false" aria-controls="director-panel" title="Director: ask for changes to this episode"><svg class="i"><use href="#i-clapper"/></svg><span class="tb-label">Director</span></button>
       <button class="icon-btn" id="refresh-btn" aria-label="Reload the app" title="Reload the app (Shift-click also clears cached files)"><svg class="i"><use href="#i-refresh"/></svg></button>
-      <button class="icon-btn jobs-btn" id="jobs-btn" aria-label="Activity" title="Activity"><svg class="i"><use href="#i-activity"/></svg><span class="badge" id="jobs-badge" hidden></span></button>
+      <button class="icon-btn jobs-btn" id="jobs-btn" aria-controls="jobs" aria-expanded="false" aria-label="Activity" title="Activity"><svg class="i"><use href="#i-activity"/></svg><span class="badge" id="jobs-badge" hidden></span></button>
     </header>
     <main id="view"><div class="skel h1"></div><div class="skel row-card"></div><div class="skel row-card"></div></main>
   </div>
@@ -72,12 +72,12 @@
 
 <button id="menu-backdrop" aria-label="Close navigation" hidden></button>
 <nav class="mobile-nav" aria-label="App navigation">
-  <a href="#/" data-mnav="projects"><svg class="i"><use href="#i-folder"/></svg><span>Projects</span></a><a href="#/assistant" data-mnav="assistant"><svg class="i"><use href="#i-clapper"/></svg><span>Assistant</span></a><button type="button" id="mobile-search"><svg class="i"><use href="#i-search"/></svg><span>Search</span></button><button type="button" id="mobile-jobs"><svg class="i"><use href="#i-activity"/></svg><span>Activity</span></button>
+  <a href="#/" data-mnav="projects"><svg class="i"><use href="#i-folder"/></svg><span>Projects</span></a><a href="#/assistant" data-mnav="assistant"><svg class="i"><use href="#i-clapper"/></svg><span>Assistant</span></a><button type="button" id="mobile-search"><svg class="i"><use href="#i-search"/></svg><span>Search</span></button><button type="button" id="mobile-jobs" aria-controls="jobs" aria-expanded="false"><svg class="i"><use href="#i-activity"/></svg><span>Activity</span></button>
 </nav>
 <div class="network-status" id="network-status" role="status" hidden>Connection lost. Reconnect to your home network to save or render.</div>
 <div class="toasts" id="toasts"></div>
 <div class="scrim" id="scrim"></div>
-<aside class="drawer" id="jobs">
+<aside class="drawer" id="jobs" aria-labelledby="jobs-title" inert>
   <div class="drawer-head"><span class="grow" id="jobs-title">Activity</span><button class="icon-btn" id="jobs-close" aria-label="Close activity" title="Close"><svg class="i"><use href="#i-x"/></svg></button></div>
   <div id="jobs-list"></div>
 </aside>
@@ -94,10 +94,10 @@
   <div class="lb-bar"><span id="lb-count"></span><span class="kbd">← →</span><span class="kbd">Esc</span></div>
 </div>
 <div id="modal" class="modal hidden" role="dialog" aria-modal="true" aria-label="Reelwright dialog"><div class="modal-body" id="modal-body"></div></div>
-<script src="/static/studio.js?v=film-remove-takes-20261206-1"></script>
-<script src="/static/timeline.js?v=film-cut-only-20261206-1"></script>
-<script src="/static/episode.js?v=film-remove-takes-20261206-1"></script>
-<script src="/static/film.js?v=film-director-parity-20261206-1"></script>
-<script src="/static/app-install.js?v=director-20261129-1"></script>
+<script src="/static/studio.js?v=film-lipsync-source-1"></script>
+<script src="/static/timeline.js?v=film-lipsync-source-1"></script>
+<script src="/static/episode.js?v=director-wait-20261207-1"></script>
+<script src="/static/film.js?v=film-lipsync-source-1"></script>
+<script src="/static/app-install.js?v=film-lipsync-source-1"></script>
 </body>
 </html>

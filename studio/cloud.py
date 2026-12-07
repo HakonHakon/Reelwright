@@ -13,11 +13,14 @@ Keys never appear in errors, logs or API responses.
 """
 import base64
 import copy
+import hashlib
 import io
 import json
 import os
 import re
 import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urlparse
 
 import requests
@@ -389,14 +392,45 @@ def _extras(c):
     return [m.strip() for m in re.split(r"[,\n]", c.get("extra_models") or "") if m.strip()]
 
 
-def choices(s: dict, ollama_models: list[str]) -> dict:
+_IMAGE_CATALOG = {}
+_IMAGE_CATALOG_TTL = 300
+
+
+def _discover_image_models(s, connection, refresh):
+    cid = connection["id"]
+    # Configured choices also cover endpoints with private names or no model-list API.
+    fingerprint = hashlib.sha256((api_key(s, cid) or "").encode()).hexdigest()
+    key = (cid, connection["type"], connection["base_url"], fingerprint)
+    now = time.monotonic()
+    cached = _IMAGE_CATALOG.get(key)
+    if cached and cached[0] > now and not refresh:
+        return cached[1]
+    try:
+        models = list_models(s, cid, timeout=3)
+    except (CloudError, ValueError):
+        return cached[1] if cached else []
+    allowed = [model for model in models if re.search(
+        r"(?:^|/)(?:gpt-image[-.]|chatgpt-image[-.]|dall-e[-.]|imagen[-.]|agnes-image[-.])"
+        r"|(?:^|/)gemini-[^/]*-image(?:[-.]|$)", model, re.I)]
+    for old, (until, _) in tuple(_IMAGE_CATALOG.items()):
+        if until <= now or (old[0] == cid and old != key):
+            _IMAGE_CATALOG.pop(old, None)
+    _IMAGE_CATALOG[key] = (now + _IMAGE_CATALOG_TTL, allowed)
+    return allowed
+
+
+def choices(s: dict, ollama_models: list[str], refresh_images=False) -> dict:
     """What the pickers offer: text models (writing, checking) and cloud image models."""
     text, image = [], []
     for m in ollama_models:
         text.append({"ref": f"ollama:{m}", "label": f"Ollama · {m} (this PC)", "conn": "ollama"})
-    for c in connections(s):
-        if not c.get("enabled", True):
-            continue
+    active = [c for c in connections(s) if c.get("enabled", True)]
+    image_connections = [c for c in active if c["type"] in {"openai", "openai_compatible", "gemini", "agnes"}
+                         and (api_key(s, c["id"]) or (c.get("image_model") and _is_local(c)))]
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        discovered = dict(zip((c["id"] for c in image_connections),
+                              pool.map(lambda c: _discover_image_models(s, c, refresh_images), image_connections)))
+    for c in active:
         if c["type"] == "chatgpt_plan":
             # Plan-funded inference is intentionally available only in the new
             # local Assistant flow, not on every render/check action.
@@ -405,7 +439,8 @@ def choices(s: dict, ollama_models: list[str]) -> dict:
         for m in dict.fromkeys([c.get("text_model")] + [x for x in _extras(c) if "image" not in x.lower()]):
             if m:
                 text.append({"ref": f"{c['id']}:{m}", "label": f"{c['name']} · {m}", "conn": c["id"], "ready": ready})
-        for m in dict.fromkeys([c.get("image_model")] + [x for x in _extras(c) if "image" in x.lower()]):
+        for m in dict.fromkeys([c.get("image_model"), *[x for x in _extras(c) if "image" in x.lower()],
+                                *discovered.get(c["id"], [])]):
             if m:
                 image.append({"source": f"img:{c['id']}:{m}", "label": f"{c['name']} · {m}", "conn": c["id"],
                               "ready": ready})
@@ -752,7 +787,7 @@ def _gemini_image(s, c, model, prompt, width, height, refs):
 
 # ── model lists / test ──────────────────────────────────────────────────
 
-def list_models(s: dict, conn_id: str) -> list[str]:
+def list_models(s: dict, conn_id: str, timeout=30) -> list[str]:
     c = get_conn(s, conn_id)
     if c["type"] in ("codex", "claude_code"):        # CLIs on this PC: no model listing endpoint
         return [m for m in [c.get("text_model"), *(c.get("extra_models") or "").split(",")] if m and m.strip()]
@@ -764,7 +799,7 @@ def list_models(s: dict, conn_id: str) -> list[str]:
             raise CloudError(str(exc)) from exc
     key = _need_key(s, c)
     if c["type"] == "agnes":
-        return _agnes_models(c, key)
+        return _agnes_models(c, key, timeout=timeout)
     if c["type"] == "anthropic":
         import anthropic
         try:
@@ -773,7 +808,7 @@ def list_models(s: dict, conn_id: str) -> list[str]:
             raise CloudError(f"{c['name']}: {type(exc).__name__}") from None
     try:
         params = {"pageSize": 1000} if c["type"] == "gemini" else None
-        r = requests.get(c["base_url"] + "/models", headers=_headers(c, key), params=params, timeout=30)
+        r = requests.get(c["base_url"] + "/models", headers=_headers(c, key), params=params, timeout=timeout)
     except requests.RequestException as exc:
         raise CloudError(f"{c['name']} is unreachable: {type(exc).__name__}") from None
     if not r.ok:
@@ -784,12 +819,12 @@ def list_models(s: dict, conn_id: str) -> list[str]:
     return sorted(m["id"] for m in data.get("data") or [] if m.get("id"))
 
 
-def _agnes_models(c, key) -> list[str]:
+def _agnes_models(c, key, timeout=30) -> list[str]:
     """The gateway's own model list when it answers (it is OpenAI-compatible), plus the image and video models
     this studio uses. A wrong key fails here, so "Test" on the AI models page checks it without generating."""
     from . import agnes
     try:
-        r = requests.get(c["base_url"] + "/models", headers=_headers(c, key), timeout=30)
+        r = requests.get(c["base_url"] + "/models", headers=_headers(c, key), timeout=timeout)
     except requests.RequestException as exc:
         raise CloudError(f"{c['name']} is unreachable: {type(exc).__name__}") from None
     if r.status_code in (401, 403):

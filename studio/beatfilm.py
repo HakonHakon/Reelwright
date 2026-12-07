@@ -19,6 +19,7 @@ from __future__ import annotations
 import base64
 import copy
 import json
+import math
 import os
 import re
 import shutil
@@ -27,7 +28,7 @@ import time
 
 import requests
 
-from . import llm, settings as settings_mod, store, workflows
+from . import image_prompting, llm, settings as settings_mod, staging, store, workflows
 from .comfy import Comfy
 
 FPS_OUT = 32                        # Wan 16 fps doubled by RIFE
@@ -57,9 +58,11 @@ FILM_IMAGE_CHOICES = {
     "agnes:agnes-image-2.0-flash": "Agnes Image 2.0 Flash (cloud, free on the trial)",
     "local": "This PC: Z-Image for sets, Qwen Image Edit 2511 for beats",
 }
+LOCAL_IMAGE_MODELS = {"zimage", "flux_lora", "flux2_klein", "qwen_refs", "qwen_2511"}
 DEFAULT_FILM_IMAGES = "agnes:agnes-image-2.5-flash"
 FILM_VIDEO_CHOICES = {
     "ltx": "LTX-2.3 on this PC: natural acting, lips follow the spoken lines, sound (default)",
+    "infinitetalk": "InfiniteTalk on this PC: timed dialogue with up to two on-screen speakers",
     "wan": "Wan 2.2 on this PC: silent, voices laid over the picture",
     "vivix": "Vivix W1 on OpenArt: cloud, 720p, silent; 25 credits per clip (stops at the credit budget)",
 }
@@ -70,14 +73,36 @@ DEFAULT_FILM_VIDEO = "ltx"
 def with_project_images(s: dict, style: dict) -> dict:
     """Settings for one project: its chosen picture model (style film_images) decides the image engine."""
     choice = (style or {}).get("film_images") or DEFAULT_FILM_IMAGES
-    if choice not in FILM_IMAGE_CHOICES:
-        choice = DEFAULT_FILM_IMAGES
     engine, _, model = choice.partition(":")
     video = (style or {}).get("film_video") or DEFAULT_FILM_VIDEO
-    if video not in FILM_VIDEO_CHOICES:
-        video = DEFAULT_FILM_VIDEO
     return {**s, "film": {**(s.get("film") or {}), "image_engine": engine, "agnes_model": model,
-                          "video_engine": video}}
+                          "video_engine": video, "image_source": choice}}
+
+
+def with_beat_image_model(s: dict, beat: dict) -> dict:
+    """Override only this beat's keyframe generator; project defaults still drive every other image and the Director."""
+    choice = beat.get("image_model") or ""
+    if not choice or choice not in FILM_IMAGE_CHOICES:
+        return s
+    engine, _, model = choice.partition(":")
+    return {**s, "film": {**(s.get("film") or {}), "image_engine": engine, "agnes_model": model}}
+
+
+def valid_image_model(choice: str, s: dict | None = None) -> bool:
+    if not choice or choice in FILM_IMAGE_CHOICES or choice in LOCAL_IMAGE_MODELS:
+        return True
+    s = s or settings_mod.load()
+    try:
+        from . import cloud, openart_images
+        if choice.startswith((openart_images.CLI_PREFIX, openart_images.MCP_PREFIX)):
+            openart_images.validate_source(choice)
+            return True
+        if choice.startswith("img:"):
+            cloud.resolve_image(s, choice)
+            return True
+    except Exception:
+        return False
+    return False
 
 
 def image_engine(s: dict) -> str:
@@ -183,6 +208,8 @@ def normalize(film: dict | None) -> dict:
             b.setdefault("present", [])
             b.setdefault("new_in_frame", [])
             b.setdefault("checks", [])
+            if not isinstance(b.get("image_model"), str):
+                b.pop("image_model", None)
             b.setdefault("facts", [])
             b.setdefault("dialogue", [])
             b.setdefault("keyframe", {"candidates": [], "selected": None, "approved": False, "status": ""})
@@ -226,11 +253,58 @@ def clip_plan(sc: dict) -> list[dict]:
     for i, b in enumerate(bs):
         nxt = bs[i + 1] if i + 1 < len(bs) else None
         dur = float(b.get("duration") or 0)
-        if nxt is not None and not nxt["cut"]:
+        end_ref = b.get("end_reference", "")
+        if end_ref == "hold":
+            nxt = None
+        elif end_ref:
+            nxt = next((candidate for candidate in bs if candidate["id"] == end_ref and candidate is not b), None)
+        if nxt is not None and (end_ref or not nxt["cut"]):
             out.append({"beat": b["id"], "mode": "flf", "to": nxt["id"], "seconds": max(1.0, dur or 2.0)})
         elif dur >= MIN_CLIP_S:
             out.append({"beat": b["id"], "mode": "hold", "to": None, "seconds": dur})
     return out
+
+
+def clip_history(beat):
+    clip = beat.get("clip") or {}
+    options = [item for item in clip.get("history") or [] if item.get("file")]
+    if clip.get("file") and all(item["file"] != clip["file"] for item in options):
+        options.append({k: v for k, v in clip.items() if k not in ("history", "selected", "locked")})
+    return options
+
+
+def pick_clip(beat, file):
+    clip = beat.get("clip") or {}
+    history = clip_history(beat)
+    item = next((item for item in history if item["file"] == file), None)
+    if item is None:
+        raise ValueError("Choose one of this shot's saved takes")
+    if clip.get("locked") and file != clip.get("file"):
+        raise ValueError("Unlock the selected take before switching takes")
+    beat["clip"] = {**copy.deepcopy(item), "history": history, "selected": file, "locked": bool(clip.get("locked"))}
+
+
+def edit_take(beat, *, lock=None, trim=None):
+    clip = beat.get("clip") or {}
+    if not clip.get("file"):
+        raise ValueError("Select a take first")
+    if trim is not None:
+        if clip.get("locked"):
+            raise ValueError("Unlock the take before changing its trims")
+        if not isinstance(trim, list) or len(trim) != 2:
+            raise ValueError("Provide take in and out seconds")
+        a, b = [float(value) for value in trim]
+        duration = duration_of(store.abs_media(clip["file"]))
+        if not math.isfinite(a) or not math.isfinite(b) or not 0 <= a < b <= duration + .001:
+            raise ValueError("Take in and out must fit inside the take")
+        clip["trim_in_manual"], clip["trim_manual"] = round(a, 3), round(b, 3)
+        for item in clip.get("history") or []:
+            if item["file"] == clip["file"]:
+                item.update(trim_in_manual=clip["trim_in_manual"], trim_manual=clip["trim_manual"])
+    if lock is not None:
+        if type(lock) is not bool:
+            raise ValueError("Take lock must be on or off")
+        clip["locked"] = lock
 
 
 CAMERA_LOOK = re.compile(r"(?<!never )(?<!not )\b(looks?|looking|stares?|staring|gazes?) (straight |directly )?"
@@ -358,9 +432,19 @@ def fact_checks(b: dict, sc: dict, names: dict) -> list[dict]:
 
 
 def facts_to_text(facts: list[dict]) -> str:
-    """'maryam -> hakon: shocked' lines (who -> looks at: feeling), the editable form of a beat's facts."""
-    return "\n".join((f"{f.get('who')} -> {f.get('looks_at') or '-'}: {f.get('feeling') or ''}".rstrip(": ")
-                      + (f" @ {f['where']}" if f.get("where") else "")) for f in facts or [])
+    """Text form of beat facts, including an optional explicit pose map preset."""
+    lines = []
+    for f in facts or []:
+        pose = f.get("pose") if f.get("pose") in staging.POSE_TYPES else ""
+        line = f"{f.get('who')} -> {f.get('looks_at') or '-'}"
+        if f.get("feeling") or pose:
+            line += ": " + (f.get("feeling") or "")
+        if pose:
+            line += f"; pose={pose}"
+        if f.get("where"):
+            line += f" @ {f['where']}"
+        lines.append(line)
+    return "\n".join(lines)
 
 
 def text_to_facts(text: str) -> list[dict]:
@@ -369,8 +453,16 @@ def text_to_facts(text: str) -> list[dict]:
         line, _, where = line.partition("@")
         m = re.match(r"\s*([\w-]+)\s*->\s*([\w-]*)\s*(?::\s*(.*))?$", line)
         if m:
-            out.append({"who": m.group(1), "looks_at": "" if m.group(2) in ("", "-") else m.group(2),
-                        "feeling": (m.group(3) or "").strip()[:60], "where": where.strip()[:200]})
+            feeling = (m.group(3) or "").strip()
+            pose_match = re.search(r"\s*;\s*pose=([a-z_]+)\s*$", feeling, re.I)
+            pose = pose_match.group(1).lower() if pose_match else ""
+            if pose_match:
+                feeling = feeling[:pose_match.start()].strip()
+            fact = {"who": m.group(1), "looks_at": "" if m.group(2) in ("", "-") else m.group(2),
+                    "feeling": feeling[:60], "where": where.strip()[:200]}
+            if pose in staging.POSE_TYPES:
+                fact["pose"] = pose
+            out.append(fact)
     return out
 
 
@@ -454,7 +546,8 @@ PLAN_SCHEMA = {
                                                                             "camera", "away", "left", "right"]},
                                                                         "looks_at": {"type": "string"},
                                                                         "feeling": {"type": "string"},
-                                                                        "where": {"type": "string"}}}},
+                                                                        "where": {"type": "string"},
+                                                                        "pose": {"type": "string", "enum": list(staging.POSE_TYPES)}}}},
                     "checks": {"type": "array", "items": {"type": "object", "required": ["q", "expect"], "properties": {
                         "q": {"type": "string"}, "expect": {"type": "boolean"}}}},
                     "dialogue": {"type": "array", "items": {"type": "object", "required": ["speaker", "line"],
@@ -481,10 +574,9 @@ Rules:
   of every scene has cut true.
 - A close-up or medium shot that leaves someone out: say so in its frame_prompt ("Close-up of the woman alone; the
   man is outside the frame") so the edit drops them.
-- `frame_prompt`: an instruction for an image EDIT model, written as an edit of the previous beat's picture when cut
-  is false ("The woman turns her head to the LEFT and looks at the man in the doorway... keep everything else the
-  same"), or a full description of the new framing when cut is true. Name screen directions, gaze targets, emotions
-  as visible facts (eyes wide, mouth open), hands and props. Never ask for text on screen.
+- `frame_prompt`: one copy-ready image prompt following the image-prompt guidance below. For a continuing setup,
+  write an edit of the previous beat. For a new setup, describe the new crop and what to change in the supplied
+  set or continuity image. Describe emotions as visible facts (eyes wide, mouth open). Keep text out of the image.
 - `motion`: what physically happens in the video that STARTS at this beat (until the next beat, or during the hold),
   for EVERY person in the picture, not only the one the beat is about: "Maryam keeps walking toward the camera,
   talking on her phone; Hakon runs up behind her". Anyone the story has walking keeps walking until a beat stops
@@ -501,12 +593,15 @@ Rules:
 - `facts`: one entry per person in the picture: `looks_at` = the character id their EYES are on (also when that
   person is outside a close-up's frame), or "camera" only if the story wants eye contact with the viewer, or "" for
   nowhere in particular (eating, reading, looking out of a window); `feeling` = one or two words for what their face
-  shows (calm, unaware, shocked, proud, sad...); `where` = ONLY the place they stand, a few words ("inside the
+  shows (calm, unaware, shocked, proud, sad...); `where` = ONLY the place they are, a few words ("inside the
   open doorway", "by the counter on the right"); no framing, no gaze, no pose; "" in close-ups. These become fixed checks automatically ("Are Maryam's eyes looking
   at Hakon, not at the camera?", "Does her face look shocked?"), so be exact: someone who has noticed another
   person looks at them; someone who has not noticed does not.
-  `facing` = which way the body and face point as the viewer sees the picture: camera, away (back to the camera),
-  left or right (side view, facing that side of the picture).
+  `facing` = the coarse torso direction for staging: camera, away, left or right. The image prompt states the exact
+  shoulder positions, face angle and eye direction separately.
+  `pose` (optional) = a body pose preset from standing, sitting_chair, sitting_floor, reclining, lying_back,
+  lying_side, lying_front, kneeling, crouching, squatting, bending, leaning, walking, running, reaching,
+  arms_raised or arms_crossed. Set it to match the beat; use the beat text for finer gestures and hand actions.
 - DEPTH: to look at someone you must FACE them. A person in the foreground facing the camera cannot see someone
   standing behind them (deeper in the room), however far the head or eyes turn sideways. When they notice that
   person, the beat has them TURN AROUND: facing "away" (back to the camera) or "left"/"right" toward them, with
@@ -577,18 +672,17 @@ def add_turns(sc: dict) -> None:
         mid = copy.deepcopy(nb)
         mid.pop("id", None)
         mid["dialogue"], mid["checks"] = [], []
-        names = []
+        turns = []
         for f in mid.get("facts") or []:
             if any(t.get("who") == f.get("who") for t in turned):
                 tgt = f.get("looks_at") or ""
                 me = x.get(f.get("who"), 0.5)
                 f["facing"] = ("left" if x.get(tgt, me) < me else "right") if tgt in x and x[tgt] != me else "left"
                 f["feeling"] = (before.get(f.get("who")) or {}).get("feeling") or f.get("feeling")
-                names.append(f.get("who"))
+                turns.append(f"{f['who']}'s chest and shoulders turn partway toward screen {f['facing'].upper()}, "
+                             "with the head following")
         mid["text"] = "Turning: " + (nb.get("text") or "")
-        mid["frame_prompt"] = ("Halfway through the turn: " + ", ".join(names) + " now side-on, body turned toward the "
-                               + " / ".join(f.get("facing") for f in mid["facts"] if f.get("who") in names).upper()
-                               + " side of the picture, head following. " + (nb.get("frame_prompt") or ""))
+        mid["frame_prompt"] = "Keep the current frame boundaries. " + ". ".join(turns) + "."
         mid["motion"] = nb.get("motion") or b.get("motion") or ""
         total = float(b.get("duration") or 2.0)
         b["duration"] = mid["duration"] = round(max(1.0, total / 2), 2)
@@ -605,7 +699,7 @@ def plan(s: dict, brief: str, cast: list[dict], style: dict, aspect: str, costum
                     for c in cast) or "- (no saved cast)"
     user = (f"Film idea:\n{brief.strip()}\n\nCast (use these ids):\n{who}\n\nPicture style: {style.get('look', '')}\n"
             f"Frame: {aspect}, static camera unless the story needs a move.")
-    out = llm.chat(s, "planner", PLAN_SYSTEM, user, PLAN_SCHEMA, temperature=0.4)
+    out = llm.chat(s, "planner", PLAN_SYSTEM + "\n\n" + image_prompting.GUIDANCE, user, PLAN_SCHEMA, temperature=0.4)
     known = {c["id"] for c in cast}
     for sc in out.get("scenes") or []:
         sc["cast"] = [c for c in sc.get("cast") or [] if c.get("id") in known]
@@ -615,6 +709,9 @@ def plan(s: dict, brief: str, cast: list[dict], style: dict, aspect: str, costum
             b["dialogue"] = [d for d in b.get("dialogue") or [] if d.get("speaker") in known and d.get("line")]
             b["facts"] = [{**f, "looks_at": f.get("looks_at") if f.get("looks_at") in known | {"camera"} else ""}
                           for f in b.get("facts") or [] if f.get("who") in known]
+            for fact in b["facts"]:
+                if fact.get("pose") not in staging.POSE_TYPES:
+                    fact.pop("pose", None)
         sc["positions"] = [p for p in sc.get("positions") or [] if p.get("id") in known]
     for sc in out.get("scenes") or []:
         fix_geometry(sc)
@@ -840,14 +937,23 @@ def plate_prompt(sc: dict, style: dict) -> str:
             f"figures in mirrors or doorways. Static camera at eye level, the whole set visible. No text, no letters.")
 
 
-def keyframe_prompt(sc: dict, b: dict, chars: dict, wardrobe: dict, first_of_scene: bool) -> str:
-    """The image-edit instruction for one beat, with identity and wardrobe spelled out."""
-    lines = [b["frame_prompt"].strip()]
+def keyframe_prompt(sc: dict, b: dict, chars: dict, wardrobe: dict, first_of_scene: bool, *, edit=True) -> str:
+    """Use a complete edit prompt as written, or supply context for older beat notes."""
+    written = b["frame_prompt"].strip()
+    if written.casefold().startswith(image_prompting.EDIT_START.casefold()):
+        if edit:
+            return image_prompting.EDIT_START + written[len(image_prompting.EDIT_START):]
+        written = written[len(image_prompting.EDIT_START):].strip()
+    lines = [image_prompting.EDIT_START, written] if edit else [written]
     for cid in b.get("present") or []:
         c = chars.get(cid) or {}
         bits = [f"{c.get('name') or cid}: {c.get('appearance') or ''}".strip()]
         if wardrobe.get(cid):
             bits.append(f"wearing {wardrobe[cid]}")
+        fact = next((f for f in b.get("facts") or [] if f.get("who") == cid), {})
+        body_pose = staging._person_pose(fact, staging._person_text(b, cid, c.get("name") or cid))
+        if not b.get("custom_pose_map") and (fact.get("pose") or body_pose != "standing"):
+            bits.append(f"body pose: {staging.POSE_TYPES[body_pose]}")
         lines.append(" ".join(bits) + ".")
     for f in b.get("facts") or []:
         who = (chars.get(f.get("who")) or {}).get("name") or f.get("who")
@@ -858,21 +964,24 @@ def keyframe_prompt(sc: dict, b: dict, chars: dict, wardrobe: dict, first_of_sce
             lines.append(f"{who}'s face: {_visible_feeling(f['feeling'])}.")
         if f.get("facing") in FACING_TEXT:
             lines.append(FACING_TEXT[f["facing"]].format(who=who))
-    if wardrobe:
+    if wardrobe and edit:
         lines.append("Each added person looks and is dressed exactly like their full-body picture (images 2 and 3); "
                      "nobody takes another person's clothes.")
     # The scene's blocking is NOT included: it names people who are not in this picture yet (an entrance through a
     # doorway drew a stranger standing in it). The planner already wrote the positions into frame_prompt.
-    if b["cut"]:
+    if not edit:
+        keep = ""
+    elif b["cut"]:
         keep = (f"This is a NEW camera setup: reframe as a {b['framing']} shot of the same room and light as image 1. "
-                "Keep faces and clothes the same.")
+                "Keep identities, hairstyles and clothing the same unless the beat changes them.")
         cast_ids = [c.get("id") for c in sc.get("cast") or []]
         others = [c for c in cast_ids if c not in (b.get("present") or [])]
         if others and not first_of_scene:
             keep += " " + ", ".join((chars.get(c) or {}).get("name") or c for c in others) + \
                     " from image 1 is outside this frame and must not appear."
     else:
-        keep = "Keep the room, camera angle, light and everyone's face and clothes exactly as in image 1."
+        keep = ("Keep the setting, lighting, identities, hairstyles and outfits from image 1, "
+                "except for changes requested in the beat.")
     lines.append(keep)
     n = len(b.get("present") or [])
     who = ", ".join((chars.get(c) or {}).get("name") or c for c in b.get("present") or [])
@@ -924,6 +1033,8 @@ class _Ctx:
 
     def __init__(self, job, sid, eid):
         self.job, self.sid, self.eid = job, sid, eid
+        self.image_source = ""
+        self.openart_approval = None
         self.s = settings_mod.load()
         self.bible = store.bible(sid)
         self.style = self.bible.get("style") or {}
@@ -970,8 +1081,15 @@ def make_plates(cx: _Ctx, force=False):
         if sc["plate"].get("selected") and not force:
             continue
         cx.say(f"{sc['id']}: drawing the empty set...")
-        paths = gen_plate(cx.s, plate_prompt(sc, cx.style), cx.seed + 1, cx.size["image"], cfg(cx.s)["candidates"],
-                          os.path.join(cx.dir, sc["id"]), "plate")
+        source = cfg(cx.s).get("image_source") or ""
+        if source and source not in FILM_IMAGE_CHOICES:
+            refs = [cx.abs(sc["plate"]["selected"])] if sc["plate"].get("selected") else []
+            paths = render_model_images(cx, source, plate_prompt(sc, cx.style), refs, cx.seed + 1,
+                                        cfg(cx.s)["candidates"], os.path.join(cx.dir, sc["id"]),
+                                        f"plate_{time.time_ns()}", f"set:{sc['id']}")
+        else:
+            paths = gen_plate(cx.s, plate_prompt(sc, cx.style), cx.seed + 1, cx.size["image"], cfg(cx.s)["candidates"],
+                              os.path.join(cx.dir, sc["id"]), "plate")
         checks = [{"q": "Is there any person, human figure or silhouette anywhere in the image?", "expect": False},
                   {"q": "Is there any written text, logo or watermark?", "expect": False}]
         res = _check_images(cx, [(p, checks) for p in paths])
@@ -1011,8 +1129,15 @@ def make_costumes(cx: _Ctx, sc: dict, force=False):
         for rnd in range(int(cfg(cx.s)["rounds"])):
             cx.job.check()
             cx.say(f"{sc['id']}: dressing {name} for the scene (try {rnd + 1})")
-            paths = gen_edit(cx.s, prompt, refs, cx.seed + 13 * rnd + 3, cx.size["image"], cfg(cx.s)["candidates"],
-                             os.path.join(cx.dir, sc["id"]), f"costume_{cid}_r{rnd}_{cx.seed}")
+            source = cfg(cx.s).get("image_source") or ""
+            stem = f"costume_{cid}_r{rnd}_{cx.seed}"
+            if source and source not in FILM_IMAGE_CHOICES:
+                paths = render_model_images(cx, source, prompt, refs, cx.seed + 13 * rnd + 3,
+                                            cfg(cx.s)["candidates"], os.path.join(cx.dir, sc["id"]), stem,
+                                            f"costume:{sc['id']}:{cid}")
+            else:
+                paths = gen_edit(cx.s, prompt, refs, cx.seed + 13 * rnd + 3, cx.size["image"],
+                                 cfg(cx.s)["candidates"], os.path.join(cx.dir, sc["id"]), stem)
             res = _check_images(cx, [(p, checks) for p in paths])
             cands = [{"file": store.rel(p), **score(checks, r["answers"])} for p, r in zip(paths, res)]
             best = pick(([best] if best else []) + cands)
@@ -1092,27 +1217,37 @@ def _apply_likeness(cx, cand: dict, path: str, present: list[str], framing: str 
     return cand
 
 
-def repair_prompt(checks: list[dict], cand: dict) -> str:
-    """An edit instruction that fixes only what a candidate failed."""
-    want = {c["q"]: c.get("expect", True) for c in checks}
-    fixes = []
-    for q in cand.get("failed") or []:
-        if q.startswith("Face: "):
-            name = q[6:].split(" does not")[0]
-            fixes.append(f"make {name}'s face look exactly like the same person in image 2")
-        elif q == EYE_CONTACT_Q:
-            fixes.append("nobody looks into the camera: turn every person's eyes away from the lens")
-        else:
-            fixes.append(("make this true: " if want.get(q, True) else "make this false: ") + q.rstrip("?"))
-    return ("Edit image 1. Fix only the following, and keep everything else exactly the same (room, camera, light, "
-            "people, faces, clothes, poses): " + "; ".join(fixes) + ". Photorealistic film still, no text.")
+REPAIR_PROMPT_SCHEMA = {"type": "object", "required": ["prompt"], "properties": {"prompt": {"type": "string"}}}
+
+
+def repair_prompt(cx, beat, checks, candidate, refs, pose_note=""):
+    """Have a vision-capable writer confirm the visible failures before composing the edit."""
+    evidence = [{"check": check["q"], "expected": check.get("expect", True),
+                 "reported": (candidate.get("answers") or {}).get(check["q"])}
+                for check in checks if check["q"] in (candidate.get("failed") or [])]
+    context = json.dumps({"frame_prompt_used": candidate.get("prompt") or beat.get("frame_prompt"),
+                          "framing": beat.get("framing"), "facts": beat.get("facts"),
+                          "vision_check_evidence": evidence, "reported_failures": candidate.get("failed") or [],
+                          "pose_reference": pose_note},
+                         ensure_ascii=False)
+    ref = checker_ref(cx.s) or f"ollama:{cfg(cx.s)['vision_model']}"
+    result = llm.chat(llm.with_choice(cx.s, "vision", ref), "vision", image_prompting.GUIDANCE,
+                      "Image 1 is the candidate to edit. Any other images are visual references. Describe only corrections "
+                      "supported by the pictures and required by the beat. Return an empty prompt if there is no "
+                      "verified correction.\n" + context, REPAIR_PROMPT_SCHEMA, images=refs, temperature=0.2)
+    prompt = str(result.get("prompt") or "").strip()
+    if not prompt:
+        return ""
+    if prompt.casefold().startswith(image_prompting.EDIT_START.casefold()):
+        return image_prompting.EDIT_START + prompt[len(image_prompting.EDIT_START):]
+    return f"{image_prompting.EDIT_START} {prompt}"
 
 
 class BeatStuck(RuntimeError):
     """A beat that the Director could not get right: production stops there until someone fixes it."""
 
 
-POSE_NOTE = ("The people stand exactly in the poses of the stick figures in the LAST image (an OpenPose map: each "
+POSE_NOTE = ("The people match the body poses and positions of the stick figures in the LAST image (an OpenPose map: each "
              "coloured figure is one person, at that place and size; a figure without face points is seen from "
              "BEHIND, back to the camera). Do not draw the stick figures.")
 
@@ -1121,6 +1256,11 @@ def _pose_map(cx: _Ctx, sc: dict, b: dict) -> str | None:
     """The beat's staging as a stick-figure map (studio/staging.py), or None when staging is off or nobody is in it.
     Measured: on the beat that stopped every baseline Pink Kitchen run (she turns round to face him), the pose map
     made all 8 pictures (Agnes and Qwen) show her turned round; without it none did."""
+    if custom := b.get("custom_pose_map"):
+        path = cx.abs(custom)
+        if not os.path.isfile(path):
+            raise ValueError(f"{b['id']}: the uploaded pose map is missing. Replace or remove it before redrawing.")
+        return path
     if not cfg(cx.s).get("staging", True) or not b.get("present"):
         return None
     from . import staging
@@ -1132,38 +1272,107 @@ def _pose_map(cx: _Ctx, sc: dict, b: dict) -> str | None:
         return None
 
 
+def _film_edit(cx: _Ctx, s: dict, source: str, prompt: str, images: list[str], seed: int, n: int,
+               dest_dir: str, stem: str, beat: dict) -> list[str]:
+    """Draw with the chosen model while retaining established automatic defaults."""
+    if not source or (source in FILM_IMAGE_CHOICES and not cx.image_source):
+        return gen_edit(s, prompt, images, seed, cx.size["image"], n, dest_dir, stem)
+    return render_model_images(cx, source, prompt, images, seed, n, dest_dir, stem, beat["id"])
+
+
+def image_billing_problem(s, source):
+    from . import agnes, cloud
+    if cloud.is_image_source(source) and not agnes.free_image_source(source):
+        connection, _ = cloud.resolve_image(s, source)
+        if not cloud._is_local(connection):
+            return "This API model has no pre-generation price quote. Generation is blocked to prevent an unapproved charge."
+    return ""
+
+
+def render_model_images(cx, source, prompt, images, seed, n, dest_dir, stem, operation):
+    from . import cloud, jobs, openart_images
+    s = copy.deepcopy(cx.s)
+    s["image"]["width"], s["image"]["height"] = map(int, cx.size["image"])
+    source = ("img:" + source) if source.startswith("agnes:") else source
+    if source == "local":
+        source = "qwen_2511" if images else "zimage"
+    problem = image_billing_problem(s, source)
+    if problem:
+        raise ValueError(problem)
+    external = cloud.is_image_source(source) or openart_images.is_source(source)
+    if not external and source not in LOCAL_IMAGE_MODELS:
+        raise ValueError("Choose a connected image model.")
+    c = None if external else _comfy(s)
+    images = [path for path in images if path and os.path.isfile(path)]
+    ref_names, init = [], None
+    if source in {"qwen_2511", "qwen_refs"}:
+        if not images:
+            raise ValueError("Upload a reference picture to use this image-edit model.")
+        refs = images if len(images) <= 3 else [*images[:2], images[-1]]
+        ref_names = [c.upload(path, f"film_{stem}_{i}.png") for i, path in enumerate(refs)]
+    elif c and images:
+        init = c.upload(images[0], f"film_{stem}_init.png")
+    items = jobs._render_images(cx.job, s, c, source, prompt, seed, n, [], f"film/{stem}",
+                                ref_images=ref_names, init_image=init, denoise=0.85 if init else 1.0,
+                                ref_files=[store.rel(p) for p in images], openart_approval=cx.openart_approval,
+                                shot_id=operation, sid=cx.sid, eid=cx.eid,
+                                aspect=cfg(s).get("aspect") or cx.style.get("aspect") or "9:16",
+                                label=f"Film {operation}")
+    return jobs._save_outputs(c, items, dest_dir, f"{stem}_")
+
 def _draw_rounds(cx: _Ctx, sc: dict, i: int, kf: dict, checks: list[dict]):
     """Up to `rounds` tries: a fresh draw, then repairs of the closest picture."""
     b = sc["beats"][i]
     wardrobe = {c["id"]: c.get("wardrobe", "") for c in sc.get("cast") or []}
-    prompt = keyframe_prompt(sc, b, cx.chars, wardrobe, i == 0)
-    images = _beat_inputs(cx, sc, i)
-    if not images:
-        raise ValueError(f"{b['id']}: no picture to start from (the scene has no plate)")
+    images = [path for path in _beat_inputs(cx, sc, i) if os.path.isfile(path)]
     conf = cfg(cx.s)
     pose = _pose_map(cx, sc, b)
+    pose_note = ("Match the body poses and positions in the last reference image. Use it only for pose and staging, "
+                 "not for identity, clothing or background." if b.get("custom_pose_map") else POSE_NOTE)
+    image_settings = with_beat_image_model(cx.s, b)
+    configured = cfg(cx.s).get("image_source") or ""
+    source = str(cx.image_source or b.get("image_model") or (configured if configured not in FILM_IMAGE_CHOICES else ""))
+    if not images:
+        if cx.image_source and kf.get("selected") and os.path.isfile(cx.abs(kf["selected"])):
+            images.append(cx.abs(kf["selected"]))
+        elif not source or (source in {"qwen_refs", "qwen_2511"} and not pose):
+            raise ValueError(f"{b['id']}: upload or select a set or reference picture first.")
+    prompt = keyframe_prompt(sc, b, cx.chars, wardrobe, i == 0, edit=bool(images))
     if pose:
+        if source in {"zimage", "flux_lora", "flux2_klein"} and (b.get("custom_pose_map") or any(
+                fact.get("pose") for fact in b.get("facts") or [])):
+            raise ValueError("Use Qwen Image Edit or a model with image references to follow the selected pose map.")
         b["pose_map"] = store.rel(pose)
         images = images + [pose]
-        prompt += " " + POSE_NOTE
+        prompt += " " + pose_note
     else:
         b.pop("pose_map", None)
     kf["prompt"] = prompt
-    for rnd in range(int(conf["rounds"])):
+    for rnd in range(1 if cx.image_source else int(conf["rounds"])):
         cx.job.check()
         best = pick(kf["candidates"])
         tag = f"{b['id']}_a{kf.get('attempt', 0)}r{rnd}_{cx.seed}"
         if rnd and best:
             # Repair the closest picture instead of drawing new ones: fixing one or two things in an otherwise
             # right picture succeeds far more often than a fresh draw getting everything right at once.
-            fix = repair_prompt(checks, best) + (" " + POSE_NOTE if pose else "")
+            refs = [cx.abs(best["file"])] + [path for path in images[1:2] if path != pose]
+            if pose:
+                refs.append(pose)
+            try:
+                fix = repair_prompt(cx, b, checks, best, refs, pose_note if pose else "")
+            except llm.LLMError as exc:
+                cx.say(f"{b['id']}: could not verify a correction ({exc})")
+                break
+            if not fix:
+                cx.say(f"{b['id']}: no visible correction could be verified")
+                break
             cx.say(f"{b['id']}: repairing the closest picture (try {rnd + 1}) - {fix[:160]}")
-            paths = gen_edit(cx.s, fix, [cx.abs(best["file"])] + images[1:2] + ([pose] if pose else []), cx.seed + 101 * (i + 1) + 7 * rnd,
-                             cx.size["image"], conf["candidates"], os.path.join(cx.dir, sc["id"]), tag)
+            paths = _film_edit(cx, image_settings, source, fix, refs, cx.seed + 101 * (i + 1) + 7 * rnd,
+                               conf["candidates"], os.path.join(cx.dir, sc["id"]), tag, b)
         else:
             cx.say(f"{b['id']}: drawing {conf['candidates']} pictures (try {rnd + 1}) - {b['text'][:80]}")
-            paths = gen_edit(cx.s, prompt, images, cx.seed + 101 * (i + 1) + 7 * rnd + 31 * kf.get("attempt", 0),
-                             cx.size["image"], conf["candidates"], os.path.join(cx.dir, sc["id"]), tag)
+            paths = _film_edit(cx, image_settings, source, prompt, images, cx.seed + 101 * (i + 1) + 7 * rnd + 31 * kf.get("attempt", 0),
+                               conf["candidates"], os.path.join(cx.dir, sc["id"]), tag, b)
         res = _check_images(cx, [(p, checks) for p in paths])
         for p, r in zip(paths, res):
             sc_ = _apply_likeness(cx, score(checks, r["answers"]), p, b.get("present") or [], b.get("framing") or "wide")
@@ -1188,9 +1397,10 @@ image model can get it right. Think like a director staging actors in a real roo
 - Image editing keeps what it is given: when the previous picture holds a pose that is far from the new one (she
   faces the camera, she must now face the back of the room), start from the empty set and the costumes instead
   (start_from "set") and describe the whole new picture.
-- Write frame_prompt as a complete, concrete picture: where each person stands, which way each body faces, where
-  each pair of eyes points, hands, props and expressions, in screen directions (LEFT/RIGHT of the picture,
-  foreground/background).
+- Use the image-prompt guidance for frame_prompt. Keep the crop and attributes already working unless the beat
+  requires a change. The next redraw starts from the continuity image or the empty set and costumes, as selected by
+  start_from. Write the prompt for that input and use the failed result as evidence.
+- Preserve any explicit body pose from the beat facts (for example sitting_chair, kneeling, crouching or lying_side).
 - Keep the story of the beat. Change facts only when they are physically impossible or contradict the story (for
   example 'facing right' for someone who must look at a person on the left).
 - give_up only when the beat cannot work as written; then ask the user one short question.
@@ -1207,6 +1417,7 @@ DIRECTOR_SCHEMA = {"type": "object", "required": ["diagnosis", "frame_prompt", "
                                                                            "looks_at": {"type": "string"},
                                                                            "feeling": {"type": "string"},
                                                                            "where": {"type": "string"},
+                                                                           "pose": {"type": "string", "enum": list(staging.POSE_TYPES)},
                                                                            "facing": {"type": "string", "enum": [
                                                                                "camera", "away", "left", "right"]}}}},
                        "start_from": {"type": "string", "enum": ["previous", "set"]},
@@ -1215,7 +1426,7 @@ DIRECTOR_SCHEMA = {"type": "object", "required": ["diagnosis", "frame_prompt", "
 
 
 def _director_llm(s, user, images):
-    return llm.chat(s, "planner", DIRECTOR_SYSTEM, user, DIRECTOR_SCHEMA, images=images, temperature=0.3)
+    return llm.chat(s, "planner", DIRECTOR_SYSTEM + "\n\n" + image_prompting.GUIDANCE, user, DIRECTOR_SCHEMA, images=images, temperature=0.3)
 
 
 def director_fix(cx: _Ctx, sc: dict, i: int, kf: dict) -> dict:
@@ -1231,7 +1442,7 @@ def director_fix(cx: _Ctx, sc: dict, i: int, kf: dict) -> dict:
         "names": cx.names, "framing": b["framing"], "new_shot": b["cut"],
         "previous_beat_facts": (prev or {}).get("facts"), "facts": b.get("facts"),
         "frame_prompt_used": b.get("frame_prompt"), "start_from_now": b.get("start_from") or "previous",
-        "failed_checks": best.get("failed"), "pictures_tried": len(kf.get("candidates") or []),
+        "failed_checks": best.get("failed"), "reported_check_answers": best.get("answers"), "pictures_tried": len(kf.get("candidates") or []),
     }, ensure_ascii=False)
     images = [cx.abs(best["file"])] if best.get("file") else []
     if start:
@@ -1239,8 +1450,13 @@ def director_fix(cx: _Ctx, sc: dict, i: int, kf: dict) -> dict:
     ans = _director_llm(cx.s, "Image 1 = closest failing picture, image 2 = the picture it was edited from.\n" + user,
                         images)
     known = set(cx.names)
-    facts = [{**f, "looks_at": f.get("looks_at") if f.get("looks_at") in known | {"camera"} else ""}
+    old_facts = {f.get("who"): f for f in b.get("facts") or []}
+    facts = [{**old_facts.get(f.get("who"), {}), **f,
+              "looks_at": f.get("looks_at") if f.get("looks_at") in known | {"camera"} else ""}
              for f in ans.get("facts") or [] if f.get("who") in known]
+    for fact in facts:
+        if fact.get("pose") not in staging.POSE_TYPES:
+            fact.pop("pose", None)
     note = {"at": time.time(), "diagnosis": (ans.get("diagnosis") or "")[:600], "give_up": bool(ans.get("give_up")),
             "question": (ans.get("question") or "")[:300], "picture": best.get("file")}
     if not ans.get("give_up"):
@@ -1291,7 +1507,7 @@ def make_keyframe(cx: _Ctx, sc: dict, i: int, force=False) -> dict:
         kf["candidates"] = []
         kf.pop("manual", None)
     kf["status"] = "drawing"
-    attempts = int(cfg(cx.s).get("director_attempts", 2))
+    attempts = 0 if cx.image_source else int(cfg(cx.s).get("director_attempts", 2))
     for attempt in range(attempts + 1):
         kf["attempt"] = attempt
         checks = all_checks(b, cx.names, sc) + style_checks(cx.style)
@@ -1448,13 +1664,14 @@ def make_storyboard(cx: _Ctx) -> str | None:
     return None
 
 
-def make_keyframes(cx: _Ctx, beat_ids=None, force=False):
+def make_keyframes(cx: _Ctx, beat_ids=None, force=False, exact=False):
     """Draw missing keyframes; with beat_ids, redraw those and every later beat of their scenes. The storyboard page
     is made at the end, and also when a beat stops the film (it then shows where)."""
-    make_plates(cx)
-    for sc in cx.film["scenes"]:
-        make_costumes(cx, sc)
-    redo = set(dependents(cx.film, beat_ids)) if beat_ids else set()
+    if not exact:
+        make_plates(cx)
+        for sc in cx.film["scenes"]:
+            make_costumes(cx, sc)
+    redo = set(beat_ids or []) if exact else (set(dependents(cx.film, beat_ids)) if beat_ids else set())
     todo = [(sc, i) for sc in cx.film["scenes"] for i, b in enumerate(sc["beats"]) if not redo or b["id"] in redo]
     try:
         for n, (sc, i) in enumerate(todo):
@@ -1468,7 +1685,8 @@ def make_keyframes(cx: _Ctx, beat_ids=None, force=False):
 
 def on_screen_lines(b: dict) -> list[dict]:
     """Lines spoken by someone in the picture (their mouth must move); other lines are voice-over."""
-    return [d for d in b.get("dialogue") or [] if d.get("speaker") in (b.get("present") or [])]
+    return [d for d in b.get("dialogue") or [] if d.get("speaker") in (b.get("present") or [])
+            and str(d.get("line") or "").strip()]
 
 
 def _beat_voice(cx: _Ctx, b: dict) -> str | None:
@@ -1487,6 +1705,80 @@ def _beat_voice(cx: _Ctx, b: dict) -> str | None:
     return dest
 
 
+def _talk_audio(cx, lines, destination, seconds, speaker=None):
+    inputs = ["-f", "lavfi", "-i", "anullsrc=r=16000:cl=mono"]
+    filters, labels, cursor = [], ["[0:a]"], 0.0
+    for line in lines:
+        path = cx.abs(line["audio"])
+        start = line.get("start", cursor)
+        cursor = max(cursor, start + duration_of(path) + .3)
+        if speaker is not None and speaker != line["speaker"]:
+            continue
+        inputs += ["-i", path]
+        index = len(labels)
+        filters.append(f"[{index}:a]aresample=16000,aformat=channel_layouts=mono,adelay={round(start * 1000)}:all=1[line{index}]")
+        labels.append(f"[line{index}]")
+    graph = ";".join(filters + ["".join(labels) + f"amix=inputs={len(labels)}:normalize=0[mix]"])
+    subprocess.run([cx.s["ffmpeg"], "-v", "error", "-y", *inputs, "-filter_complex", graph, "-map", "[mix]",
+                    "-t", str(seconds), destination], check=True)
+
+
+def talk_duration(cx, lines):
+    """End of the last line on the same clock used by the audio mixer."""
+    end = 0.0
+    for line in lines:
+        start = line.get("start", end + .3 if end else 0.0)
+        end = max(end, start + duration_of(cx.abs(line["audio"])))
+    return end
+
+
+def _infinitetalk_beat(cx, sc, b, first, dest, seconds, seed):
+    import tempfile
+    from . import film_video, lipsync_engine, media
+
+    present = list(dict.fromkeys(b.get("present") or []))
+    if not 1 <= len(present) <= 2:
+        raise ValueError(f"{b['id']}: choose a beat with one or two visible people for InfiniteTalk.")
+    lines = on_screen_lines(b)
+    if not lines or any(not line.get("audio") or not os.path.isfile(cx.abs(line["audio"])) for line in lines):
+        raise ValueError(f"{b['id']}: add voiced dialogue for an on-screen speaker before using InfiniteTalk.")
+    seconds = max(seconds, talk_duration(cx, lines) + .1)
+    fps = int(cx.s["infinitetalk"]["fps"])
+    frames = math.ceil(seconds * fps)
+    seconds = frames / fps
+    c = _comfy(cx.s)
+    os.makedirs(os.path.dirname(dest), exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="film_talk_") as work:
+        first = cx.abs(first)
+        prefix = os.path.splitext(os.path.basename(dest))[0]
+        mixed = os.path.join(work, "mixed.wav")
+        _talk_audio(cx, lines, mixed, seconds)
+        tracks, masks = [c.upload(mixed, f"{prefix}_voice.wav")], None
+        if len(present) == 2:
+            positions = {item["id"]: item.get("side") for item in sc.get("positions") or []}
+            characters = [{"id": cid, "position": positions.get(cid)} for cid in present]
+            paths, how = lipsync_engine.speaker_masks(
+                first, characters, [[cid] for cid in present], work,
+                refs={cid: cx.ref_photos(cid, 4) for cid in present}, size=workflows.infinitetalk_size(cx.s))
+            cx.say(f"{b['id']}: separating speaker regions by {how}")
+            masks = tuple(c.upload(path, f"{prefix}_mask{i}.png") for i, path in enumerate(paths))
+            tracks = []
+            for i, cid in enumerate(present):
+                voice = os.path.join(work, f"speaker{i}.wav")
+                _talk_audio(cx, lines, voice, seconds, speaker=cid)
+                tracks.append(c.upload(voice, f"{prefix}_speaker{i}.wav"))
+        prompt = film_video.prompt_for(b, cx.names, _look(cx.style), [line["speaker"] for line in lines])
+        workflow = workflows.infinitetalk(cx.s, c.upload(first, f"{prefix}_first.png"), tracks[0],
+                                           prompt, frames, seed, f"film/{prefix}",
+                                           audio2=tracks[1] if masks else None, masks=masks)
+        result = c.run(workflow, cancel=lambda: cx.job.cancel_flag)
+        silent = os.path.join(work, "silent.mp4")
+        c.download(result["videos"][0], silent)
+        media._run([cx.s["ffmpeg"], "-v", "error", "-y", "-i", silent, "-i", mixed, "-map", "0:v:0",
+                    "-map", "1:a:0", "-c:v", "copy", "-c:a", "aac", "-t", str(seconds), dest])
+    return seconds
+
+
 class OverBudget(RuntimeError):
     """The next paid clip would take the film job past its credit budget."""
 
@@ -1501,7 +1793,13 @@ def make_clips(cx: _Ctx, beat_ids=None, force=False):
             b = by[cp["beat"]]
             if beat_ids and b["id"] not in beat_ids:
                 continue
+            if b["clip"].get("locked"):
+                cx.say(f"{b['id']}: locked take retained. Unlock before rerendering.")
+                continue
             engine = b.get("engine") or default_engine
+            if engine not in FILM_VIDEO_CHOICES:
+                cx.say(f"{b['id']}: use Generate take in the shot editor to render with {engine}.")
+                continue
             if b["clip"].get("file") and not force:
                 expected = _clip_key(b, by.get(cp["to"]), engine)
                 previous = b["clip"].get("from") or []
@@ -1522,7 +1820,7 @@ def make_clips(cx: _Ctx, beat_ids=None, force=False):
     if "vivix" in engines:
         from . import film_video
         price = film_video.vivix_quote("9:16" if cx.size["image"][0] < cx.size["image"][1] else "16:9")
-    if "ltx" in engines:
+    if engines.intersection({"ltx", "infinitetalk"}):
         make_voices(cx)          # the spoken lines drive the mouths, so they exist before the video
     for n, (sc, b, cp, first, last, nb, engine) in enumerate(jobs_, 1):
         cx.job.check()
@@ -1541,7 +1839,7 @@ def make_clips(cx: _Ctx, beat_ids=None, force=False):
             why = why or f"the video blends two pictures or cuts at {clean['at']}s"
             cx.say(f"   {b['id']}: {why}; making it again")
         seconds, voice = got["seconds"], got["voice"]
-        history = copy.deepcopy(b["clip"].get("history") or [])
+        history = copy.deepcopy(clip_history(b))
         clip = {"file": store.rel(dest), "mode": cp["mode"], "to": cp["to"], "seconds": seconds,
                 "from": _clip_key(b, nb, engine), "trim": None, "trim_manual": None, "checks": [], "engine": engine,
                 "lipsync": bool(voice), "faces": faces["sims"]}
@@ -1568,6 +1866,9 @@ def _render_beat_clip(cx: _Ctx, engine: str, sc, b, nb, cp, first, last, dest, n
         spent += price
         cx.film["credits_spent"] = int(cx.film.get("credits_spent") or 0) + price
         cx.say(f"   Vivix: {price} credits ({spent} this job, budget {budget})")
+    elif engine == "infinitetalk":
+        seconds = _infinitetalk_beat(cx, sc, b, first, dest, seconds, cx.seed + n)
+        voice = True
     elif engine == "ltx":
         from . import film_video
         voice = _beat_voice(cx, b)
@@ -1661,10 +1962,11 @@ def _frange(a, b, step):
         t += step
 
 
-def make_voices(cx: _Ctx):
+def make_voices(cx: _Ctx, beat_id=None):
     """Voice every dialogue line (VoiceStudio, the studio's per-character voices). Placed at its beat's start."""
     from . import dialogue
-    lines = [(b, d) for _, _, b in beats(cx.film) for d in b.get("dialogue") or []]
+    lines = [(b, d) for _, _, b in beats(cx.film) if not beat_id or b["id"] == beat_id
+             for d in b.get("dialogue") or []]
     if not lines:
         return
     cache = {}
@@ -1710,7 +2012,7 @@ def segments(film: dict) -> list[dict]:
             clip = b.get("clip") or {}
             if not clip.get("file"):
                 continue
-            start = 1.0 / FPS_OUT if prev_to == b["id"] else 0.0
+            start = clip.get("trim_in_manual", 1.0 / FPS_OUT if prev_to == b["id"] else 0.0)
             end = clip.get("trim_manual") if clip.get("trim_manual") is not None else clip.get("trim")
             out.append({"beat": b["id"], "file": clip["file"], "start": start, "end": end})
             prev_to = clip.get("to")
@@ -1848,9 +2150,13 @@ def job_plan(job, sid, eid, brief=""):
     job.say(f"{len(film['scenes'])} scene(s), {n} beats.")
 
 
-def job_keyframes(job, sid, eid, beat_ids=None, force=False):
+def job_keyframes(job, sid, eid, beat_ids=None, force=False, exact=False, source=None, openart_approval=None):
     cx = _Ctx(job, sid, eid)
-    make_keyframes(cx, beat_ids=beat_ids or None, force=force)
+    # Keep the job's selected provider and one-use credit authorization available to
+    # _draw_rounds/_film_edit, matching jobs.job_frames_once's worker contract.
+    cx.image_source = source or ""
+    cx.openart_approval = openart_approval
+    make_keyframes(cx, beat_ids=beat_ids or None, force=force, exact=exact)
 
 
 def job_plates(job, sid, eid, scene_id=None):
@@ -1938,4 +2244,5 @@ def job_make(job, sid, eid, brief=""):
     make_keyframes(cx)
     make_clips(cx)
     make_voices(cx)
-    cut(cx)
+    from . import film_cut
+    film_cut.render(job, sid, eid)

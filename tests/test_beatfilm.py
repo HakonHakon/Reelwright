@@ -385,10 +385,25 @@ def test_retries_repair_the_closest_picture(project, engines, monkeypatch):
     real_cfg = beatfilm.cfg
     monkeypatch.setattr(beatfilm, "cfg", lambda s: {**real_cfg(s), "rounds": 3})   # repair tries, when configured
     answers["fail_first_round"].add("SC1_B3")
+    prompt = ("Keep her hairstyle, clothing, framing and lighting. Move only her eyes toward Hakon at screen LEFT.")
+    def verify(settings, role, system, user, schema, **kwargs):
+        assert role == "vision"
+        assert "Verify reported" in system and "vision_check_evidence" in user
+        assert "a0r0_" in kwargs["images"][0]
+        return {"prompt": prompt}
+    monkeypatch.setattr(beatfilm.llm, "chat", verify)
     beatfilm.job_keyframes(Job(), sid, eid)
     b3 = [c for c in calls["edit"] if c["stem"].startswith("SC1_B3")]
-    assert len(b3) == 2 and "a0r0_" in b3[1]["images"][0] and b3[1]["prompt"].startswith("Edit image 1. Fix only")
-    assert "make this true: Are Maryam's eyes looking at Hakon" in b3[1]["prompt"]
+    assert len(b3) == 2 and "a0r0_" in b3[1]["images"][0]
+    assert b3[1]["prompt"] == f"Edit the supplied image. {prompt}"
+
+
+def test_authored_edit_prompt_keeps_its_exact_crop():
+    text = ("Edit the supplied image. Keep her identity, hair, shirt, room and lighting. Turn her chest toward screen LEFT, "
+            "near shoulder forward. Both eyes remain visible. Top edge just above her bun. Bottom edge at her natural waist.")
+    beat = {"frame_prompt": text, "cut": True, "framing": "medium close-up", "present": ["maryam"],
+            "facts": [{"who": "maryam", "facing": "right"}]}
+    assert beatfilm.keyframe_prompt({}, beat, {}, {"maryam": "blue jeans"}, False) == text
 
 
 def test_project_style_picks_the_picture_model(project):

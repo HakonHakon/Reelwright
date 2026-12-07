@@ -58,7 +58,7 @@ def convert(episode: dict) -> dict:
             if selected_take and selected_take.get("file"):
                 history = [{k: copy.deepcopy(v) for k, v in take.items() if k != "selected"}
                            for take in takes if take.get("file")]
-                clip = {**copy.deepcopy(selected_take), "history": history,
+                clip = {**copy.deepcopy(selected_take), "history": history, "locked": bool(take_data.get("locked")),
                         "selected": selected_take["file"], "engine": selected_take.get("engine") or shot.get("engine") or ""}
                 path = store.abs_media(selected_take["file"])
                 if os.path.isfile(path):
@@ -68,6 +68,13 @@ def convert(episode: dict) -> dict:
                         for item in clip["history"]:
                             if item.get("file") == selected_take["file"]:
                                 item["seconds"] = actual
+                        trim_in, trim_end = take_data.get("trim_in"), take_data.get("trim_out")
+                        if (type(trim_in) in (int, float) or trim_in is None) and (type(trim_end) in (int, float) or trim_end is None):
+                            start, end = trim_in or 0, actual - (trim_end or 0)
+                            if 0 <= start < end <= actual and (trim_in or trim_end):
+                                clip.update(trim_in_manual=start, trim_manual=end)
+                                next(item for item in history if item["file"] == clip["file"]).update(
+                                    trim_in_manual=start, trim_manual=end)
             keyframe = {"candidates": [], "earlier": [], "selected": None, "approved": False, "status": ""}
             if picture:
                 item = {"file": picture, "manual": True, "passed": True, "failed": [], "approved": True}
@@ -79,7 +86,13 @@ def convert(episode: dict) -> dict:
                     speaker = line.get("speaker") or line.get("character_id") or ""
                     text = line.get("line") or line.get("text") or ""
                     if speaker and text:
-                        dialogue.append({"speaker": speaker, "line": text})
+                        saved = {"speaker": speaker, "line": text}
+                        start = line.get("start")
+                        if type(start) in (int, float) and 0 <= start <= 5:
+                            saved["start"] = start
+                        if isinstance(line.get("emotion"), str):
+                            saved["emotion"] = line["emotion"]
+                        dialogue.append(saved)
             beats.append({"id": shot.get("id") or f"{scene_id}_B{len(beats)+1}",
                           "text": str(shot.get("action") or shot.get("text") or ""),
                           "framing": str(shot.get("framing") or "wide"),

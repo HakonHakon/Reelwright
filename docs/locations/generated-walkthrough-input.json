@@ -1,0 +1,136 @@
+{
+  "route": "6C generated walkthrough input",
+  "source_sha256": "31f4777a0b4eb9fab48d2844b5e8985ad9eecbfd387c4a6b4ee04461e0abe6d9",
+  "native_frames": 49,
+  "pairs": [
+    {
+      "frames": [
+        1,
+        13
+      ],
+      "passed": true,
+      "matches": 157,
+      "rigid_inliers": 141,
+      "rigid_inlier_fraction": 0.8980891719745223,
+      "homography_inlier_fraction": 0.5031847133757962,
+      "median_displacement_px": 9.552650451660156,
+      "fundamental": [
+        [
+          -3.018916485773709e-08,
+          4.316696646238864e-05,
+          -0.007219766097087535
+        ],
+        [
+          -4.2980397080895134e-05,
+          1.908885071345808e-07,
+          0.0154577870327475
+        ],
+        [
+          0.007236953443230257,
+          -0.0155746244926162,
+          0.0006790927823722773
+        ]
+      ],
+      "note": "Pair feasibility only; no metric scale, complete-room geometry or reconstruction acceptance"
+    },
+    {
+      "frames": [
+        1,
+        25
+      ],
+      "passed": true,
+      "matches": 123,
+      "rigid_inliers": 106,
+      "rigid_inlier_fraction": 0.8617886178861789,
+      "homography_inlier_fraction": 0.43902439024390244,
+      "median_displacement_px": 16.68646812438965,
+      "fundamental": [
+        [
+          -1.8673763960413713e-08,
+          4.7274988815951376e-05,
+          -0.00816414863041969
+        ],
+        [
+          -4.695455021802201e-05,
+          4.626946756917664e-08,
+          0.016673531912645194
+        ],
+        [
+          0.00816175981211561,
+          -0.016801122286495163,
+          0.004199632614068249
+        ]
+      ],
+      "note": "Pair feasibility only; no metric scale, complete-room geometry or reconstruction acceptance"
+    },
+    {
+      "frames": [
+        1,
+        37
+      ],
+      "passed": true,
+      "matches": 123,
+      "rigid_inliers": 101,
+      "rigid_inlier_fraction": 0.8211382113821138,
+      "homography_inlier_fraction": 0.3089430894308943,
+      "median_displacement_px": 21.186491012573242,
+      "fundamental": [
+        [
+          -6.457397866806541e-08,
+          4.894604252845267e-05,
+          -0.008174647682909417
+        ],
+        [
+          -4.87221891941037e-05,
+          4.399584657925892e-07,
+          0.01895508616074378
+        ],
+        [
+          0.008270531583903664,
+          -0.01910260400878054,
+          -0.029879307415784595
+        ]
+      ],
+      "note": "Pair feasibility only; no metric scale, complete-room geometry or reconstruction acceptance"
+    },
+    {
+      "frames": [
+        1,
+        49
+      ],
+      "passed": true,
+      "matches": 114,
+      "rigid_inliers": 92,
+      "rigid_inlier_fraction": 0.8070175438596491,
+      "homography_inlier_fraction": 0.32456140350877194,
+      "median_displacement_px": 25.965686798095703,
+      "fundamental": [
+        [
+          -3.5939149990959925e-08,
+          4.6486683392110915e-05,
+          -0.008097254208475485
+        ],
+        [
+          -4.6274847922668674e-05,
+          4.4239237875370435e-07,
+          0.018280609529605082
+        ],
+        [
+          0.008152313261069367,
+          -0.01840537787190589,
+          -0.02254893321089102
+        ]
+      ],
+      "note": "Pair feasibility only; no metric scale, complete-room geometry or reconstruction acceptance"
+    }
+  ],
+  "input_feasibility_passed": true,
+  "thresholds": {
+    "minimum_rigid_fraction": 0.8,
+    "minimum_inliers": 50,
+    "maximum_homography_fraction": 0.9,
+    "minimum_displacement_px": 3
+  },
+  "reconstruction": "not_run; inspect pair results and images before downstream reconstruction",
+  "full_room_accepted": false
+}

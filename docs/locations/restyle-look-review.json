@@ -1,0 +1,16 @@
+{
+  "look_key": "6871115861bcae8490da",
+  "reviewer": "Codex under full execution authorization, 2026-12-09",
+  "shot_folder": "/home/hakon/RealAI/Reelwright/studio_data/locations/_shots/demo/e3/S020",
+  "checks": {
+    "sampled_visual_motion": true,
+    "actor_free": true,
+    "layout_retained": true,
+    "no_visible_projection_seams": true
+  },
+  "review_method": "Viewed native frames1/13/25/37/49 together; actual structural boundary checks on all49 native frames. No claim of direct video playback.",
+  "native_frames": 49,
+  "fps": 16,
+  "minimum_structural_coverage_within_4px": 0.9586271744240714,
+  "limitations": "Approval is specific to this short camera move. Unseen/disoccluded surfaces use original materials. New angles need their own approved looks. Video/app gate remains closed."
+}

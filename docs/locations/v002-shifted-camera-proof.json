@@ -1,0 +1,1280 @@
+{
+  "shot": "S020",
+  "fps": 16,
+  "frames": 49,
+  "landmark_method": "Features lifted with Blender metric Z, projected with evaluated camera matrices, then matched clean-to-take with forward/backward Lucas-Kanade; fewer than 6 reliable tracks is inconclusive.",
+  "world_landmarks": [
+    {
+      "name": "feature.00",
+      "world": [
+        1.219626457996638,
+        3.3709991420940995,
+        1.6224219313364316
+      ],
+      "source_pixel": [
+        346.0,
+        246.0
+      ]
+    },
+    {
+      "name": "feature.01",
+      "world": [
+        1.067934989250899,
+        3.370999418710512,
+        1.749865529594175
+      ],
+      "source_pixel": [
+        319.0,
+        223.0
+      ]
+    },
+    {
+      "name": "feature.02",
+      "world": [
+        1.3470097803187753,
+        3.3709991673384976,
+        1.7472993315342458
+      ],
+      "source_pixel": [
+        371.0,
+        223.0
+      ]
+    },
+    {
+      "name": "feature.03",
+      "world": [
+        1.2188060016031983,
+        3.3714729766728055,
+        1.8733541966941107
+      ],
+      "source_pixel": [
+        348.0,
+        200.0
+      ]
+    },
+    {
+      "name": "feature.04",
+      "world": [
+        1.3964856972405477,
+        3.379999217302709,
+        1.9246766547902596
+      ],
+      "source_pixel": [
+        382.0,
+        190.0
+      ]
+    },
+    {
+      "name": "feature.05",
+      "world": [
+        1.3991935139245586,
+        3.3804946102866253,
+        1.5727455578449894
+      ],
+      "source_pixel": [
+        379.0,
+        255.0
+      ]
+    },
+    {
+      "name": "feature.06",
+      "world": [
+        1.042319553797709,
+        3.379999490965506,
+        1.5727961063188343
+      ],
+      "source_pixel": [
+        313.0,
+        255.0
+      ]
+    },
+    {
+      "name": "feature.07",
+      "world": [
+        1.044695219437286,
+        3.3799992063780095,
+        1.9257115932076374
+      ],
+      "source_pixel": [
+        316.0,
+        191.0
+      ]
+    },
+    {
+      "name": "feature.08",
+      "world": [
+        0.7555460615326347,
+        3.442305515124993,
+        0.9255543816992211
+      ],
+      "source_pixel": [
+        259.0,
+        365.0
+      ]
+    },
+    {
+      "name": "feature.09",
+      "world": [
+        1.22963794267132,
+        3.3799994378501115,
+        1.7651132079574339
+      ],
+      "source_pixel": [
+        349.0,
+        220.0
+      ]
+    },
+    {
+      "name": "feature.10",
+      "world": [
+        0.7268513648257927,
+        3.841522202771656,
+        2.4405379925048534
+      ],
+      "source_pixel": [
+        265.0,
+        112.0
+      ]
+    },
+    {
+      "name": "feature.11",
+      "world": [
+        -0.34177090247587194,
+        3.841128871101703,
+        2.4395875039892836
+      ],
+      "source_pixel": [
+        97.0,
+        119.0
+      ]
+    }
+  ],
+  "takes": {
+    "wan_flf": {
+      "samples": [
+        {
+          "frame": 1,
+          "time": 0.0,
+          "masked_ssim": 0.9506574273109436,
+          "masked_mae_8bit": 5.709446907043457,
+          "background_fraction": 0.4262273341049383,
+          "outside_mask_equal": false,
+          "camera_adherence": {
+            "mean_error_px": 0.22116017838319144,
+            "tracked_landmarks": 3,
+            "status": "insufficient_landmarks",
+            "landmarks": [
+              {
+                "name": "feature.00",
+                "projected": [
+                  346.0,
+                  246.0
+                ],
+                "tracked": [
+                  207.16331481933594,
+                  319.5701904296875
+                ],
+                "reliable": false,
+                "error_px": null
+              },
+              {
+                "name": "feature.02",
+                "projected": [
+                  371.0,
+                  223.0
+                ],
+                "tracked": [
+                  370.8561706542969,
+                  222.93386840820312
+                ],
+                "reliable": true,
+                "error_px": 0.1583043485879898
+              },
+              {
+                "name": "feature.03",
+                "projected": [
+                  348.0,
+                  200.0
+                ],
+                "tracked": [
+                  210.68051147460938,
+                  256.4798583984375
+                ],
+                "reliable": false,
+                "error_px": null
+              },
+              {
+                "name": "feature.04",
+                "projected": [
+                  382.0,
+                  190.0
+                ],
+                "tracked": [
+                  381.7724304199219,
+                  190.1316375732422
+                ],
+                "reliable": true,
+                "error_px": 0.26289990544319153
+              },
+              {
+                "name": "feature.05",
+                "projected": [
+                  379.0,
+                  255.0
+                ],
+                "tracked": [
+                  378.805419921875,
+                  254.85565185546875
+                ],
+                "reliable": true,
+                "error_px": 0.24227628111839294
+              },
+              {
+                "name": "feature.09",
+                "projected": [
+                  349.0,
+                  220.0
+                ],
+                "tracked": [
+                  210.3311767578125,
+                  293.12921142578125
+                ],
+                "reliable": false,
+                "error_px": null
+              },
+              {
+                "name": "feature.11",
+                "projected": [
+                  97.0,
+                  119.0
+                ],
+                "tracked": [
+                  97.12569427490234,
+                  119.36637115478516
+                ],
+                "reliable": false,
+                "error_px": null
+              }
+            ]
+          }
+        },
+        {
+          "frame": 13,
+          "time": 0.75,
+          "masked_ssim": 0.9086303114891052,
+          "masked_mae_8bit": 5.216819763183594,
+          "background_fraction": 0.42975983796296297,
+          "outside_mask_equal": false,
+          "camera_adherence": {
+            "mean_error_px": 0.5886298418045044,
+            "tracked_landmarks": 3,
+            "status": "insufficient_landmarks",
+            "landmarks": [
+              {
+                "name": "feature.00",
+                "projected": [
+                  348.0430603027344,
+                  244.73851013183594
+                ],
+                "tracked": [
+                  214.72979736328125,
+                  281.3121032714844
+                ],
+                "reliable": false,
+                "error_px": null
+              },
+              {
+                "name": "feature.02",
+                "projected": [
+                  373.2987976074219,
+                  221.51040649414062
+                ],
+                "tracked": [
+                  373.81182861328125,
+                  221.12313842773438
+                ],
+                "reliable": true,
+                "error_px": 0.6427887678146362
+              },
+              {
+                "name": "feature.03",
+                "projected": [
+                  350.0812683105469,
+                  198.3002166748047
+                ],
+                "tracked": [
+                  232.8859405517578,
+                  302.9296875
+                ],
+                "reliable": false,
+                "error_px": null
+              },
+              {
+                "name": "feature.04",
+                "projected": [
+                  384.4189758300781,
+                  188.19056701660156
+                ],
+                "tracked": [
+                  385.03436279296875,
+                  188.10845947265625
+                ],
+                "reliable": true,
+                "error_px": 0.6208403706550598
+              },
+              {
+                "name": "feature.05",
+                "projected": [
+                  381.35833740234375,
+                  253.8148193359375
+                ],
+                "tracked": [
+                  381.7367858886719,
+                  253.48460388183594
+                ],
+                "reliable": true,
+                "error_px": 0.5022603869438171
+              },
+              {
+                "name": "feature.09",
+                "projected": [
+                  351.0788879394531,
+                  218.49392700195312
+                ],
+                "tracked": [
+                  199.3985137939453,
+                  287.45367431640625
+                ],
+                "reliable": false,
+                "error_px": null
+              },
+              {
+                "name": "feature.11",
+                "projected": [
+                  96.79095458984375,
+                  116.9006118774414
+                ],
+                "tracked": [
+                  97.1323013305664,
+                  117.3497543334961
+                ],
+                "reliable": false,
+                "error_px": null
+              }
+            ]
+          }
+        },
+        {
+          "frame": 25,
+          "time": 1.5,
+          "masked_ssim": 0.8258293867111206,
+          "masked_mae_8bit": 5.641371726989746,
+          "background_fraction": 0.3939344618055556,
+          "outside_mask_equal": false,
+          "camera_adherence": {
+            "mean_error_px": 1.5457373062769573,
+            "tracked_landmarks": 3,
+            "status": "insufficient_landmarks",
+            "landmarks": [
+              {
+                "name": "feature.00",
+                "projected": [
+                  352.67236328125,
+                  241.87945556640625
+                ],
+                "tracked": [
+                  212.28646850585938,
+                  233.94534301757812
+                ],
+                "reliable": false,
+                "error_px": null
+              },
+              {
+                "name": "feature.02",
+                "projected": [
+                  378.5093688964844,
+                  218.13330078125
+                ],
+                "tracked": [
+                  379.9700012207031,
+                  217.70166015625
+                ],
+                "reliable": true,
+                "error_px": 1.5230759382247925
+              },
+              {
+                "name": "feature.03",
+                "projected": [
+                  354.7984924316406,
+                  194.4468994140625
+                ],
+                "tracked": [
+                  214.78768920898438,
+                  266.0383605957031
+                ],
+                "reliable": false,
+                "error_px": null
+              },
+              {
+                "name": "feature.04",
+                "projected": [
+                  389.90325927734375,
+                  184.0875244140625
+                ],
+                "tracked": [
+                  391.28985595703125,
+                  183.89019775390625
+                ],
+                "reliable": true,
+                "error_px": 1.4005670547485352
+              },
+              {
+                "name": "feature.05",
+                "projected": [
+                  386.702880859375,
+                  251.12823486328125
+                ],
+                "tracked": [
+                  388.3291015625,
+                  250.58811950683594
+                ],
+                "reliable": true,
+                "error_px": 1.713568925857544
+              },
+              {
+                "name": "feature.09",
+                "projected": [
+                  355.78997802734375,
+                  215.08023071289062
+                ],
+                "tracked": [
+                  214.27552795410156,
+                  281.57904052734375
+                ],
+                "reliable": false,
+                "error_px": null
+              },
+              {
+                "name": "feature.11",
+                "projected": [
+                  96.31900024414062,
+                  112.161865234375
+                ],
+                "tracked": [
+                  98.30419158935547,
+                  112.60490417480469
+                ],
+                "reliable": false,
+                "error_px": null
+              }
+            ]
+          }
+        },
+        {
+          "frame": 37,
+          "time": 2.25,
+          "masked_ssim": 0.8228261470794678,
+          "masked_mae_8bit": 5.8400983810424805,
+          "background_fraction": 0.388891902970679,
+          "outside_mask_equal": false,
+          "camera_adherence": {
+            "mean_error_px": 1.5104114611943562,
+            "tracked_landmarks": 3,
+            "status": "insufficient_landmarks",
+            "landmarks": [
+              {
+                "name": "feature.00",
+                "projected": [
+                  357.49658203125,
+                  238.90045166015625
+                ],
+                "tracked": [
+                  217.7310791015625,
+                  265.8140869140625
+                ],
+                "reliable": false,
+                "error_px": null
+              },
+              {
+                "name": "feature.02",
+                "projected": [
+                  383.9419250488281,
+                  214.6127471923828
+                ],
+                "tracked": [
+                  382.58380126953125,
+                  214.93589782714844
+                ],
+                "reliable": true,
+                "error_px": 1.396039605140686
+              },
+              {
+                "name": "feature.03",
+                "projected": [
+                  359.7163391113281,
+                  190.43020629882812
+                ],
+                "tracked": [
+                  217.04844665527344,
+                  250.7532958984375
+                ],
+                "reliable": false,
+                "error_px": null
+              },
+              {
+                "name": "feature.04",
+                "projected": [
+                  395.6230163574219,
+                  179.80877685546875
+                ],
+                "tracked": [
+                  394.24798583984375,
+                  180.8107147216797
+                ],
+                "reliable": true,
+                "error_px": 1.7013490200042725
+              },
+              {
+                "name": "feature.05",
+                "projected": [
+                  392.273681640625,
+                  248.32835388183594
+                ],
+                "tracked": [
+                  390.8427734375,
+                  248.4200897216797
+                ],
+                "reliable": true,
+                "error_px": 1.4338457584381104
+              },
+              {
+                "name": "feature.09",
+                "projected": [
+                  360.70025634765625,
+                  211.5226593017578
+                ],
+                "tracked": [
+                  217.79327392578125,
+                  291.15570068359375
+                ],
+                "reliable": false,
+                "error_px": null
+              },
+              {
+                "name": "feature.11",
+                "projected": [
+                  95.83009338378906,
+                  107.25202941894531
+                ],
+                "tracked": [
+                  95.70433044433594,
+                  108.4376220703125
+                ],
+                "reliable": false,
+                "error_px": null
+              }
+            ]
+          }
+        },
+        {
+          "frame": 49,
+          "time": 3.0,
+          "masked_ssim": 0.9387005567550659,
+          "masked_mae_8bit": 4.037178039550781,
+          "background_fraction": 0.38730649594907407,
+          "outside_mask_equal": false,
+          "camera_adherence": {
+            "mean_error_px": 0.11396118501822154,
+            "tracked_landmarks": 3,
+            "status": "insufficient_landmarks",
+            "landmarks": [
+              {
+                "name": "feature.00",
+                "projected": [
+                  359.7570495605469,
+                  237.50440979003906
+                ],
+                "tracked": [
+                  293.20574951171875,
+                  100.19564056396484
+                ],
+                "reliable": false,
+                "error_px": null
+              },
+              {
+                "name": "feature.02",
+                "projected": [
+                  386.4884338378906,
+                  212.9623260498047
+                ],
+                "tracked": [
+                  386.5967712402344,
+                  212.97999572753906
+                ],
+                "reliable": true,
+                "error_px": 0.10976889729499817
+              },
+              {
+                "name": "feature.03",
+                "projected": [
+                  362.0213928222656,
+                  188.5473175048828
+                ],
+                "tracked": [
+                  208.50636291503906,
+                  268.5206604003906
+                ],
+                "reliable": false,
+                "error_px": null
+              },
+              {
+                "name": "feature.04",
+                "projected": [
+                  398.3047790527344,
+                  177.80245971679688
+                ],
+                "tracked": [
+                  398.45477294921875,
+                  177.81939697265625
+                ],
+                "reliable": true,
+                "error_px": 0.15094713866710663
+              },
+              {
+                "name": "feature.05",
+                "projected": [
+                  394.8844299316406,
+                  247.01602172851562
+                ],
+                "tracked": [
+                  394.8873291015625,
+                  247.09713745117188
+                ],
+                "reliable": true,
+                "error_px": 0.08116751909255981
+              },
+              {
+                "name": "feature.09",
+                "projected": [
+                  363.0013427734375,
+                  209.8553009033203
+                ],
+                "tracked": [
+                  207.98646545410156,
+                  287.6103515625
+                ],
+                "reliable": false,
+                "error_px": null
+              },
+              {
+                "name": "feature.11",
+                "projected": [
+                  95.6019058227539,
+                  104.96089935302734
+                ],
+                "tracked": [
+                  95.35557556152344,
+                  105.20276641845703
+                ],
+                "reliable": false,
+                "error_px": null
+              }
+            ]
+          }
+        }
+      ],
+      "mean_masked_ssim": 0.8893287658691407,
+      "all_outside_mask_equal": false
+    },
+    "locked_composite": {
+      "samples": [
+        {
+          "frame": 1,
+          "time": 0.0,
+          "masked_ssim": 1.0,
+          "masked_mae_8bit": 0.0,
+          "background_fraction": 0.4262273341049383,
+          "outside_mask_equal": true,
+          "camera_adherence": {
+            "mean_error_px": 0.00014064776526841646,
+            "tracked_landmarks": 3,
+            "status": "insufficient_landmarks",
+            "landmarks": [
+              {
+                "name": "feature.00",
+                "projected": [
+                  346.0,
+                  246.0
+                ],
+                "tracked": [
+                  213.19265747070312,
+                  279.3324890136719
+                ],
+                "reliable": false,
+                "error_px": null
+              },
+              {
+                "name": "feature.02",
+                "projected": [
+                  371.0,
+                  223.0
+                ],
+                "tracked": [
+                  371.0,
+                  223.00018310546875
+                ],
+                "reliable": true,
+                "error_px": 0.00018310546875
+              },
+              {
+                "name": "feature.03",
+                "projected": [
+                  348.0,
+                  200.0
+                ],
+                "tracked": [
+                  210.7532196044922,
+                  257.75018310546875
+                ],
+                "reliable": false,
+                "error_px": null
+              },
+              {
+                "name": "feature.04",
+                "projected": [
+                  382.0,
+                  190.0
+                ],
+                "tracked": [
+                  381.9999084472656,
+                  189.9999542236328
+                ],
+                "reliable": true,
+                "error_px": 0.00010235906665911898
+              },
+              {
+                "name": "feature.05",
+                "projected": [
+                  379.0,
+                  255.0
+                ],
+                "tracked": [
+                  378.99993896484375,
+                  254.9998779296875
+                ],
+                "reliable": true,
+                "error_px": 0.00013647876039613038
+              },
+              {
+                "name": "feature.09",
+                "projected": [
+                  349.0,
+                  220.0
+                ],
+                "tracked": [
+                  210.35836791992188,
+                  292.8899841308594
+                ],
+                "reliable": false,
+                "error_px": null
+              },
+              {
+                "name": "feature.11",
+                "projected": [
+                  97.0,
+                  119.0
+                ],
+                "tracked": [
+                  97.00009155273438,
+                  119.0000991821289
+                ],
+                "reliable": false,
+                "error_px": null
+              }
+            ]
+          }
+        },
+        {
+          "frame": 13,
+          "time": 0.75,
+          "masked_ssim": 1.0,
+          "masked_mae_8bit": 0.0,
+          "background_fraction": 0.42975983796296297,
+          "outside_mask_equal": true,
+          "camera_adherence": {
+            "mean_error_px": 0.0004297107007005252,
+            "tracked_landmarks": 3,
+            "status": "insufficient_landmarks",
+            "landmarks": [
+              {
+                "name": "feature.00",
+                "projected": [
+                  348.0430603027344,
+                  244.73851013183594
+                ],
+                "tracked": [
+                  213.12013244628906,
+                  280.3036193847656
+                ],
+                "reliable": false,
+                "error_px": null
+              },
+              {
+                "name": "feature.02",
+                "projected": [
+                  373.2987976074219,
+                  221.51040649414062
+                ],
+                "tracked": [
+                  373.298828125,
+                  221.5095977783203
+                ],
+                "reliable": true,
+                "error_px": 0.0008092914358712733
+              },
+              {
+                "name": "feature.03",
+                "projected": [
+                  350.0812683105469,
+                  198.3002166748047
+                ],
+                "tracked": [
+                  231.94525146484375,
+                  302.3674621582031
+                ],
+                "reliable": false,
+                "error_px": null
+              },
+              {
+                "name": "feature.04",
+                "projected": [
+                  384.4189758300781,
+                  188.19056701660156
+                ],
+                "tracked": [
+                  384.4190673828125,
+                  188.19093322753906
+                ],
+                "reliable": true,
+                "error_px": 0.0003774815995711833
+              },
+              {
+                "name": "feature.05",
+                "projected": [
+                  381.35833740234375,
+                  253.8148193359375
+                ],
+                "tracked": [
+                  381.3584289550781,
+                  253.8148651123047
+                ],
+                "reliable": true,
+                "error_px": 0.00010235906665911898
+              },
+              {
+                "name": "feature.09",
+                "projected": [
+                  351.0788879394531,
+                  218.49392700195312
+                ],
+                "tracked": [
+                  199.5242156982422,
+                  286.5969543457031
+                ],
+                "reliable": false,
+                "error_px": null
+              },
+              {
+                "name": "feature.11",
+                "projected": [
+                  96.79095458984375,
+                  116.9006118774414
+                ],
+                "tracked": [
+                  96.7909927368164,
+                  116.9007797241211
+                ],
+                "reliable": false,
+                "error_px": null
+              }
+            ]
+          }
+        },
+        {
+          "frame": 25,
+          "time": 1.5,
+          "masked_ssim": 1.0,
+          "masked_mae_8bit": 0.0,
+          "background_fraction": 0.3939344618055556,
+          "outside_mask_equal": true,
+          "camera_adherence": {
+            "mean_error_px": 0.00015767415364583334,
+            "tracked_landmarks": 3,
+            "status": "insufficient_landmarks",
+            "landmarks": [
+              {
+                "name": "feature.00",
+                "projected": [
+                  352.67236328125,
+                  241.87945556640625
+                ],
+                "tracked": [
+                  211.23439025878906,
+                  233.437744140625
+                ],
+                "reliable": false,
+                "error_px": null
+              },
+              {
+                "name": "feature.02",
+                "projected": [
+                  378.5093688964844,
+                  218.13330078125
+                ],
+                "tracked": [
+                  378.5094909667969,
+                  218.13320922851562
+                ],
+                "reliable": true,
+                "error_px": 0.000152587890625
+              },
+              {
+                "name": "feature.03",
+                "projected": [
+                  354.7984924316406,
+                  194.4468994140625
+                ],
+                "tracked": [
+                  215.2825927734375,
+                  267.4718017578125
+                ],
+                "reliable": false,
+                "error_px": null
+              },
+              {
+                "name": "feature.04",
+                "projected": [
+                  389.90325927734375,
+                  184.0875244140625
+                ],
+                "tracked": [
+                  389.90325927734375,
+                  184.08761596679688
+                ],
+                "reliable": true,
+                "error_px": 9.1552734375e-05
+              },
+              {
+                "name": "feature.05",
+                "projected": [
+                  386.702880859375,
+                  251.12823486328125
+                ],
+                "tracked": [
+                  386.702880859375,
+                  251.1280059814453
+                ],
+                "reliable": true,
+                "error_px": 0.0002288818359375
+              },
+              {
+                "name": "feature.09",
+                "projected": [
+                  355.78997802734375,
+                  215.08023071289062
+                ],
+                "tracked": [
+                  214.3032989501953,
+                  281.2478332519531
+                ],
+                "reliable": false,
+                "error_px": null
+              },
+              {
+                "name": "feature.11",
+                "projected": [
+                  96.31900024414062,
+                  112.161865234375
+                ],
+                "tracked": [
+                  96.31900024414062,
+                  112.16195678710938
+                ],
+                "reliable": false,
+                "error_px": null
+              }
+            ]
+          }
+        },
+        {
+          "frame": 37,
+          "time": 2.25,
+          "masked_ssim": 1.0,
+          "masked_mae_8bit": 0.0,
+          "background_fraction": 0.388891902970679,
+          "outside_mask_equal": true,
+          "camera_adherence": {
+            "mean_error_px": 0.00047815285021594417,
+            "tracked_landmarks": 3,
+            "status": "insufficient_landmarks",
+            "landmarks": [
+              {
+                "name": "feature.00",
+                "projected": [
+                  357.49658203125,
+                  238.90045166015625
+                ],
+                "tracked": [
+                  217.62179565429688,
+                  264.05303955078125
+                ],
+                "reliable": false,
+                "error_px": null
+              },
+              {
+                "name": "feature.02",
+                "projected": [
+                  383.9419250488281,
+                  214.6127471923828
+                ],
+                "tracked": [
+                  383.9419250488281,
+                  214.61146545410156
+                ],
+                "reliable": true,
+                "error_px": 0.00128173828125
+              },
+              {
+                "name": "feature.03",
+                "projected": [
+                  359.7163391113281,
+                  190.43020629882812
+                ],
+                "tracked": [
+                  217.0731201171875,
+                  251.03408813476562
+                ],
+                "reliable": false,
+                "error_px": null
+              },
+              {
+                "name": "feature.04",
+                "projected": [
+                  395.6230163574219,
+                  179.80877685546875
+                ],
+                "tracked": [
+                  395.623046875,
+                  179.80882263183594
+                ],
+                "reliable": true,
+                "error_px": 5.50163458683528e-05
+              },
+              {
+                "name": "feature.05",
+                "projected": [
+                  392.273681640625,
+                  248.32835388183594
+                ],
+                "tracked": [
+                  392.27374267578125,
+                  248.32843017578125
+                ],
+                "reliable": true,
+                "error_px": 9.770392352947965e-05
+              },
+              {
+                "name": "feature.09",
+                "projected": [
+                  360.70025634765625,
+                  211.5226593017578
+                ],
+                "tracked": [
+                  217.8673553466797,
+                  290.7308044433594
+                ],
+                "reliable": false,
+                "error_px": null
+              },
+              {
+                "name": "feature.11",
+                "projected": [
+                  95.83009338378906,
+                  107.25202941894531
+                ],
+                "tracked": [
+                  95.830078125,
+                  107.25228118896484
+                ],
+                "reliable": false,
+                "error_px": null
+              }
+            ]
+          }
+        },
+        {
+          "frame": 49,
+          "time": 3.0,
+          "masked_ssim": 1.0,
+          "masked_mae_8bit": 0.0,
+          "background_fraction": 0.38730649594907407,
+          "outside_mask_equal": true,
+          "camera_adherence": {
+            "mean_error_px": 0.00020608664878333607,
+            "tracked_landmarks": 3,
+            "status": "insufficient_landmarks",
+            "landmarks": [
+              {
+                "name": "feature.00",
+                "projected": [
+                  359.7570495605469,
+                  237.50440979003906
+                ],
+                "tracked": [
+                  292.4707336425781,
+                  102.41255187988281
+                ],
+                "reliable": false,
+                "error_px": null
+              },
+              {
+                "name": "feature.02",
+                "projected": [
+                  386.4884338378906,
+                  212.9623260498047
+                ],
+                "tracked": [
+                  386.48822021484375,
+                  212.96255493164062
+                ],
+                "reliable": true,
+                "error_px": 0.00031308416510000825
+              },
+              {
+                "name": "feature.03",
+                "projected": [
+                  362.0213928222656,
+                  188.5473175048828
+                ],
+                "tracked": [
+                  208.50375366210938,
+                  268.36883544921875
+                ],
+                "reliable": false,
+                "error_px": null
+              },
+              {
+                "name": "feature.04",
+                "projected": [
+                  398.3047790527344,
+                  177.80245971679688
+                ],
+                "tracked": [
+                  398.3049621582031,
+                  177.80259704589844
+                ],
+                "reliable": true,
+                "error_px": 0.0002288818359375
+              },
+              {
+                "name": "feature.05",
+                "projected": [
+                  394.8844299316406,
+                  247.01602172851562
+                ],
+                "tracked": [
+                  394.8844299316406,
+                  247.01609802246094
+                ],
+                "reliable": true,
+                "error_px": 7.62939453125e-05
+              },
+              {
+                "name": "feature.09",
+                "projected": [
+                  363.0013427734375,
+                  209.8553009033203
+                ],
+                "tracked": [
+                  208.0972900390625,
+                  286.98834228515625
+                ],
+                "reliable": false,
+                "error_px": null
+              },
+              {
+                "name": "feature.11",
+                "projected": [
+                  95.6019058227539,
+                  104.96089935302734
+                ],
+                "tracked": [
+                  95.60193634033203,
+                  104.96082305908203
+                ],
+                "reliable": false,
+                "error_px": null
+              }
+            ]
+          }
+        }
+      ],
+      "mean_masked_ssim": 1.0,
+      "all_outside_mask_equal": true
+    }
+  },
+  "keyframe_checks": {
+    "frames": [
+      {
+        "frame": "first",
+        "likeness": 0.815,
+        "likeness_passed": true,
+        "answers": [
+          1.0,
+          1.0,
+          1.0,
+          0.0
+        ],
+        "checker": "ollama:qwen3.6:27b",
+        "checker_label": "Ollama \u00b7 qwen3.6:27b (this PC)",
+        "checker_fallback": false,
+        "passed": true
+      },
+      {
+        "frame": "last",
+        "likeness": 0.862,
+        "likeness_passed": true,
+        "answers": [
+          1.0,
+          1.0,
+          1.0,
+          0.0
+        ],
+        "checker": "ollama:qwen3.6:27b",
+        "checker_label": "Ollama \u00b7 qwen3.6:27b (this PC)",
+        "checker_fallback": false,
+        "passed": true
+      }
+    ],
+    "passed": true
+  },
+  "lpips": {
+    "status": "not_run"
+  },
+  "wan_fun_control": {
+    "status": "not_in_this_take",
+    "reason": "See the separate real control comparison; this evaluator measures FLF/composite only."
+  },
+  "ltx_control": {
+    "status": "not_run",
+    "reason": "installed alternative requires runtime proof"
+  },
+  "infinitetalk": {
+    "status": "not_run",
+    "reason": "locked dialogue proof pending"
+  },
+  "app_gate": {
+    "passed": false,
+    "reason": "Requires full audiovisual review, identity through video and remaining control/dialogue comparison."
+  }
+}

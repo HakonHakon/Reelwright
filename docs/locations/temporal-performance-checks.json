@@ -1,0 +1,468 @@
+{
+  "checks": [
+    {
+      "q": "Is exactly one real woman visible?",
+      "expect": true
+    },
+    {
+      "q": "Is her visible torso clothed in an olive green tank top?",
+      "expect": true
+    },
+    {
+      "q": "Is she looking towards a conversation partner off the LEFT edge rather than into the camera?",
+      "expect": true
+    },
+    {
+      "q": "Are her arms relaxed down, without holding a phone or other handheld object?",
+      "expect": true
+    }
+  ],
+  "samples": [
+    {
+      "take": "flf",
+      "frame": 1,
+      "image": "/home/hakon/RealAI/Reelwright/studio_data/locations/_shots/demo/e3/S020/proof_compare_retarget/wan_flf/composite/0001.png",
+      "answers": [
+        1.0,
+        1.0,
+        1.0,
+        1.0
+      ],
+      "checker": "ollama:qwen3.6:27b",
+      "checker_label": "Ollama \u00b7 qwen3.6:27b (this PC)",
+      "checker_fallback": false,
+      "score": {
+        "passed": true,
+        "review": false,
+        "score": 1.0,
+        "failed": [],
+        "uncertain": [],
+        "soft_failed": [],
+        "check_confidence": {
+          "Is exactly one real woman visible?": 1.0,
+          "Is her visible torso clothed in an olive green tank top?": 1.0,
+          "Is she looking towards a conversation partner off the LEFT edge rather than into the camera?": 1.0,
+          "Are her arms relaxed down, without holding a phone or other handheld object?": 1.0
+        },
+        "check_threshold": 0.5
+      }
+    },
+    {
+      "take": "flf",
+      "frame": 13,
+      "image": "/home/hakon/RealAI/Reelwright/studio_data/locations/_shots/demo/e3/S020/proof_compare_retarget/wan_flf/composite/0013.png",
+      "answers": [
+        0.0,
+        1.0,
+        1.0,
+        1.0
+      ],
+      "checker": "ollama:qwen3.6:27b",
+      "checker_label": "Ollama \u00b7 qwen3.6:27b (this PC)",
+      "checker_fallback": false,
+      "score": {
+        "passed": false,
+        "review": false,
+        "score": 0.75,
+        "failed": [
+          "Is exactly one real woman visible?"
+        ],
+        "uncertain": [],
+        "soft_failed": [],
+        "check_confidence": {
+          "Is exactly one real woman visible?": 0.0,
+          "Is her visible torso clothed in an olive green tank top?": 1.0,
+          "Is she looking towards a conversation partner off the LEFT edge rather than into the camera?": 1.0,
+          "Are her arms relaxed down, without holding a phone or other handheld object?": 1.0
+        },
+        "check_threshold": 0.5
+      }
+    },
+    {
+      "take": "flf",
+      "frame": 25,
+      "image": "/home/hakon/RealAI/Reelwright/studio_data/locations/_shots/demo/e3/S020/proof_compare_retarget/wan_flf/composite/0025.png",
+      "answers": [
+        1.0,
+        1.0,
+        1.0,
+        1.0
+      ],
+      "checker": "ollama:qwen3.6:27b",
+      "checker_label": "Ollama \u00b7 qwen3.6:27b (this PC)",
+      "checker_fallback": false,
+      "score": {
+        "passed": true,
+        "review": false,
+        "score": 1.0,
+        "failed": [],
+        "uncertain": [],
+        "soft_failed": [],
+        "check_confidence": {
+          "Is exactly one real woman visible?": 1.0,
+          "Is her visible torso clothed in an olive green tank top?": 1.0,
+          "Is she looking towards a conversation partner off the LEFT edge rather than into the camera?": 1.0,
+          "Are her arms relaxed down, without holding a phone or other handheld object?": 1.0
+        },
+        "check_threshold": 0.5
+      }
+    },
+    {
+      "take": "flf",
+      "frame": 37,
+      "image": "/home/hakon/RealAI/Reelwright/studio_data/locations/_shots/demo/e3/S020/proof_compare_retarget/wan_flf/composite/0037.png",
+      "answers": [
+        1.0,
+        1.0,
+        0.9,
+        1.0
+      ],
+      "checker": "ollama:qwen3.6:27b",
+      "checker_label": "Ollama \u00b7 qwen3.6:27b (this PC)",
+      "checker_fallback": false,
+      "score": {
+        "passed": true,
+        "review": false,
+        "score": 1.0,
+        "failed": [],
+        "uncertain": [],
+        "soft_failed": [],
+        "check_confidence": {
+          "Is exactly one real woman visible?": 1.0,
+          "Is her visible torso clothed in an olive green tank top?": 1.0,
+          "Is she looking towards a conversation partner off the LEFT edge rather than into the camera?": 0.9,
+          "Are her arms relaxed down, without holding a phone or other handheld object?": 1.0
+        },
+        "check_threshold": 0.5
+      }
+    },
+    {
+      "take": "flf",
+      "frame": 49,
+      "image": "/home/hakon/RealAI/Reelwright/studio_data/locations/_shots/demo/e3/S020/proof_compare_retarget/wan_flf/composite/0049.png",
+      "answers": [
+        1.0,
+        1.0,
+        1.0,
+        1.0
+      ],
+      "checker": "ollama:qwen3.6:27b",
+      "checker_label": "Ollama \u00b7 qwen3.6:27b (this PC)",
+      "checker_fallback": false,
+      "score": {
+        "passed": true,
+        "review": false,
+        "score": 1.0,
+        "failed": [],
+        "uncertain": [],
+        "soft_failed": [],
+        "check_confidence": {
+          "Is exactly one real woman visible?": 1.0,
+          "Is her visible torso clothed in an olive green tank top?": 1.0,
+          "Is she looking towards a conversation partner off the LEFT edge rather than into the camera?": 1.0,
+          "Are her arms relaxed down, without holding a phone or other handheld object?": 1.0
+        },
+        "check_threshold": 0.5
+      }
+    },
+    {
+      "take": "clean_depth",
+      "frame": 1,
+      "image": "/home/hakon/RealAI/Reelwright/studio_data/locations/_shots/demo/e3/S020/proof_compare_retarget/wan_fun_control/composite/0001.png",
+      "answers": [
+        1.0,
+        1.0,
+        1.0,
+        1.0
+      ],
+      "checker": "ollama:qwen3.6:27b",
+      "checker_label": "Ollama \u00b7 qwen3.6:27b (this PC)",
+      "checker_fallback": false,
+      "score": {
+        "passed": true,
+        "review": false,
+        "score": 1.0,
+        "failed": [],
+        "uncertain": [],
+        "soft_failed": [],
+        "check_confidence": {
+          "Is exactly one real woman visible?": 1.0,
+          "Is her visible torso clothed in an olive green tank top?": 1.0,
+          "Is she looking towards a conversation partner off the LEFT edge rather than into the camera?": 1.0,
+          "Are her arms relaxed down, without holding a phone or other handheld object?": 1.0
+        },
+        "check_threshold": 0.5
+      }
+    },
+    {
+      "take": "clean_depth",
+      "frame": 13,
+      "image": "/home/hakon/RealAI/Reelwright/studio_data/locations/_shots/demo/e3/S020/proof_compare_retarget/wan_fun_control/composite/0013.png",
+      "answers": [
+        1.0,
+        1.0,
+        1.0,
+        1.0
+      ],
+      "checker": "ollama:qwen3.6:27b",
+      "checker_label": "Ollama \u00b7 qwen3.6:27b (this PC)",
+      "checker_fallback": false,
+      "score": {
+        "passed": true,
+        "review": false,
+        "score": 1.0,
+        "failed": [],
+        "uncertain": [],
+        "soft_failed": [],
+        "check_confidence": {
+          "Is exactly one real woman visible?": 1.0,
+          "Is her visible torso clothed in an olive green tank top?": 1.0,
+          "Is she looking towards a conversation partner off the LEFT edge rather than into the camera?": 1.0,
+          "Are her arms relaxed down, without holding a phone or other handheld object?": 1.0
+        },
+        "check_threshold": 0.5
+      }
+    },
+    {
+      "take": "clean_depth",
+      "frame": 25,
+      "image": "/home/hakon/RealAI/Reelwright/studio_data/locations/_shots/demo/e3/S020/proof_compare_retarget/wan_fun_control/composite/0025.png",
+      "answers": [
+        1.0,
+        1.0,
+        1.0,
+        1.0
+      ],
+      "checker": "ollama:qwen3.6:27b",
+      "checker_label": "Ollama \u00b7 qwen3.6:27b (this PC)",
+      "checker_fallback": false,
+      "score": {
+        "passed": true,
+        "review": false,
+        "score": 1.0,
+        "failed": [],
+        "uncertain": [],
+        "soft_failed": [],
+        "check_confidence": {
+          "Is exactly one real woman visible?": 1.0,
+          "Is her visible torso clothed in an olive green tank top?": 1.0,
+          "Is she looking towards a conversation partner off the LEFT edge rather than into the camera?": 1.0,
+          "Are her arms relaxed down, without holding a phone or other handheld object?": 1.0
+        },
+        "check_threshold": 0.5
+      }
+    },
+    {
+      "take": "clean_depth",
+      "frame": 37,
+      "image": "/home/hakon/RealAI/Reelwright/studio_data/locations/_shots/demo/e3/S020/proof_compare_retarget/wan_fun_control/composite/0037.png",
+      "answers": [
+        1.0,
+        1.0,
+        1.0,
+        1.0
+      ],
+      "checker": "ollama:qwen3.6:27b",
+      "checker_label": "Ollama \u00b7 qwen3.6:27b (this PC)",
+      "checker_fallback": false,
+      "score": {
+        "passed": true,
+        "review": false,
+        "score": 1.0,
+        "failed": [],
+        "uncertain": [],
+        "soft_failed": [],
+        "check_confidence": {
+          "Is exactly one real woman visible?": 1.0,
+          "Is her visible torso clothed in an olive green tank top?": 1.0,
+          "Is she looking towards a conversation partner off the LEFT edge rather than into the camera?": 1.0,
+          "Are her arms relaxed down, without holding a phone or other handheld object?": 1.0
+        },
+        "check_threshold": 0.5
+      }
+    },
+    {
+      "take": "clean_depth",
+      "frame": 49,
+      "image": "/home/hakon/RealAI/Reelwright/studio_data/locations/_shots/demo/e3/S020/proof_compare_retarget/wan_fun_control/composite/0049.png",
+      "answers": [
+        1.0,
+        1.0,
+        1.0,
+        1.0
+      ],
+      "checker": "ollama:qwen3.6:27b",
+      "checker_label": "Ollama \u00b7 qwen3.6:27b (this PC)",
+      "checker_fallback": false,
+      "score": {
+        "passed": true,
+        "review": false,
+        "score": 1.0,
+        "failed": [],
+        "uncertain": [],
+        "soft_failed": [],
+        "check_confidence": {
+          "Is exactly one real woman visible?": 1.0,
+          "Is her visible torso clothed in an olive green tank top?": 1.0,
+          "Is she looking towards a conversation partner off the LEFT edge rather than into the camera?": 1.0,
+          "Are her arms relaxed down, without holding a phone or other handheld object?": 1.0
+        },
+        "check_threshold": 0.5
+      }
+    },
+    {
+      "take": "standin_depth",
+      "frame": 1,
+      "image": "/home/hakon/RealAI/Reelwright/studio_data/locations/_shots/demo/e3/S020/proof_compare_standins/wan_fun_control/composite/0001.png",
+      "answers": [
+        1.0,
+        1.0,
+        0.0,
+        1.0
+      ],
+      "checker": "ollama:qwen3.6:27b",
+      "checker_label": "Ollama \u00b7 qwen3.6:27b (this PC)",
+      "checker_fallback": false,
+      "score": {
+        "passed": false,
+        "review": false,
+        "score": 0.75,
+        "failed": [
+          "Is she looking towards a conversation partner off the LEFT edge rather than into the camera?"
+        ],
+        "uncertain": [],
+        "soft_failed": [],
+        "check_confidence": {
+          "Is exactly one real woman visible?": 1.0,
+          "Is her visible torso clothed in an olive green tank top?": 1.0,
+          "Is she looking towards a conversation partner off the LEFT edge rather than into the camera?": 0.0,
+          "Are her arms relaxed down, without holding a phone or other handheld object?": 1.0
+        },
+        "check_threshold": 0.5
+      }
+    },
+    {
+      "take": "standin_depth",
+      "frame": 13,
+      "image": "/home/hakon/RealAI/Reelwright/studio_data/locations/_shots/demo/e3/S020/proof_compare_standins/wan_fun_control/composite/0013.png",
+      "answers": [
+        1.0,
+        1.0,
+        0.0,
+        1.0
+      ],
+      "checker": "ollama:qwen3.6:27b",
+      "checker_label": "Ollama \u00b7 qwen3.6:27b (this PC)",
+      "checker_fallback": false,
+      "score": {
+        "passed": false,
+        "review": false,
+        "score": 0.75,
+        "failed": [
+          "Is she looking towards a conversation partner off the LEFT edge rather than into the camera?"
+        ],
+        "uncertain": [],
+        "soft_failed": [],
+        "check_confidence": {
+          "Is exactly one real woman visible?": 1.0,
+          "Is her visible torso clothed in an olive green tank top?": 1.0,
+          "Is she looking towards a conversation partner off the LEFT edge rather than into the camera?": 0.0,
+          "Are her arms relaxed down, without holding a phone or other handheld object?": 1.0
+        },
+        "check_threshold": 0.5
+      }
+    },
+    {
+      "take": "standin_depth",
+      "frame": 25,
+      "image": "/home/hakon/RealAI/Reelwright/studio_data/locations/_shots/demo/e3/S020/proof_compare_standins/wan_fun_control/composite/0025.png",
+      "answers": [
+        1.0,
+        1.0,
+        0.0,
+        1.0
+      ],
+      "checker": "ollama:qwen3.6:27b",
+      "checker_label": "Ollama \u00b7 qwen3.6:27b (this PC)",
+      "checker_fallback": false,
+      "score": {
+        "passed": false,
+        "review": false,
+        "score": 0.75,
+        "failed": [
+          "Is she looking towards a conversation partner off the LEFT edge rather than into the camera?"
+        ],
+        "uncertain": [],
+        "soft_failed": [],
+        "check_confidence": {
+          "Is exactly one real woman visible?": 1.0,
+          "Is her visible torso clothed in an olive green tank top?": 1.0,
+          "Is she looking towards a conversation partner off the LEFT edge rather than into the camera?": 0.0,
+          "Are her arms relaxed down, without holding a phone or other handheld object?": 1.0
+        },
+        "check_threshold": 0.5
+      }
+    },
+    {
+      "take": "standin_depth",
+      "frame": 37,
+      "image": "/home/hakon/RealAI/Reelwright/studio_data/locations/_shots/demo/e3/S020/proof_compare_standins/wan_fun_control/composite/0037.png",
+      "answers": [
+        1.0,
+        1.0,
+        1.0,
+        1.0
+      ],
+      "checker": "ollama:qwen3.6:27b",
+      "checker_label": "Ollama \u00b7 qwen3.6:27b (this PC)",
+      "checker_fallback": false,
+      "score": {
+        "passed": true,
+        "review": false,
+        "score": 1.0,
+        "failed": [],
+        "uncertain": [],
+        "soft_failed": [],
+        "check_confidence": {
+          "Is exactly one real woman visible?": 1.0,
+          "Is her visible torso clothed in an olive green tank top?": 1.0,
+          "Is she looking towards a conversation partner off the LEFT edge rather than into the camera?": 1.0,
+          "Are her arms relaxed down, without holding a phone or other handheld object?": 1.0
+        },
+        "check_threshold": 0.5
+      }
+    },
+    {
+      "take": "standin_depth",
+      "frame": 49,
+      "image": "/home/hakon/RealAI/Reelwright/studio_data/locations/_shots/demo/e3/S020/proof_compare_standins/wan_fun_control/composite/0049.png",
+      "answers": [
+        1.0,
+        1.0,
+        0.9,
+        1.0
+      ],
+      "checker": "ollama:qwen3.6:27b",
+      "checker_label": "Ollama \u00b7 qwen3.6:27b (this PC)",
+      "checker_fallback": false,
+      "score": {
+        "passed": true,
+        "review": false,
+        "score": 1.0,
+        "failed": [],
+        "uncertain": [],
+        "soft_failed": [],
+        "check_confidence": {
+          "Is exactly one real woman visible?": 1.0,
+          "Is her visible torso clothed in an olive green tank top?": 1.0,
+          "Is she looking towards a conversation partner off the LEFT edge rather than into the camera?": 0.9,
+          "Are her arms relaxed down, without holding a phone or other handheld object?": 1.0
+        },
+        "check_threshold": 0.5
+      }
+    }
+  ],
+  "app_gate_passed": false,
+  "method": "Existing local vision checker on five actual composite frames per take; not a claim of full video playback",
+  "remaining": "Compare to direct sampled visual review; wider two-person dialogue/contact proof and temporal review still required"
+}

@@ -32,14 +32,14 @@ def _run(cmd):
     return p.stdout
 
 
-def render_size(s, portrait: bool) -> tuple[int, int]:
+def render_size(s, portrait: bool, ratio: float = 16 / 9) -> tuple[int, int]:
     """(width, height) of the LTX render, multiples of 64, about ltx_lipsync.pixels; square for portrait films."""
     pixels = float(s["ltx_lipsync"].get("pixels", 983040))
     if portrait:
         side = max(512, round(math.sqrt(pixels) / 64) * 64)
         return side, side
-    w = round(math.sqrt(pixels * 16 / 9) / 64) * 64
-    h = round(math.sqrt(pixels * 9 / 16) / 64) * 64
+    w = round(math.sqrt(pixels * ratio) / 64) * 64
+    h = round(math.sqrt(pixels / ratio) / 64) * 64
     return w, h
 
 
@@ -111,7 +111,7 @@ def crop_portrait(s, src: str, dst: str, out_size: tuple[int, int]) -> str:
 
 
 def render_clip(s, prompt: str, first: str, last: str | None, seconds: float, seed: int, dest: str,
-                out_size: tuple[int, int], voice: str | None = None) -> str:
+                out_size: tuple[int, int], voice: str | None = None, job=None) -> str:
     """One beat clip with LTX-2.3: `voice` drives the speaking mouth (else silence). Returns the mp4 (with sound)."""
     c = Comfy(s["comfy_host"])
     seconds = max(1.0, min(MAX_SECONDS, float(seconds)))
@@ -124,9 +124,13 @@ def render_clip(s, prompt: str, first: str, last: str | None, seconds: float, se
     sound = os.path.join(work, f"{stem}.wav")
     fit_audio(s, voice, seconds, sound) if voice else silence(s, seconds, sound)
     wf = workflow(s, c.upload(a, f"film_{stem}_a.png"), c.upload(sound, f"film_{stem}.wav"), prompt, seconds, seed,
-                  f"film/{stem}", render_size(s, portrait),
+                  f"film/{stem}", render_size(s, portrait, out_size[0] / out_size[1]),
                   end_name=c.upload(b, f"film_{stem}_b.png") if b else None)
-    res = c.run(wf)
+    if job is not None:
+        from .locations3d import run_comfy
+        res = run_comfy(job, c, wf)
+    else:
+        res = c.run(wf)
     raw = os.path.join(work, f"{stem}_raw.mp4")
     c.download(res["videos"][0], raw)
     return crop_portrait(s, raw, dest, out_size) if portrait else _copy(raw, dest)

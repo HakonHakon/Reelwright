@@ -1,0 +1,757 @@
+{
+  "kind": "production_camera_look_integration",
+  "reviewer": "Codex under full execution authorization",
+  "reviewed_at": "2026-12-09T07:36:27.229125+00:00",
+  "shot_folder": "/home/hakon/RealAI/Reelwright/studio_data/locations/_shots/3d_location_integration_demo/approved_room_surface_look/SC1/B1/bfcdb6443dd1e3f9-7a12f0be",
+  "manifest_sha256": "b5ffca9d9fec7d6d188200a154e4851982107c6379a68b084ca3906a3a394b39",
+  "look_key": "6871115861bcae8490da",
+  "look_approval_sha256": "c9a86ae7f569888446b09f9da41460c357703b2b95e0a15c1756862948cd46c9",
+  "native_frames": 49,
+  "fps": 16,
+  "checks": {
+    "manifest": true,
+    "frozen_look_unchanged": true,
+    "all_structural_frames": true,
+    "sampled_visual_motion": true
+  },
+  "visual_review": "Viewed actual production frames1/13/25/37/49 together: empty room, stable window/door/clock/floor layout, no visible projection seams.",
+  "limits": "Strictly bound to approved camera/light/image/range. Original materials remain on disoccluded surfaces. This does not complete the full app/goal audit.",
+  "frames": [
+    {
+      "frame": 1,
+      "sha256": "c8e8b53247aae6bd5bff222f485f26764c73148a17d876a9b5ee91bd3f34cff8",
+      "passed": true,
+      "status": "measured",
+      "pixels": 6611,
+      "coverage_within_4px": 0.9801845409166541,
+      "mean_distance_px": 1.259953498840332,
+      "p95_distance_px": 4.0,
+      "thresholds": {
+        "minimum_coverage": 0.75,
+        "maximum_p95_diagonal_fraction": 0.03
+      },
+      "method": "Metric-depth discontinuities and floor boundaries against candidate Canny; source wood grain is excluded."
+    },
+    {
+      "frame": 2,
+      "sha256": "4bd33e70abb0e6cc76a9fad7fd141a497ff43a19674f29d6fcdde2802f9a0ffc",
+      "passed": true,
+      "status": "measured",
+      "pixels": 6615,
+      "coverage_within_4px": 0.9792894935752079,
+      "mean_distance_px": 1.2751524448394775,
+      "p95_distance_px": 4.0,
+      "thresholds": {
+        "minimum_coverage": 0.75,
+        "maximum_p95_diagonal_fraction": 0.03
+      },
+      "method": "Metric-depth discontinuities and floor boundaries against candidate Canny; source wood grain is excluded."
+    },
+    {
+      "frame": 3,
+      "sha256": "891f14300657fd2c3bb5aa52492ca8cc0fa51b2bdfa145feb34bbcdb83f56ecb",
+      "passed": true,
+      "status": "measured",
+      "pixels": 6612,
+      "coverage_within_4px": 0.9835148215366001,
+      "mean_distance_px": 1.2469418048858643,
+      "p95_distance_px": 4.0,
+      "thresholds": {
+        "minimum_coverage": 0.75,
+        "maximum_p95_diagonal_fraction": 0.03
+      },
+      "method": "Metric-depth discontinuities and floor boundaries against candidate Canny; source wood grain is excluded."
+    },
+    {
+      "frame": 4,
+      "sha256": "0c450b2e6242a3e3cb3865ea09e9a90ee54d287da5d3f8fcb9087aa394d6b9b3",
+      "passed": true,
+      "status": "measured",
+      "pixels": 6603,
+      "coverage_within_4px": 0.9819778888384068,
+      "mean_distance_px": 1.2496042251586914,
+      "p95_distance_px": 4.0,
+      "thresholds": {
+        "minimum_coverage": 0.75,
+        "maximum_p95_diagonal_fraction": 0.03
+      },
+      "method": "Metric-depth discontinuities and floor boundaries against candidate Canny; source wood grain is excluded."
+    },
+    {
+      "frame": 5,
+      "sha256": "0d6ebf3868ec041303f3467b618973a303f93c2002751d87dfe82aaea95f9970",
+      "passed": true,
+      "status": "measured",
+      "pixels": 6590,
+      "coverage_within_4px": 0.9857359635811836,
+      "mean_distance_px": 1.2429673671722412,
+      "p95_distance_px": 3.0,
+      "thresholds": {
+        "minimum_coverage": 0.75,
+        "maximum_p95_diagonal_fraction": 0.03
+      },
+      "method": "Metric-depth discontinuities and floor boundaries against candidate Canny; source wood grain is excluded."
+    },
+    {
+      "frame": 6,
+      "sha256": "8c874f94a4a51aea391ed051a2f409660c9a5cfb941edf6c1d67a3d4ab30095b",
+      "passed": true,
+      "status": "measured",
+      "pixels": 6616,
+      "coverage_within_4px": 0.9800483675937122,
+      "mean_distance_px": 1.276761770248413,
+      "p95_distance_px": 4.0,
+      "thresholds": {
+        "minimum_coverage": 0.75,
+        "maximum_p95_diagonal_fraction": 0.03
+      },
+      "method": "Metric-depth discontinuities and floor boundaries against candidate Canny; source wood grain is excluded."
+    },
+    {
+      "frame": 7,
+      "sha256": "f20ea591a2b41381e2a0a7778f60c2cd1ca14b1ce4a4de4e294ecada8d9e6663",
+      "passed": true,
+      "status": "measured",
+      "pixels": 6596,
+      "coverage_within_4px": 0.9802910855063675,
+      "mean_distance_px": 1.248619794845581,
+      "p95_distance_px": 4.0,
+      "thresholds": {
+        "minimum_coverage": 0.75,
+        "maximum_p95_diagonal_fraction": 0.03
+      },
+      "method": "Metric-depth discontinuities and floor boundaries against candidate Canny; source wood grain is excluded."
+    },
+    {
+      "frame": 8,
+      "sha256": "275834ce93a4049dfc7aa97dca27c261dbee38365f8dfb62397c7e8dc43ffa3b",
+      "passed": true,
+      "status": "measured",
+      "pixels": 6593,
+      "coverage_within_4px": 0.9810404974973457,
+      "mean_distance_px": 1.2541993856430054,
+      "p95_distance_px": 4.0,
+      "thresholds": {
+        "minimum_coverage": 0.75,
+        "maximum_p95_diagonal_fraction": 0.03
+      },
+      "method": "Metric-depth discontinuities and floor boundaries against candidate Canny; source wood grain is excluded."
+    },
+    {
+      "frame": 9,
+      "sha256": "d8d95bc071bc5c1e4af787e2845e8eea93566387b4794ecbd33ec92927146f88",
+      "passed": true,
+      "status": "measured",
+      "pixels": 6570,
+      "coverage_within_4px": 0.976103500761035,
+      "mean_distance_px": 1.2688168287277222,
+      "p95_distance_px": 4.0,
+      "thresholds": {
+        "minimum_coverage": 0.75,
+        "maximum_p95_diagonal_fraction": 0.03
+      },
+      "method": "Metric-depth discontinuities and floor boundaries against candidate Canny; source wood grain is excluded."
+    },
+    {
+      "frame": 10,
+      "sha256": "0e64b7a4736e0a56a09616c27a6b68083ad3ae541f6902109185b7ee031ec6b3",
+      "passed": true,
+      "status": "measured",
+      "pixels": 6562,
+      "coverage_within_4px": 0.9794270039622066,
+      "mean_distance_px": 1.2385923862457275,
+      "p95_distance_px": 4.0,
+      "thresholds": {
+        "minimum_coverage": 0.75,
+        "maximum_p95_diagonal_fraction": 0.03
+      },
+      "method": "Metric-depth discontinuities and floor boundaries against candidate Canny; source wood grain is excluded."
+    },
+    {
+      "frame": 11,
+      "sha256": "24c51b4e5a0b2e941414469a385d2d60e91a812447caba24295156a62603da24",
+      "passed": true,
+      "status": "measured",
+      "pixels": 6554,
+      "coverage_within_4px": 0.9728410131217577,
+      "mean_distance_px": 1.3091256618499756,
+      "p95_distance_px": 4.0,
+      "thresholds": {
+        "minimum_coverage": 0.75,
+        "maximum_p95_diagonal_fraction": 0.03
+      },
+      "method": "Metric-depth discontinuities and floor boundaries against candidate Canny; source wood grain is excluded."
+    },
+    {
+      "frame": 12,
+      "sha256": "ae38589bce9c94b4b40544017d46ca4a8f589a34573f7ac8b0eaa0d9c6110955",
+      "passed": true,
+      "status": "measured",
+      "pixels": 6518,
+      "coverage_within_4px": 0.9808223381405339,
+      "mean_distance_px": 1.2705022096633911,
+      "p95_distance_px": 3.59689998626709,
+      "thresholds": {
+        "minimum_coverage": 0.75,
+        "maximum_p95_diagonal_fraction": 0.03
+      },
+      "method": "Metric-depth discontinuities and floor boundaries against candidate Canny; source wood grain is excluded."
+    },
+    {
+      "frame": 13,
+      "sha256": "4ddb3ab001384e73d080c11d2be95ff6631d8b254b27273b04e16bf8a76a529f",
+      "passed": true,
+      "status": "measured",
+      "pixels": 6516,
+      "coverage_within_4px": 0.9783609576427256,
+      "mean_distance_px": 1.2399593591690063,
+      "p95_distance_px": 3.59689998626709,
+      "thresholds": {
+        "minimum_coverage": 0.75,
+        "maximum_p95_diagonal_fraction": 0.03
+      },
+      "method": "Metric-depth discontinuities and floor boundaries against candidate Canny; source wood grain is excluded."
+    },
+    {
+      "frame": 14,
+      "sha256": "82111f23bdea4ce61191e6dbca1cb9894cc56fbb6810bbcc38ef77f80174e7f1",
+      "passed": true,
+      "status": "measured",
+      "pixels": 6509,
+      "coverage_within_4px": 0.9721923490551544,
+      "mean_distance_px": 1.2430514097213745,
+      "p95_distance_px": 4.0,
+      "thresholds": {
+        "minimum_coverage": 0.75,
+        "maximum_p95_diagonal_fraction": 0.03
+      },
+      "method": "Metric-depth discontinuities and floor boundaries against candidate Canny; source wood grain is excluded."
+    },
+    {
+      "frame": 15,
+      "sha256": "983665a8a96fecf881f692896b1d6744077413d19ea75fe2b80661587325d9db",
+      "passed": true,
+      "status": "measured",
+      "pixels": 6486,
+      "coverage_within_4px": 0.9742522355843355,
+      "mean_distance_px": 1.2439796924591064,
+      "p95_distance_px": 4.0,
+      "thresholds": {
+        "minimum_coverage": 0.75,
+        "maximum_p95_diagonal_fraction": 0.03
+      },
+      "method": "Metric-depth discontinuities and floor boundaries against candidate Canny; source wood grain is excluded."
+    },
+    {
+      "frame": 16,
+      "sha256": "c75099a3f5c72a233459dc03750b32c0a738c8ffa2ceddb6d4b03cad1026fdc5",
+      "passed": true,
+      "status": "measured",
+      "pixels": 6455,
+      "coverage_within_4px": 0.9645236250968242,
+      "mean_distance_px": 1.3507816791534424,
+      "p95_distance_px": 4.0,
+      "thresholds": {
+        "minimum_coverage": 0.75,
+        "maximum_p95_diagonal_fraction": 0.03
+      },
+      "method": "Metric-depth discontinuities and floor boundaries against candidate Canny; source wood grain is excluded."
+    },
+    {
+      "frame": 17,
+      "sha256": "8fbd49e9438462dfa68e893e2b0300b14660e67eed0fa65b8bc787824ce70a24",
+      "passed": true,
+      "status": "measured",
+      "pixels": 6431,
+      "coverage_within_4px": 0.9661016949152542,
+      "mean_distance_px": 1.3362520933151245,
+      "p95_distance_px": 4.0,
+      "thresholds": {
+        "minimum_coverage": 0.75,
+        "maximum_p95_diagonal_fraction": 0.03
+      },
+      "method": "Metric-depth discontinuities and floor boundaries against candidate Canny; source wood grain is excluded."
+    },
+    {
+      "frame": 18,
+      "sha256": "88e198d50b43a77be5b1190a41984f7bcd563ef2c7a02aa0b26ea55aa9b5abfe",
+      "passed": true,
+      "status": "measured",
+      "pixels": 6425,
+      "coverage_within_4px": 0.9746303501945526,
+      "mean_distance_px": 1.169992208480835,
+      "p95_distance_px": 3.0,
+      "thresholds": {
+        "minimum_coverage": 0.75,
+        "maximum_p95_diagonal_fraction": 0.03
+      },
+      "method": "Metric-depth discontinuities and floor boundaries against candidate Canny; source wood grain is excluded."
+    },
+    {
+      "frame": 19,
+      "sha256": "42a8d6f8c0195f750ef8e14c49d36357509e017d76645b409f3d4d83d683ff94",
+      "passed": true,
+      "status": "measured",
+      "pixels": 6420,
+      "coverage_within_4px": 0.9735202492211839,
+      "mean_distance_px": 1.230991244316101,
+      "p95_distance_px": 3.6170549392700195,
+      "thresholds": {
+        "minimum_coverage": 0.75,
+        "maximum_p95_diagonal_fraction": 0.03
+      },
+      "method": "Metric-depth discontinuities and floor boundaries against candidate Canny; source wood grain is excluded."
+    },
+    {
+      "frame": 20,
+      "sha256": "7d33e800ef890548366feacfe9bf2f20165fcaaeeb773e8921ece595944234c7",
+      "passed": true,
+      "status": "measured",
+      "pixels": 6425,
+      "coverage_within_4px": 0.9758754863813229,
+      "mean_distance_px": 1.1670008897781372,
+      "p95_distance_px": 3.0,
+      "thresholds": {
+        "minimum_coverage": 0.75,
+        "maximum_p95_diagonal_fraction": 0.03
+      },
+      "method": "Metric-depth discontinuities and floor boundaries against candidate Canny; source wood grain is excluded."
+    },
+    {
+      "frame": 21,
+      "sha256": "6c8ccdddbbc80156db3e441cb4fef26cd7473bb61ed14fe50fea9b9fef6a7f4d",
+      "passed": true,
+      "status": "measured",
+      "pixels": 6400,
+      "coverage_within_4px": 0.983125,
+      "mean_distance_px": 1.1517645120620728,
+      "p95_distance_px": 3.0,
+      "thresholds": {
+        "minimum_coverage": 0.75,
+        "maximum_p95_diagonal_fraction": 0.03
+      },
+      "method": "Metric-depth discontinuities and floor boundaries against candidate Canny; source wood grain is excluded."
+    },
+    {
+      "frame": 22,
+      "sha256": "25eea271566701fecc1ba3fbf2edc038c9f9222f90d0ea2fa519abe1e49d6f04",
+      "passed": true,
+      "status": "measured",
+      "pixels": 6393,
+      "coverage_within_4px": 0.9770061004223369,
+      "mean_distance_px": 1.2142329216003418,
+      "p95_distance_px": 3.0,
+      "thresholds": {
+        "minimum_coverage": 0.75,
+        "maximum_p95_diagonal_fraction": 0.03
+      },
+      "method": "Metric-depth discontinuities and floor boundaries against candidate Canny; source wood grain is excluded."
+    },
+    {
+      "frame": 23,
+      "sha256": "4fa424360100f01ac446c9d64fdccd2bfa5c177477c596b7374bd390795198a2",
+      "passed": true,
+      "status": "measured",
+      "pixels": 6416,
+      "coverage_within_4px": 0.9881546134663342,
+      "mean_distance_px": 1.1655099391937256,
+      "p95_distance_px": 3.0,
+      "thresholds": {
+        "minimum_coverage": 0.75,
+        "maximum_p95_diagonal_fraction": 0.03
+      },
+      "method": "Metric-depth discontinuities and floor boundaries against candidate Canny; source wood grain is excluded."
+    },
+    {
+      "frame": 24,
+      "sha256": "92ed453c29b4060f7b6203abe353dfe63e3bcec69b907b70eaaee1f5e5bf519b",
+      "passed": true,
+      "status": "measured",
+      "pixels": 6402,
+      "coverage_within_4px": 0.98562949078413,
+      "mean_distance_px": 1.2108919620513916,
+      "p95_distance_px": 3.0,
+      "thresholds": {
+        "minimum_coverage": 0.75,
+        "maximum_p95_diagonal_fraction": 0.03
+      },
+      "method": "Metric-depth discontinuities and floor boundaries against candidate Canny; source wood grain is excluded."
+    },
+    {
+      "frame": 25,
+      "sha256": "5f80d3b1c63ddc7ec5a737b3e44d104151735bb7b5769cdbea4ab62daa3daad4",
+      "passed": true,
+      "status": "measured",
+      "pixels": 6369,
+      "coverage_within_4px": 0.983356884911289,
+      "mean_distance_px": 1.232480525970459,
+      "p95_distance_px": 3.0,
+      "thresholds": {
+        "minimum_coverage": 0.75,
+        "maximum_p95_diagonal_fraction": 0.03
+      },
+      "method": "Metric-depth discontinuities and floor boundaries against candidate Canny; source wood grain is excluded."
+    },
+    {
+      "frame": 26,
+      "sha256": "9a0385a26e21b3aae6ba0dd5c3ca785671014e5c13b2710bc37e67d6132b1330",
+      "passed": true,
+      "status": "measured",
+      "pixels": 6420,
+      "coverage_within_4px": 0.9791277258566978,
+      "mean_distance_px": 1.2493895292282104,
+      "p95_distance_px": 3.59689998626709,
+      "thresholds": {
+        "minimum_coverage": 0.75,
+        "maximum_p95_diagonal_fraction": 0.03
+      },
+      "method": "Metric-depth discontinuities and floor boundaries against candidate Canny; source wood grain is excluded."
+    },
+    {
+      "frame": 27,
+      "sha256": "66d2e5b58e0fd7882d810865a9409655ad0f92b48afe451bb999f1771b929c83",
+      "passed": true,
+      "status": "measured",
+      "pixels": 6381,
+      "coverage_within_4px": 0.973985268766651,
+      "mean_distance_px": 1.2698439359664917,
+      "p95_distance_px": 4.0,
+      "thresholds": {
+        "minimum_coverage": 0.75,
+        "maximum_p95_diagonal_fraction": 0.03
+      },
+      "method": "Metric-depth discontinuities and floor boundaries against candidate Canny; source wood grain is excluded."
+    },
+    {
+      "frame": 28,
+      "sha256": "177fd5dc0c72c6efb1e0f1ed11b20602101239282e49d2c930d126f7227ee386",
+      "passed": true,
+      "status": "measured",
+      "pixels": 6372,
+      "coverage_within_4px": 0.9813245448838669,
+      "mean_distance_px": 1.2118490934371948,
+      "p95_distance_px": 3.0,
+      "thresholds": {
+        "minimum_coverage": 0.75,
+        "maximum_p95_diagonal_fraction": 0.03
+      },
+      "method": "Metric-depth discontinuities and floor boundaries against candidate Canny; source wood grain is excluded."
+    },
+    {
+      "frame": 29,
+      "sha256": "e4e1e64e153b6bcf2ddf4761d0a24a9df3bd2718ca02a50fefe637fd5b6f6a2a",
+      "passed": true,
+      "status": "measured",
+      "pixels": 6386,
+      "coverage_within_4px": 0.9812088944566238,
+      "mean_distance_px": 1.2465009689331055,
+      "p95_distance_px": 3.196899890899658,
+      "thresholds": {
+        "minimum_coverage": 0.75,
+        "maximum_p95_diagonal_fraction": 0.03
+      },
+      "method": "Metric-depth discontinuities and floor boundaries against candidate Canny; source wood grain is excluded."
+    },
+    {
+      "frame": 30,
+      "sha256": "027ecec34f4ce046bf3d612f67f248b11990545292d2c95f4a09aea4b0352a0e",
+      "passed": true,
+      "status": "measured",
+      "pixels": 6384,
+      "coverage_within_4px": 0.9738408521303258,
+      "mean_distance_px": 1.272861361503601,
+      "p95_distance_px": 4.0,
+      "thresholds": {
+        "minimum_coverage": 0.75,
+        "maximum_p95_diagonal_fraction": 0.03
+      },
+      "method": "Metric-depth discontinuities and floor boundaries against candidate Canny; source wood grain is excluded."
+    },
+    {
+      "frame": 31,
+      "sha256": "e551e6f5eecafaa3fbbd6c7dda255241752a5245ff58a07f2a9fcb9f26c580c2",
+      "passed": true,
+      "status": "measured",
+      "pixels": 6364,
+      "coverage_within_4px": 0.9769013199245757,
+      "mean_distance_px": 1.2849736213684082,
+      "p95_distance_px": 4.0,
+      "thresholds": {
+        "minimum_coverage": 0.75,
+        "maximum_p95_diagonal_fraction": 0.03
+      },
+      "method": "Metric-depth discontinuities and floor boundaries against candidate Canny; source wood grain is excluded."
+    },
+    {
+      "frame": 32,
+      "sha256": "ed72e26b4eee74ca1d30ed27379a6de1795e52d3451ceacb9f41422fb4704ced",
+      "passed": true,
+      "status": "measured",
+      "pixels": 6382,
+      "coverage_within_4px": 0.9674083359448449,
+      "mean_distance_px": 1.3361690044403076,
+      "p95_distance_px": 4.0,
+      "thresholds": {
+        "minimum_coverage": 0.75,
+        "maximum_p95_diagonal_fraction": 0.03
+      },
+      "method": "Metric-depth discontinuities and floor boundaries against candidate Canny; source wood grain is excluded."
+    },
+    {
+      "frame": 33,
+      "sha256": "990abb32b3b0297ba29a4a3aff0022a0106c49722f458470f09241affaeb0387",
+      "passed": true,
+      "status": "measured",
+      "pixels": 6366,
+      "coverage_within_4px": 0.9717247879359096,
+      "mean_distance_px": 1.291780948638916,
+      "p95_distance_px": 4.0,
+      "thresholds": {
+        "minimum_coverage": 0.75,
+        "maximum_p95_diagonal_fraction": 0.03
+      },
+      "method": "Metric-depth discontinuities and floor boundaries against candidate Canny; source wood grain is excluded."
+    },
+    {
+      "frame": 34,
+      "sha256": "23ce1c6d3d9ca40ba0808c4654c8565d7d3c4b13d62906e1e1c9d6f4fffa7e25",
+      "passed": true,
+      "status": "measured",
+      "pixels": 6353,
+      "coverage_within_4px": 0.9751298599087046,
+      "mean_distance_px": 1.2612638473510742,
+      "p95_distance_px": 4.0,
+      "thresholds": {
+        "minimum_coverage": 0.75,
+        "maximum_p95_diagonal_fraction": 0.03
+      },
+      "method": "Metric-depth discontinuities and floor boundaries against candidate Canny; source wood grain is excluded."
+    },
+    {
+      "frame": 35,
+      "sha256": "74ed2657923273b3710d8bcac555001c11b641a719f9411cff7315bea84c2ce6",
+      "passed": true,
+      "status": "measured",
+      "pixels": 6381,
+      "coverage_within_4px": 0.9583137439272841,
+      "mean_distance_px": 1.3953863382339478,
+      "p95_distance_px": 4.0,
+      "thresholds": {
+        "minimum_coverage": 0.75,
+        "maximum_p95_diagonal_fraction": 0.03
+      },
+      "method": "Metric-depth discontinuities and floor boundaries against candidate Canny; source wood grain is excluded."
+    },
+    {
+      "frame": 36,
+      "sha256": "d3d31f5c6ada0741a81c137aa8e77a25f233f34e225e652d01ba2ab63eb1bd7c",
+      "passed": true,
+      "status": "measured",
+      "pixels": 6357,
+      "coverage_within_4px": 0.9650778669183577,
+      "mean_distance_px": 1.3341301679611206,
+      "p95_distance_px": 4.0,
+      "thresholds": {
+        "minimum_coverage": 0.75,
+        "maximum_p95_diagonal_fraction": 0.03
+      },
+      "method": "Metric-depth discontinuities and floor boundaries against candidate Canny; source wood grain is excluded."
+    },
+    {
+      "frame": 37,
+      "sha256": "3abcab1931415e32e76178785ffb4cefee399e1b08ce08aef32c82dc760e8df4",
+      "passed": true,
+      "status": "measured",
+      "pixels": 6342,
+      "coverage_within_4px": 0.967518133081047,
+      "mean_distance_px": 1.3135685920715332,
+      "p95_distance_px": 4.0,
+      "thresholds": {
+        "minimum_coverage": 0.75,
+        "maximum_p95_diagonal_fraction": 0.03
+      },
+      "method": "Metric-depth discontinuities and floor boundaries against candidate Canny; source wood grain is excluded."
+    },
+    {
+      "frame": 38,
+      "sha256": "b6d4c6b2d43b6ded824a23da9812c706f019d010ed5a8b52c0c71b1648b51a42",
+      "passed": true,
+      "status": "measured",
+      "pixels": 6358,
+      "coverage_within_4px": 0.9718464926077383,
+      "mean_distance_px": 1.3076924085617065,
+      "p95_distance_px": 4.0,
+      "thresholds": {
+        "minimum_coverage": 0.75,
+        "maximum_p95_diagonal_fraction": 0.03
+      },
+      "method": "Metric-depth discontinuities and floor boundaries against candidate Canny; source wood grain is excluded."
+    },
+    {
+      "frame": 39,
+      "sha256": "f6c6b113515766b5de2415eb75ed86fa23c302b5d65a50b6e9f382dc2d933992",
+      "passed": true,
+      "status": "measured",
+      "pixels": 6358,
+      "coverage_within_4px": 0.9748348537275873,
+      "mean_distance_px": 1.2704029083251953,
+      "p95_distance_px": 3.59689998626709,
+      "thresholds": {
+        "minimum_coverage": 0.75,
+        "maximum_p95_diagonal_fraction": 0.03
+      },
+      "method": "Metric-depth discontinuities and floor boundaries against candidate Canny; source wood grain is excluded."
+    },
+    {
+      "frame": 40,
+      "sha256": "2ff722342c200585f5e8bd7339f1d31bdd6b3fcdade916baa195b3909925232f",
+      "passed": true,
+      "status": "measured",
+      "pixels": 6337,
+      "coverage_within_4px": 0.9734890326652991,
+      "mean_distance_px": 1.2413606643676758,
+      "p95_distance_px": 3.0,
+      "thresholds": {
+        "minimum_coverage": 0.75,
+        "maximum_p95_diagonal_fraction": 0.03
+      },
+      "method": "Metric-depth discontinuities and floor boundaries against candidate Canny; source wood grain is excluded."
+    },
+    {
+      "frame": 41,
+      "sha256": "a367e920982c6ab97f7d055f9e5ce8863e054d68d6b84babef7d3a6ce9311bd9",
+      "passed": true,
+      "status": "measured",
+      "pixels": 6329,
+      "coverage_within_4px": 0.9661873913730448,
+      "mean_distance_px": 1.2929713726043701,
+      "p95_distance_px": 4.0,
+      "thresholds": {
+        "minimum_coverage": 0.75,
+        "maximum_p95_diagonal_fraction": 0.03
+      },
+      "method": "Metric-depth discontinuities and floor boundaries against candidate Canny; source wood grain is excluded."
+    },
+    {
+      "frame": 42,
+      "sha256": "eb6183c98edb99d10761fec725b5eac723868995d1cdbe86aab64c7e0ac6ee54",
+      "passed": true,
+      "status": "measured",
+      "pixels": 6334,
+      "coverage_within_4px": 0.974581622987054,
+      "mean_distance_px": 1.258934736251831,
+      "p95_distance_px": 3.0,
+      "thresholds": {
+        "minimum_coverage": 0.75,
+        "maximum_p95_diagonal_fraction": 0.03
+      },
+      "method": "Metric-depth discontinuities and floor boundaries against candidate Canny; source wood grain is excluded."
+    },
+    {
+      "frame": 43,
+      "sha256": "c6a0671c7c7664b3e88f4c55f648ed0ae6e54c79327a1f7072a630b9e79e99f5",
+      "passed": true,
+      "status": "measured",
+      "pixels": 6337,
+      "coverage_within_4px": 0.9790121508600284,
+      "mean_distance_px": 1.202974557876587,
+      "p95_distance_px": 3.0,
+      "thresholds": {
+        "minimum_coverage": 0.75,
+        "maximum_p95_diagonal_fraction": 0.03
+      },
+      "method": "Metric-depth discontinuities and floor boundaries against candidate Canny; source wood grain is excluded."
+    },
+    {
+      "frame": 44,
+      "sha256": "00b90fe4068de05e44ab9bbe5f5d24a69b51f1a3f96c7af35ebde6787a5b05c1",
+      "passed": true,
+      "status": "measured",
+      "pixels": 6355,
+      "coverage_within_4px": 0.970102281667978,
+      "mean_distance_px": 1.282294511795044,
+      "p95_distance_px": 3.59689998626709,
+      "thresholds": {
+        "minimum_coverage": 0.75,
+        "maximum_p95_diagonal_fraction": 0.03
+      },
+      "method": "Metric-depth discontinuities and floor boundaries against candidate Canny; source wood grain is excluded."
+    },
+    {
+      "frame": 45,
+      "sha256": "75b279342374895337050f8f9c42c25711ec0cadc9ab84f9320b120fbaca9a47",
+      "passed": true,
+      "status": "measured",
+      "pixels": 6354,
+      "coverage_within_4px": 0.9697828139754485,
+      "mean_distance_px": 1.3707513809204102,
+      "p95_distance_px": 4.0,
+      "thresholds": {
+        "minimum_coverage": 0.75,
+        "maximum_p95_diagonal_fraction": 0.03
+      },
+      "method": "Metric-depth discontinuities and floor boundaries against candidate Canny; source wood grain is excluded."
+    },
+    {
+      "frame": 46,
+      "sha256": "ccb63f9d35feea20d364950ba61963a111ff35bfc6d7fc189ea8ceaccc658541",
+      "passed": true,
+      "status": "measured",
+      "pixels": 6359,
+      "coverage_within_4px": 0.9724799496776223,
+      "mean_distance_px": 1.2585554122924805,
+      "p95_distance_px": 3.59689998626709,
+      "thresholds": {
+        "minimum_coverage": 0.75,
+        "maximum_p95_diagonal_fraction": 0.03
+      },
+      "method": "Metric-depth discontinuities and floor boundaries against candidate Canny; source wood grain is excluded."
+    },
+    {
+      "frame": 47,
+      "sha256": "0fe553fa0192c8adf75a51ba96f65d3de36e104a02d69602d8c0c0154cff0348",
+      "passed": true,
+      "status": "measured",
+      "pixels": 6357,
+      "coverage_within_4px": 0.9776624193802108,
+      "mean_distance_px": 1.2530187368392944,
+      "p95_distance_px": 3.0,
+      "thresholds": {
+        "minimum_coverage": 0.75,
+        "maximum_p95_diagonal_fraction": 0.03
+      },
+      "method": "Metric-depth discontinuities and floor boundaries against candidate Canny; source wood grain is excluded."
+    },
+    {
+      "frame": 48,
+      "sha256": "fd38c8d6a6756fd6d77a82ee1dfd969d0e31176d6695c716213ea135254898da",
+      "passed": true,
+      "status": "measured",
+      "pixels": 6355,
+      "coverage_within_4px": 0.9749803304484658,
+      "mean_distance_px": 1.2567437887191772,
+      "p95_distance_px": 3.0,
+      "thresholds": {
+        "minimum_coverage": 0.75,
+        "maximum_p95_diagonal_fraction": 0.03
+      },
+      "method": "Metric-depth discontinuities and floor boundaries against candidate Canny; source wood grain is excluded."
+    },
+    {
+      "frame": 49,
+      "sha256": "89afa9c300037736877c0a18607c7c1bbba6a8dbbfdda9e6e5402b7e3c9bc7f6",
+      "passed": true,
+      "status": "measured",
+      "pixels": 6351,
+      "coverage_within_4px": 0.9784285939222169,
+      "mean_distance_px": 1.2290077209472656,
+      "p95_distance_px": 3.0,
+      "thresholds": {
+        "minimum_coverage": 0.75,
+        "maximum_p95_diagonal_fraction": 0.03
+      },
+      "method": "Metric-depth discontinuities and floor boundaries against candidate Canny; source wood grain is excluded."
+    }
+  ],
+  "passed": true
+}

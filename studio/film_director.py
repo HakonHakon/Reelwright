@@ -11,9 +11,10 @@ import os
 import re
 import uuid
 
-from . import beatfilm, film_cut, settings, staging, store
+from . import beatfilm, film_cut, settings, staging, store, locations3d
 
 ACTIONS = ["edit_beat", "add_beat", "delete_beat", "move_beat", "pick_picture", "use_picture", "approve_picture",
+           "set_scene_location3d", "set_beat_camera", "render_plates",
            "set_beat_engine", "redraw_beat", "remake_beat_video",
            "pick_clip", "trim_clip", "trim_take", "lock_take", "replace_cut_take", "sing_take", "review_word_sync", "make_animatic",
            "edit_cut", "place_line", "set_music", "set_music_volume", "add_title", "make_music", "sync_words",
@@ -25,7 +26,7 @@ BEAT_FIELDS = ["text", "frame_prompt", "motion", "duration", "framing", "checks"
                "new_in_frame", "start_from", "end_reference", "dialogue", "engine", "image_model"]
 SCENE_FIELDS = ["title", "location", "blocking", "positions"]       # plus "wardrobe:<character id>"
 FILM_FIELDS = ["brief", "music"]
-JOB_ACTIONS = {"redraw_beat", "remake_beat_video", "redraw_set", "redress", "cut_film", "make_film", "plan_film",
+JOB_ACTIONS = {"redraw_beat", "remake_beat_video", "redraw_set", "redress", "cut_film", "make_film", "plan_film", "render_plates",
                "stop_film", "make_animatic", "make_music", "draw_pictures", "make_videos", "sync_words", "sing_take"}
 
 
@@ -37,6 +38,13 @@ class Invalid(ValueError):
 
 def _film(e: dict) -> dict:
     return beatfilm.normalize(e.get("film"))
+
+
+def _object(value):
+    config = json.loads(value)
+    if not isinstance(config, dict):
+        raise ValueError("Use a JSON object for location/camera choices")
+    return config
 
 
 def _beat(film: dict, bid: str):
@@ -243,6 +251,30 @@ def check(sid: str, eid: str, kind: str, target: str, field: str, value: str) ->
     e = store.get_episode(sid, eid)
     film = _film(e)
     chars = set(store.bible(sid)["characters"])
+    if kind in {"set_scene_location3d", "set_beat_camera", "render_plates"}:
+        try:
+            if kind == "set_scene_location3d":
+                config = _object(value)
+                scene = _scene(film, target)
+                locations3d.bind_scene(scene, config.get("location_id"), config.get("version"),
+                                       light=config.get("light"), marks=config.get("marks"), prop_state=config.get('prop_state'))
+                return f"Use saved 3D location {config.get('location_id') or 'set pictures'} for {target}"
+            if kind == "set_beat_camera":
+                config = _object(value)
+                scene, _, beat = _beat(film, target)
+                if config.get("side", "right_of_axis") != "right_of_axis" or config.get("allow_axis_cross"):
+                    raise ValueError("Keep the established axis side; crossing needs the user's explicit camera choice")
+                style = store.get_style(sid)
+                image = dict(zip(("width", "height"), locations3d.video_size(style)))
+                locations3d.set_beat_camera(scene, beat, config, image=image,
+                    engine=beat.get("engine") or style.get("film_video") or beatfilm.DEFAULT_FILM_VIDEO)
+                return f"Solve {target}'s {config.get('name') or 'framing'} camera with {config.get('preset') or 'locked'} move"
+            scenes = [_scene(film, target)] if target else film["scenes"]
+            if not any(scene.get("set3d") for scene in scenes):
+                raise ValueError("Choose a 3D location before rendering its camera plates")
+            return f"Render native camera plates for {target or 'the 3D scenes'}"
+        except (OSError, ValueError, TypeError, KeyError) as exc:
+            raise Invalid(str(exc)) from exc
     if kind == "review_word_sync":
         from . import film_word_sync
         try:
@@ -525,7 +557,27 @@ def apply(sid: str, eid: str, kind: str, target: str, field: str, value: str, su
             film["music"] = {**(film.get("music") or {}), "tags": film["cut"]["music"]["tags"]}
         edit(update)
 
-    if kind == "review_word_sync":
+    if kind == "set_scene_location3d":
+        config = _object(value)
+        edit(lambda film: locations3d.bind_scene(_scene(film, target), config.get("location_id"), config.get("version"),
+             light=config.get("light"), marks=config.get("marks"), prop_state=config.get('prop_state')))
+        if config.get("location_id"):
+            locations3d.link_bible_location(sid, _scene(_film(store.get_episode(sid, eid)), target)["set3d"])
+    elif kind == "set_beat_camera":
+        config = _object(value)
+        check(sid, eid, kind, target, field, value)
+        style = store.get_style(sid)
+        image = dict(zip(("width", "height"), locations3d.video_size(style)))
+        def update_camera(film):
+            scene, _, beat = _beat(film, target)
+            locations3d.set_beat_camera(scene, beat, config, image=image,
+                engine=beat.get("engine") or style.get("film_video") or beatfilm.DEFAULT_FILM_VIDEO)
+        edit(update_camera)
+    elif kind == "render_plates":
+        need_jobs()
+        check(sid, eid, kind, target, field, value)
+        result["job"] = submit_film("plates3d", scene_id=target or None)
+    elif kind == "review_word_sync":
         from . import film_word_sync
         edit(lambda film: film_word_sync.review(film, target, value.strip()))
     elif kind == "sing_take":
@@ -809,6 +861,7 @@ def context(e: dict, sid: str | None = None) -> dict | None:
                 "checks": [f"{'yes' if c.get('expect', True) else 'no'}: {c.get('q')}" for c in b.get("checks") or []],
                 "picture": kf.get("status") or "none", "manual_picture": bool(kf.get("manual")),
                 "engine": b.get("engine") or "project default", "pose_map": bool(b.get("pose_map")),
+                "camera3d": b.get("camera"), "camera_plate3d": b.get("plate3d"),
                 "picture_number": next((n for n, c in enumerate(cands, 1) if c.get("file") == kf.get("selected")), None),
                 "pictures": [{"n": n, "passed": c.get("passed"), "failed": [q[:90] for q in (c.get("failed") or [])][:3]}
                              for n, c in enumerate(cands, 1)][-8:],
@@ -824,6 +877,7 @@ def context(e: dict, sid: str | None = None) -> dict | None:
         scenes.append({"id": sc["id"], "title": sc["title"], "set": sc["location"][:300],
                        "set_drawn": bool(sc["plate"].get("selected")), "blocking": sc["blocking"][:400],
                        "positions": sc.get("positions"),
+                       "set3d": {k: v for k, v in (sc.get("set3d") or {}).items() if not k.startswith("previous_")},
                        "cast": [{"id": c["id"], "wardrobe": c.get("wardrobe"), "dressed": bool(c.get("costume"))}
                                 for c in sc["cast"]], "beats": beats})
     library_photos = []
@@ -838,7 +892,7 @@ def context(e: dict, sid: str | None = None) -> dict | None:
             pass
     cut = film_cut.current(film)
     return {"brief": film["brief"][:3000], "music": film.get("music", {}).get("tags", ""),
-            "picture_library": library_photos,
+            "picture_library": library_photos, "location_library3d": locations3d.list_locations(),
             "dressed": {cid: c.get("wardrobe") for cid, c in (film.get("costumes") or {}).items()},
             "cut": {"revision": cut["revision"], "segments": cut["segments"], "dialogue": cut["dialogue"],
                     "music": cut["music"], "titles": cut["titles"]},

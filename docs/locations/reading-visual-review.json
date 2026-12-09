@@ -1,0 +1,38 @@
+{
+  "location_id": "warm_reading_room",
+  "version": "v003",
+  "reviewer": "OpenCode (Qwen4 Max) under explicit resume authorization",
+  "reviewed_at": "2026-12-09T09:41:04.702894+00:00",
+  "method": "Direct visual inspection of rendered native plates (not inferred from tests).",
+  "viewed": [
+    {
+      "path": "default_day.png",
+      "sha256": "5525ccd92555f5c87a38b24a63d7a684ed08806aaf916070909c706ecdda9b5e"
+    },
+    {
+      "path": "default_night.png",
+      "sha256": "c1164b3bd860fe0c3d957428cb472d39d622663216f8fad87f996291f8993764"
+    },
+    {
+      "path": "chair_moved_day.png",
+      "sha256": "e1a82b82a44e9d53b90113ad79f202f7ad7c7923b3a8203ea4672cad20402c19"
+    },
+    {
+      "path": "rear_door_open_day.png",
+      "sha256": "4a63fd59b3fd5566f69e0a0276e236a5b47f8a40a0cb3766f22138aa2e8d1419"
+    },
+    {
+      "path": "walkthrough/0120.png",
+      "sha256": "a3fec013dbcfe9e6f6765c657d02ce02cac82585efc7d1a0fb74086b51098399"
+    }
+  ],
+  "findings": {
+    "default_day": "Matches selected source: cream walls, oak floor, four-pane rear window, low left open bookcase, green armchair, side table, closed rear-right door, open near-right hallway doorway. Straight verticals, no people/text.",
+    "default_night": "Same geometry as day under warm night rig; window dark. Layout consistent.",
+    "chair_moved_day": "Whole armchair group translated together; side table unchanged. Prop-state edit reads correctly.",
+    "rear_door_open_day": "Rear door swung open on hinge; hall doorway still open; all other geometry identical.",
+    "walkthrough_0120": "Final reverse view: clean invented reverse wall, oak floor, skirting; no holes, smears or floating geometry."
+  },
+  "passed": true,
+  "note": "hall_door_closed and earlier walkthrough samples were reviewed in the prior checkpoint; this review independently confirms day/night, chair and rear-door states plus the reverse end."
+}

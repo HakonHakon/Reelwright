@@ -89,6 +89,39 @@ def fit_image(src: str, dst: str, width: int, height: int, crop: dict | None = N
     return dst
 
 
+def size_image(path: str, width: int, height: int) -> str:
+    """Crop and resize a generated image to the project frame."""
+    with Image.open(path) as image:
+        if ImageOps.exif_transpose(image).size == (width, height):
+            return path
+    with tempfile.TemporaryDirectory(dir=os.path.dirname(path)) as folder:
+        sized = os.path.join(folder, os.path.basename(path))
+        fit_image(path, sized, width, height)
+        os.replace(sized, path)
+    return path
+
+
+def size_video(ffmpeg: str, ffprobe: str, path: str, width: int, height: int) -> dict:
+    """Fit a generated take to the project canvas while retaining the picture and sound."""
+    info = probe(ffprobe, path)
+    if not info["width"] or not info["height"] or not info["duration"]:
+        raise MediaError("The model returned no playable video.")
+    if (info["width"], info["height"]) == (width, height):
+        return info
+    with tempfile.TemporaryDirectory(dir=os.path.dirname(path)) as folder:
+        sized = os.path.join(folder, "take.mp4")
+        filters = (f"scale={width}:{height}:force_original_aspect_ratio=decrease:force_divisible_by=2,"
+                   f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1")
+        _run([ffmpeg, "-v", "error", "-y", "-i", path, "-map", "0:v:0", "-map", "0:a?",
+              "-vf", filters, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "18",
+              "-c:a", "aac", "-movflags", "+faststart", sized])
+        output = probe(ffprobe, sized)
+        if (output["width"], output["height"]) != (width, height):
+            raise MediaError("Could not resize the take to the project frame size.")
+        os.replace(sized, path)
+    return output
+
+
 POSITION_X = {"left": 0.32, "center": 0.5, "right": 0.68, "background": 0.5, "foreground": 0.5}
 
 

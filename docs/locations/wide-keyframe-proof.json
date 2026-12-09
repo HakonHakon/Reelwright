@@ -1,0 +1,166 @@
+{
+  "stages": {
+    "qwen": {
+      "method": "Reused actual Qwen source; no new generation",
+      "source": "/home/hakon/RealAI/Reelwright/studio_data/locations/_shots/demo/e2/S010/wide_proof01/people.png",
+      "sha256": "91b3eb046a8ed23941d9d380a127d526a9910edede145f13473692a350840286"
+    }
+  },
+  "complete": true,
+  "shot_folder": "/home/hakon/RealAI/Reelwright/studio_data/locations/_shots/demo/e4/S010_LOCKED",
+  "image_size": {
+    "width": 576,
+    "height": 1024
+  },
+  "placement": [
+    {
+      "actor": "hakon",
+      "source_eye": [
+        129.48187255859375,
+        81.16407775878906
+      ],
+      "source_sole": [
+        95.0,
+        760.0
+      ],
+      "target_eye": [
+        104.30285032384842,
+        328.55673409222584
+      ],
+      "target_sole": [
+        107.51255934097392,
+        787.5644535906818
+      ],
+      "transform": [
+        [
+          0.674189159456443,
+          0.03897409201112803,
+          13.844279264154537
+        ],
+        [
+          -0.03897409201112803,
+          0.674189159456443,
+          278.8832311448422
+        ]
+      ],
+      "source_likeness": 0.592
+    },
+    {
+      "actor": "maryam",
+      "source_eye": [
+        310.94744873046875,
+        107.7596664428711
+      ],
+      "source_sole": [
+        312.0,
+        754.0
+      ],
+      "target_eye": [
+        467.86509680071254,
+        353.84349347320324
+      ],
+      "target_sole": [
+        468.4874278360272,
+        787.5644514147361
+      ],
+      "transform": [
+        [
+          0.671144771489651,
+          -0.00013011141767214424,
+          259.1883631401809
+        ],
+        [
+          0.00013011141767214424,
+          0.671144771489651,
+          281.48069894922554
+        ]
+      ],
+      "source_likeness": 0.653
+    }
+  ],
+  "final_identity": {
+    "people": 2,
+    "bodies": 2,
+    "faces": [
+      {
+        "box": [
+          458,
+          328,
+          42,
+          64
+        ],
+        "in_body": true,
+        "sims": {
+          "hakon": 0.226,
+          "maryam": 0.643
+        }
+      },
+      {
+        "box": [
+          70,
+          305,
+          42,
+          59
+        ],
+        "in_body": true,
+        "sims": {
+          "hakon": 0.592,
+          "maryam": 0.343
+        }
+      }
+    ]
+  },
+  "identity_passed": true,
+  "composite": {
+    "outside_mask_equal": true,
+    "allowed_fraction": 0.18148973253038195,
+    "bit_depth": 16,
+    "contact_shadow_fraction": 0.07672627766927083
+  },
+  "checks": [
+    {
+      "q": "Are exactly two real adults visible, one man and one woman?",
+      "expect": true
+    },
+    {
+      "q": "Are both complete bodies including shoes visible, standing naturally with shoes touching the floor?",
+      "expect": true
+    },
+    {
+      "q": "Are the man on the left and woman on the right looking at each other rather than at the camera?",
+      "expect": true
+    },
+    {
+      "q": "Is the man wearing a plaid shirt and the woman an olive green tank top, with natural human skin and empty relaxed hands?",
+      "expect": true
+    }
+  ],
+  "vision": {
+    "answers": [
+      1.0,
+      1.0,
+      1.0,
+      1.0
+    ],
+    "checker": "ollama:qwen3.6:27b",
+    "checker_label": "Ollama \u00b7 qwen3.6:27b (this PC)",
+    "checker_fallback": false
+  },
+  "vision_score": {
+    "passed": true,
+    "review": false,
+    "score": 1.0,
+    "failed": [],
+    "uncertain": [],
+    "soft_failed": [],
+    "check_confidence": {
+      "Are exactly two real adults visible, one man and one woman?": 1.0,
+      "Are both complete bodies including shoes visible, standing naturally with shoes touching the floor?": 1.0,
+      "Are the man on the left and woman on the right looking at each other rather than at the camera?": 1.0,
+      "Is the man wearing a plaid shirt and the woman an olive green tank top, with natural human skin and empty relaxed hands?": 1.0
+    },
+    "check_threshold": 0.5
+  },
+  "approved": false,
+  "remaining": "Independent placement/contact measurement and sampled visual review before native two-speaker InfiniteTalk"
+}

@@ -1,0 +1,19 @@
+{
+  "route": "6C actual generated-video multi-view SfM",
+  "pycolmap": "4.2.1",
+  "device": "CPU",
+  "input_images": 13,
+  "elapsed_seconds": 2.0487666800036095,
+  "models": [
+    {
+      "id": 0,
+      "registered_images": 13,
+      "points3D": 1279,
+      "mean_reprojection_error_px": 0.7612531093166885
+    }
+  ],
+  "source_sha256": "31f4777a0b4eb9fab48d2844b5e8985ad9eecbfd387c4a6b4ee04461e0abe6d9",
+  "full_room_accepted": false,
+  "dense_reconstruction": "not_run",
+  "next": "Inspect actual models and images before dense reconstruction; sparse structure alone is not a room"
+}

@@ -28,6 +28,7 @@ from . import agnes, assistant, beats, director, elements, blocking, expressions
 from . import settings as settings_mod
 from . import shotparser_import
 from . import video_brief
+from . import locations3d
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SHOT_PARSER_URL = os.environ.get("SHOT_PARSER_URL", "http://127.0.0.1:8765").rstrip("/")
@@ -1026,6 +1027,8 @@ def series_get(sid: str):
 
 @app.put("/api/s/{sid}/style")
 def style_put(sid: str, body: dict = Body(...)):
+    if 'film_3d_resolution' in body and body['film_3d_resolution'] not in ('standard', 'detail'):
+        raise HTTPException(400, 'Choose standard or detailed3D camera resolution.')
     if "film_images" in body and not beatfilm.valid_image_model(body["film_images"]):
         raise HTTPException(400, "Unknown picture model for the Film tab")
     try:
@@ -4070,7 +4073,8 @@ def _film_start(sid: str, eid: str, step: str, body: dict, chain: bool = False):
     """Queue a film job. chain=True queues it behind whatever film job is queued (the Director's follow-ups)."""
     ep = _film_episode(sid, eid)
     steps = {"plan": (beatfilm.job_plan, "Plan beats"), "make": (beatfilm.job_make, "Make film"),
-             "plates": (beatfilm.job_plates, "Draw sets"), "keyframes": (beatfilm.job_keyframes, "Draw keyframes"),
+             "plates": (beatfilm.job_plates, "Draw sets"), "plates3d": (locations3d.render_plates, "Render camera plates"),
+             "keyframes": (beatfilm.job_keyframes, "Draw keyframes"),
              "clips": (beatfilm.job_clips, "Make video"), "cut": (film_cut.job_render, "Render Film cut"),
              "animatic": (beatfilm.job_animatic, "Make stills animatic"),
              "word-sync": (film_word_sync.render, "Word-range lip-sync"),
@@ -4156,8 +4160,10 @@ def _film_start(sid: str, eid: str, step: str, body: dict, chain: bool = False):
                     params["openart_approval"] = openart.consume_quote(quote_id, sid, eid, lines, count)
                 except (ValueError, openart.OpenArtError) as exc:
                     raise HTTPException(400, str(exc)) from exc
-    elif step == "plates":
+    elif step in ("plates", "plates3d"):
         params["scene_id"] = str(body.get("scene_id") or "") or None
+        if step == "plates3d":
+            params["beat_ids"] = _film_ids(body)
     if step in ("clips", "make"):
         if step == "make" and str(body.get("brief") or "").strip() and \
                 str(body.get("brief") or "").strip() != str(((ep.get("film") or {}).get("brief") or "")).strip():
@@ -4524,6 +4530,94 @@ def convert_episode_to_film(sid: str, eid: str):
         return migrate_film.migrate(sid, eid)
     except migrate_film.MigrationError as exc:
         raise HTTPException(409, str(exc)) from exc
+
+
+@app.get("/api/locations3d")
+def locations3d_library():
+    return {"locations": locations3d.list_locations(), "moves": list(locations3d.PRESETS)}
+
+
+@app.get("/api/locations3d/{location_id}/versions")
+def locations3d_versions(location_id: str):
+    try:
+        return {"versions": locations3d.location_versions(location_id)}
+    except FileNotFoundError as exc:
+        raise HTTPException(404, "Location not found") from exc
+    except (ValueError, KeyError) as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+def _camera3d_options(sid):
+    style = store.get_style(sid)
+    width, height = locations3d.video_size(style)
+    return {"engine": style.get("film_video") or beatfilm.DEFAULT_FILM_VIDEO,
+            "image": {"width": width, "height": height}}
+
+
+@app.post("/api/s/{sid}/e/{eid}/film/scene/{scene_id}/location3d")
+def film_scene_location3d(sid: str, eid: str, scene_id: str, body: dict = Body(default={})):
+    _film_episode(sid, eid)
+    _film_busy(sid, eid)
+    def apply(ep):
+        film = beatfilm.normalize(ep.get("film"))
+        sc = next((row for row in film["scenes"] if row["id"] == scene_id), None)
+        if sc is None:
+            raise ValueError("Choose an existing scene")
+        locations3d.bind_scene(sc, body.get("location_id"), body.get("version"),
+                               light=body.get("light"), marks=body.get("marks"), prop_state=body.get('prop_state'))
+        ep["film"] = film
+    try:
+        store.update_episode(sid, eid, apply)
+        if body.get("location_id"):
+            saved_scene = next(sc for sc in store.get_episode(sid, eid)["film"]["scenes"] if sc["id"] == scene_id)
+            locations3d.link_bible_location(sid, saved_scene["set3d"])
+    except (OSError, ValueError, TypeError, KeyError) as exc:
+        raise HTTPException(400, str(exc)) from exc
+    return {"film": store.get_episode(sid, eid)["film"]}
+
+
+@app.post("/api/s/{sid}/e/{eid}/film/beat/{beat_id}/camera3d")
+def film_beat_camera3d(sid: str, eid: str, beat_id: str, body: dict = Body(default={})):
+    _film_episode(sid, eid)
+    _film_busy(sid, eid)
+    options = _camera3d_options(sid)
+    def apply(ep):
+        film = beatfilm.normalize(ep.get("film"))
+        sc, _, b = beatfilm.find_beat(film, beat_id)
+        locations3d.set_beat_camera(sc, b, body.get("camera"), **{**options, "engine": b.get("engine") or options["engine"]})
+        ep["film"] = film
+    try:
+        store.update_episode(sid, eid, apply)
+    except (OSError, ValueError, TypeError, KeyError) as exc:
+        raise HTTPException(400, str(exc)) from exc
+    return {"film": store.get_episode(sid, eid)["film"]}
+
+
+@app.get("/api/s/{sid}/e/{eid}/film/beat/{beat_id}/camera3d")
+def film_camera3d_preview(sid: str, eid: str, beat_id: str):
+    ep = _film_episode(sid, eid)
+    try:
+        sc, _, beat = beatfilm.find_beat(beatfilm.normalize(ep.get("film")), beat_id)
+        options = _camera3d_options(sid)
+        shot, signature = locations3d.solve_camera(sc, beat, **{**options, "engine": beat.get("engine") or options["engine"]})
+        return {"shot": shot, "signature": signature, "plates": beat.get("plate3d")}
+    except (OSError, ValueError, TypeError, KeyError) as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@app.post("/api/s/{sid}/e/{eid}/film/3d/render")
+def film_render_locations3d(sid: str, eid: str, body: dict = Body(default={})):
+    ep = _film_episode(sid, eid)
+    _film_busy(sid, eid)
+    scene_id = body.get("scene_id")
+    scenes = [sc for sc in beatfilm.normalize(ep.get("film"))["scenes"]
+              if sc.get("set3d") and (not scene_id or sc["id"] == scene_id)]
+    if not scenes:
+        raise HTTPException(400, "Choose a 3D location for this scene first")
+    requested = _film_ids(body)
+    if set(requested) - {b["id"] for sc in scenes for b in sc["beats"]}:
+        raise HTTPException(400, "Choose existing beats from these 3D scenes")
+    return _film_start(sid, eid, "plates3d", {"scene_id": scene_id, "beat_ids": requested})
 
 
 @app.post("/api/s/{sid}/e/{eid}/film_edit")

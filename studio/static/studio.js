@@ -133,7 +133,7 @@ document.addEventListener("click", (e) => { $$(".more-menu[open]").forEach((m) =
 // Seconds for humans: 1.1666667 -> "1.2s".
 const fmtDur = (s) => `${Math.round((+s || 0) * 10) / 10}s`;
 const LOCAL_VIDEO_CHOICES = [
-  ["ltx", "LTX-2.3"], ["wan", "Wan 2.2"], ["infinitetalk", "InfiniteTalk"], ["ltx_lipsync", "LTX-2.3 lip-sync"],
+  ["ltx", "LTX-2.3"], ["wan", "Wan 2.2"], ["wan_fun_control", "Wan Fun Control · 3D depth"], ["infinitetalk", "InfiniteTalk"], ["ltx_lipsync", "LTX-2.3 lip-sync"],
   ["wan_animate", "Wan 2.2 Animate"], ["minimax_local", "MiniMax H3"],
 ].map(([value, label]) => ({value, label: `${label} · local`}));
 const LOCAL_IMAGE_CHOICES = [
@@ -1214,6 +1214,7 @@ async function viewStyle(view, sid) {
       <div><label>Default shot video model <select id="f-eng">${modelOptions(videoModelChoices().filter(item => item.value !== "vivix"), st.default_engine + (st.default_video_model ? ":" + st.default_video_model : ""))}</select></label></div>
       <div class="full"><label for="f-film-img">Film image model</label><select id="f-film-img">${modelOptions([...FILM_IMAGE_CHOICES.map(([value,label]) => ({value,label})), ...imageModelChoices()], st.film_images || FILM_IMAGE_CHOICES[0][0])}</select></div>
       <div class="full"><label for="f-film-vid">Film video model</label><select id="f-film-vid">${modelOptions(videoModelChoices(), st.film_video || "ltx")}</select></div>
+      <div class="full"><label for="f-film-3d-size">3D room detail</label><select id="f-film-3d-size"><option value="standard" ${st.film_3d_resolution !== "detail" ? "selected" : ""}>Standard · faster rendering</option><option value="detail" ${st.film_3d_resolution === "detail" ? "selected" : ""}>Detailed · clearer faces in wide shots, slower rendering</option></select></div>
       <div class="full"><label>Music policy (notes)</label><input id="f-music" value="${esc(st.music_policy)}"></div>
       <div class="full"><label>Props - one per line, "id: description"</label><textarea id="f-props">${esc((d.bible.props || []).map((p) => `${p.id}: ${p.description}`).join("\n"))}</textarea></div>
       <div class="full row save-bar"><button class="primary" id="save">Save style</button></div>
@@ -1221,7 +1222,7 @@ async function viewStyle(view, sid) {
     <p class="muted small">Shots without any LoRA character use Z-Image automatically when the default is Flux + LoRA.</p>`;
   $("#save").onclick = async () => {
     const video = splitVideoModel($("#f-eng").value);
-    await PUT(`/api/s/${sid}/style`, { look: $("#f-look").value, grade: $("#f-grade").value, negative: $("#f-neg").value, default_frame_source: $("#f-src").value, default_engine: video.engine, default_video_model: video.model, music_policy: $("#f-music").value, film_images: $("#f-film-img").value, film_video: $("#f-film-vid").value });
+    await PUT(`/api/s/${sid}/style`, { look: $("#f-look").value, grade: $("#f-grade").value, negative: $("#f-neg").value, default_frame_source: $("#f-src").value, default_engine: video.engine, default_video_model: video.model, music_policy: $("#f-music").value, film_images: $("#f-film-img").value, film_video: $("#f-film-vid").value, film_3d_resolution: $("#f-film-3d-size").value });
     await PUT(`/api/s/${sid}/props`, Object.entries(textToKv($("#f-props").value)).map(([id, description]) => ({ id, description })));
     toast("Saved."); route();
   };

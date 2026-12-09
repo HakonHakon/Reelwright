@@ -1,0 +1,511 @@
+{
+  "line": "You got the tickets?",
+  "source_audio": "/home/hakon/RealAI/Reelwright/studio_data/series/bench_dialogue/episodes/the_envelope/dialogue/f5648e4f705d05e9.wav",
+  "source_audio_sha256": "88d8176717ab415960380b9b1be0428a5ce765c9c91398a90c8d76c022e82480",
+  "first_keyframe_sha256": "2fea09631fd70aeac10a4701c0ac0407a4a24302627a0cfc14fde4b256f89cbe",
+  "native_fps": 25,
+  "frames": 75,
+  "camera": "locked",
+  "limitation": "Medium single of Maryam; the requested wider two-person dialogue/contact proof remains separate.",
+  "client_id": "01956d6ddb564a6c8ac9aab952f98657",
+  "video": "native_silent.mp4",
+  "prompt_ids": [
+    "b843b0a5-f39e-4c02-9e57-d494da76d797"
+  ],
+  "elapsed_seconds": 111.58712816238403,
+  "complete": true,
+  "identity": [
+    {
+      "frame": 1,
+      "similarity": 0.72,
+      "faces": 1,
+      "passed": true
+    },
+    {
+      "frame": 2,
+      "similarity": 0.74,
+      "faces": 1,
+      "passed": true
+    },
+    {
+      "frame": 3,
+      "similarity": 0.758,
+      "faces": 1,
+      "passed": true
+    },
+    {
+      "frame": 4,
+      "similarity": 0.786,
+      "faces": 1,
+      "passed": true
+    },
+    {
+      "frame": 5,
+      "similarity": 0.777,
+      "faces": 1,
+      "passed": true
+    },
+    {
+      "frame": 6,
+      "similarity": 0.763,
+      "faces": 1,
+      "passed": true
+    },
+    {
+      "frame": 7,
+      "similarity": 0.727,
+      "faces": 1,
+      "passed": true
+    },
+    {
+      "frame": 8,
+      "similarity": 0.67,
+      "faces": 1,
+      "passed": true
+    },
+    {
+      "frame": 9,
+      "similarity": 0.708,
+      "faces": 1,
+      "passed": true
+    },
+    {
+      "frame": 10,
+      "similarity": 0.775,
+      "faces": 1,
+      "passed": true
+    },
+    {
+      "frame": 11,
+      "similarity": 0.775,
+      "faces": 1,
+      "passed": true
+    },
+    {
+      "frame": 12,
+      "similarity": 0.77,
+      "faces": 1,
+      "passed": true
+    },
+    {
+      "frame": 13,
+      "similarity": 0.628,
+      "faces": 1,
+      "passed": true
+    },
+    {
+      "frame": 14,
+      "similarity": 0.618,
+      "faces": 1,
+      "passed": true
+    },
+    {
+      "frame": 15,
+      "similarity": 0.646,
+      "faces": 1,
+      "passed": true
+    },
+    {
+      "frame": 16,
+      "similarity": 0.706,
+      "faces": 1,
+      "passed": true
+    },
+    {
+      "frame": 17,
+      "similarity": 0.771,
+      "faces": 1,
+      "passed": true
+    },
+    {
+      "frame": 18,
+      "similarity": 0.764,
+      "faces": 1,
+      "passed": true
+    },
+    {
+      "frame": 19,
+      "similarity": 0.752,
+      "faces": 1,
+      "passed": true
+    },
+    {
+      "frame": 20,
+      "similarity": 0.759,
+      "faces": 1,
+      "passed": true
+    },
+    {
+      "frame": 21,
+      "similarity": 0.755,
+      "faces": 1,
+      "passed": true
+    },
+    {
+      "frame": 22,
+      "similarity": 0.765,
+      "faces": 1,
+      "passed": true
+    },
+    {
+      "frame": 23,
+      "similarity": 0.771,
+      "faces": 1,
+      "passed": true
+    },
+    {
+      "frame": 24,
+      "similarity": 0.785,
+      "faces": 1,
+      "passed": true
+    },
+    {
+      "frame": 25,
+      "similarity": 0.773,
+      "faces": 1,
+      "passed": true
+    },
+    {
+      "frame": 26,
+      "similarity": 0.79,
+      "faces": 1,
+      "passed": true
+    },
+    {
+      "frame": 27,
+      "similarity": 0.794,
+      "faces": 1,
+      "passed": true
+    },
+    {
+      "frame": 28,
+      "similarity": 0.808,
+      "faces": 1,
+      "passed": true
+    },
+    {
+      "frame": 29,
+      "similarity": 0.795,
+      "faces": 1,
+      "passed": true
+    },
+    {
+      "frame": 30,
+      "similarity": 0.793,
+      "faces": 1,
+      "passed": true
+    },
+    {
+      "frame": 31,
+      "similarity": 0.811,
+      "faces": 1,
+      "passed": true
+    },
+    {
+      "frame": 32,
+      "similarity": 0.789,
+      "faces": 1,
+      "passed": true
+    },
+    {
+      "frame": 33,
+      "similarity": 0.785,
+      "faces": 1,
+      "passed": true
+    },
+    {
+      "frame": 34,
+      "similarity": 0.792,
+      "faces": 1,
+      "passed": true
+    },
+    {
+      "frame": 35,
+      "similarity": 0.801,
+      "faces": 1,
+      "passed": true
+    },
+    {
+      "frame": 36,
+      "similarity": 0.792,
+      "faces": 1,
+      "passed": true
+    },
+    {
+      "frame": 37,
+      "similarity": 0.809,
+      "faces": 1,
+      "passed": true
+    },
+    {
+      "frame": 38,
+      "similarity": 0.814,
+      "faces": 1,
+      "passed": true
+    },
+    {
+      "frame": 39,
+      "similarity": 0.803,
+      "faces": 1,
+      "passed": true
+    },
+    {
+      "frame": 40,
+      "similarity": 0.826,
+      "faces": 1,
+      "passed": true
+    },
+    {
+      "frame": 41,
+      "similarity": 0.818,
+      "faces": 1,
+      "passed": true
+    },
+    {
+      "frame": 42,
+      "similarity": 0.813,
+      "faces": 1,
+      "passed": true
+    },
+    {
+      "frame": 43,
+      "similarity": 0.795,
+      "faces": 1,
+      "passed": true
+    },
+    {
+      "frame": 44,
+      "similarity": 0.797,
+      "faces": 1,
+      "passed": true
+    },
+    {
+      "frame": 45,
+      "similarity": 0.784,
+      "faces": 1,
+      "passed": true
+    },
+    {
+      "frame": 46,
+      "similarity": 0.8,
+      "faces": 1,
+      "passed": true
+    },
+    {
+      "frame": 47,
+      "similarity": 0.813,
+      "faces": 1,
+      "passed": true
+    },
+    {
+      "frame": 48,
+      "similarity": 0.814,
+      "faces": 1,
+      "passed": true
+    },
+    {
+      "frame": 49,
+      "similarity": 0.807,
+      "faces": 1,
+      "passed": true
+    },
+    {
+      "frame": 50,
+      "similarity": 0.806,
+      "faces": 1,
+      "passed": true
+    },
+    {
+      "frame": 51,
+      "similarity": 0.802,
+      "faces": 1,
+      "passed": true
+    },
+    {
+      "frame": 52,
+      "similarity": 0.801,
+      "faces": 1,
+      "passed": true
+    },
+    {
+      "frame": 53,
+      "similarity": 0.809,
+      "faces": 1,
+      "passed": true
+    },
+    {
+      "frame": 54,
+      "similarity": 0.803,
+      "faces": 1,
+      "passed": true
+    },
+    {
+      "frame": 55,
+      "similarity": 0.763,
+      "faces": 1,
+      "passed": true
+    },
+    {
+      "frame": 56,
+      "similarity": 0.727,
+      "faces": 1,
+      "passed": true
+    },
+    {
+      "frame": 57,
+      "similarity": 0.74,
+      "faces": 1,
+      "passed": true
+    },
+    {
+      "frame": 58,
+      "similarity": 0.79,
+      "faces": 1,
+      "passed": true
+    },
+    {
+      "frame": 59,
+      "similarity": 0.795,
+      "faces": 1,
+      "passed": true
+    },
+    {
+      "frame": 60,
+      "similarity": 0.795,
+      "faces": 1,
+      "passed": true
+    },
+    {
+      "frame": 61,
+      "similarity": 0.81,
+      "faces": 1,
+      "passed": true
+    },
+    {
+      "frame": 62,
+      "similarity": 0.803,
+      "faces": 1,
+      "passed": true
+    },
+    {
+      "frame": 63,
+      "similarity": 0.799,
+      "faces": 1,
+      "passed": true
+    },
+    {
+      "frame": 64,
+      "similarity": 0.803,
+      "faces": 1,
+      "passed": true
+    },
+    {
+      "frame": 65,
+      "similarity": 0.791,
+      "faces": 1,
+      "passed": true
+    },
+    {
+      "frame": 66,
+      "similarity": 0.792,
+      "faces": 1,
+      "passed": true
+    },
+    {
+      "frame": 67,
+      "similarity": 0.807,
+      "faces": 1,
+      "passed": true
+    },
+    {
+      "frame": 68,
+      "similarity": 0.815,
+      "faces": 1,
+      "passed": true
+    },
+    {
+      "frame": 69,
+      "similarity": 0.812,
+      "faces": 1,
+      "passed": true
+    },
+    {
+      "frame": 70,
+      "similarity": 0.806,
+      "faces": 1,
+      "passed": true
+    },
+    {
+      "frame": 71,
+      "similarity": 0.806,
+      "faces": 1,
+      "passed": true
+    },
+    {
+      "frame": 72,
+      "similarity": 0.807,
+      "faces": 1,
+      "passed": true
+    },
+    {
+      "frame": 73,
+      "similarity": 0.8,
+      "faces": 1,
+      "passed": true
+    },
+    {
+      "frame": 74,
+      "similarity": 0.802,
+      "faces": 1,
+      "passed": true
+    },
+    {
+      "frame": 75,
+      "similarity": 0.806,
+      "faces": 1,
+      "passed": true
+    }
+  ],
+  "all_identity_passed": true,
+  "exact_background_all_frames": true,
+  "native_background_samples": [
+    {
+      "frame": 1,
+      "masked_ssim": 0.9309390187263489,
+      "masked_mae_8bit": 23.288951873779297,
+      "background_fraction": 0.527563777970679,
+      "outside_mask_equal": false
+    },
+    {
+      "frame": 19,
+      "masked_ssim": 0.9746576547622681,
+      "masked_mae_8bit": 1.8608970642089844,
+      "background_fraction": 0.5082374855324074,
+      "outside_mask_equal": false
+    },
+    {
+      "frame": 38,
+      "masked_ssim": 0.975783109664917,
+      "masked_mae_8bit": 1.7194069623947144,
+      "background_fraction": 0.5065737123842593,
+      "outside_mask_equal": false
+    },
+    {
+      "frame": 56,
+      "masked_ssim": 0.9737834930419922,
+      "masked_mae_8bit": 1.780431866645813,
+      "background_fraction": 0.5067394868827161,
+      "outside_mask_equal": false
+    },
+    {
+      "frame": 75,
+      "masked_ssim": 0.9760972261428833,
+      "masked_mae_8bit": 1.7119678258895874,
+      "background_fraction": 0.5033546730324074,
+      "outside_mask_equal": false
+    }
+  ],
+  "video_with_voice": "locked_dialogue.mp4",
+  "audiovisual_review": "pending",
+  "wider_dialogue_proof": "pending"
+}

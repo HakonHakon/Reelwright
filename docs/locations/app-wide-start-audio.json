@@ -1,0 +1,18 @@
+{
+  "model": "openai/whisper-tiny.en",
+  "model_revision": "87c7102498dcde7456f24cfd30239ca606ed9063",
+  "transcript": "You got the tickets!",
+  "expected_line": "You got the tickets?",
+  "phrase_matches": true,
+  "waveform_correlation_with_expected_mux_input": 0.9998676079451359,
+  "waveform_lag_ms": 0.0,
+  "clipped_fraction": 0.0,
+  "voiced_interval_seconds": [
+    0.2,
+    1.34
+  ],
+  "video_sha256": "37fa1f0ec571994b3894218af842db29c715d6a15d31474b74efdac03f38f133",
+  "audio_text_and_mux_checks_passed": true,
+  "direct_listening": "not_supported_by_this_agent_runtime; not_performed",
+  "visual_sample_review": "Separate sampled visual review required; ASR and waveform checks do not assess mouth motion."
+}

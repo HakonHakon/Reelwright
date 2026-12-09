@@ -1,0 +1,42 @@
+{
+  "passed": true,
+  "errors": [],
+  "sequences": {
+    "rgb_clean": {
+      "frames": 49,
+      "minimum_nonzero_fraction": 1.0,
+      "minimum_range": null
+    },
+    "blocking": {
+      "frames": 49,
+      "minimum_nonzero_fraction": 1.0,
+      "minimum_range": null
+    },
+    "depth_raw": {
+      "frames": 49,
+      "minimum_nonzero_fraction": null,
+      "minimum_range": null
+    },
+    "depth_model": {
+      "frames": 49,
+      "minimum_nonzero_fraction": 0.9860116464120371,
+      "minimum_range": 50756
+    },
+    "normals": {
+      "frames": 49,
+      "minimum_nonzero_fraction": 0.8663767119984568,
+      "minimum_range": null
+    },
+    "mattes/actor.hakon": {
+      "frames": 49,
+      "minimum_nonzero_fraction": 0.0,
+      "minimum_range": null
+    },
+    "mattes/actor.maryam": {
+      "frames": 49,
+      "minimum_nonzero_fraction": 0.29936463155864196,
+      "minimum_range": null
+    }
+  },
+  "depth_calibrated": false
+}

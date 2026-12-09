@@ -64,6 +64,7 @@ FILM_VIDEO_CHOICES = {
     "ltx": "LTX-2.3 on this PC: natural acting, lips follow the spoken lines, sound (default)",
     "infinitetalk": "InfiniteTalk on this PC: timed dialogue with up to two on-screen speakers",
     "wan": "Wan 2.2 on this PC: silent, voices laid over the picture",
+    "wan_fun_control": "Wan Fun Control on this PC: 3D camera depth, silent",
     "vivix": "Vivix W1 on OpenArt: cloud, 720p, silent; 25 credits per clip (stops at the credit budget)",
 }
 CREDIT_BUDGET = 400          # credits one film job may spend on Vivix before it stops and asks
@@ -163,12 +164,16 @@ def checker_ref(s: dict) -> str:
 
 
 def sizes(aspect: str) -> dict:
-    """Keyframe and video sizes for an aspect ratio. Video stays at 480p: correct beats matter more than pixels."""
-    if aspect == "16:9":
-        return {"image": (1344, 768), "video": (832, 480)}
-    if aspect == "1:1":
-        return {"image": (1024, 1024), "video": (640, 640)}
-    return {"image": (768, 1344), "video": (480, 832)}
+    """Exact project proportions at the Film image and video pixel budgets."""
+    result = settings_mod.sizes_for_aspect(aspect if aspect in settings_mod.ASPECTS else "9:16", {
+        "image": {"width": 1344, "height": 768}, "video": {"width": 832, "height": 480},
+    })
+    return {key: (size["width"], size["height"]) for key, size in result.items()}
+
+
+def vivix_aspect(aspect: str) -> str:
+    width, height = sizes(aspect)["video"]
+    return "9:16" if width < height else "16:9"
 
 
 # ── data model ─────────────────────────────────────────────────────────
@@ -755,7 +760,8 @@ def gen_plate(s, prompt, seed, size, n, dest_dir, stem):
             pass                       # the free queue can be full: draw locally instead
     c = _comfy(s)
     wf = workflows.zimage_image(s, prompt, seed, size[0], size[1], batch=n, prefix=f"film/{stem}")
-    return _save(c, c.run(wf), "images", dest_dir, stem)
+    from . import media
+    return [media.size_image(path, *size) for path in _save(c, c.run(wf), "images", dest_dir, stem)]
 
 
 def gen_edit(s, prompt, images, seed, size, n, dest_dir, stem):
@@ -770,7 +776,8 @@ def gen_edit(s, prompt, images, seed, size, n, dest_dir, stem):
         images = images[:2] + images[-1:]
     names = [c.upload(p, f"film_{os.path.basename(os.path.dirname(p))}_{os.path.basename(p)}") for p in images[:3]]
     wf = workflows.qwen2511_image(s, prompt, seed, size[0], size[1], batch=n, ref_images=names, prefix=f"film/{stem}")
-    return _save(c, c.run(wf), "images", dest_dir, stem)
+    from . import media
+    return [media.size_image(path, *size) for path in _save(c, c.run(wf), "images", dest_dir, stem)]
 
 
 def render_clip(s, prompt, first, last, seconds, size, seed, dest, loras=None):
@@ -1039,11 +1046,20 @@ class _Ctx:
         self.bible = store.bible(sid)
         self.style = self.bible.get("style") or {}
         self.s = with_project_images(self.s, self.style)
+        self.film = normalize(store.get_episode(sid, eid).get("film"))
         self.size = sizes(self.style.get("aspect") or "9:16")
+        if any(sc.get('set3d') for sc in self.film['scenes']):
+            from .locations3d import video_size
+            self.size['video'] = video_size(self.style)
+        self.s = settings_mod.for_episode(self.s, {
+            "video": dict(zip(("width", "height"), self.size["video"])),
+            "image": dict(zip(("width", "height"), self.size["image"])),
+        })
+        if any(sc.get('set3d') for sc in self.film['scenes']):
+            self.s['infinitetalk']['pixels'] = self.size['video'][0] * self.size['video'][1]
         self.chars = dict(self.bible.get("characters") or {})
         self.names = {k: v.get("name") or k for k, v in self.chars.items()}
         self.dir = os.path.join(store.ep_dir(sid, eid), "film")
-        self.film = normalize(store.get_episode(sid, eid).get("film"))
         self.seed = int(time.time()) % 100000
 
     def save(self):
@@ -1077,7 +1093,13 @@ def _check_images(cx: _Ctx, items: list[tuple[str, list[dict]]]) -> list[dict]:
 
 
 def make_plates(cx: _Ctx, force=False):
-    for sc in cx.film["scenes"]:
+    for scene_id in [sc["id"] for sc in cx.film["scenes"]]:
+        sc = next(sc for sc in cx.film["scenes"] if sc["id"] == scene_id)
+        if sc.get("set3d"):
+            from . import locations3d
+            locations3d.render_plates(cx.job, cx.sid, cx.eid, scene_id=sc["id"])
+            cx.film = normalize(store.get_episode(cx.sid, cx.eid).get("film"))
+            continue
         if sc["plate"].get("selected") and not force:
             continue
         cx.say(f"{sc['id']}: drawing the empty set...")
@@ -1164,7 +1186,12 @@ def _beat_inputs(cx: _Ctx, sc: dict, i: int) -> list[str]:
     prev_present = set(sc["beats"][i - 1].get("present") or []) if i > 0 else set()
     present = list(b.get("present") or [])
     plate = sc["plate"].get("selected")
-    if i == 0 or not prev or b.get("start_from") == "set":
+    if sc.get("set3d"):
+        from . import locations3d
+        engine = b.get("engine") or cfg(cx.s).get("video_engine") or DEFAULT_FILM_VIDEO
+        plate = locations3d.plate_for(sc, b, engine=engine, image=dict(zip(("width", "height"), cx.size["video"])))
+        base, need = plate, present
+    elif i == 0 or not prev or b.get("start_from") == "set":
         base, need = plate, present
     elif not b["cut"]:
         base, need = prev, [c for c in present if c not in prev_present] or (b.get("new_in_frame") or [])
@@ -1338,6 +1365,10 @@ def _draw_rounds(cx: _Ctx, sc: dict, i: int, kf: dict, checks: list[dict]):
         elif not source or (source in {"qwen_refs", "qwen_2511"} and not pose):
             raise ValueError(f"{b['id']}: upload or select a set or reference picture first.")
     prompt = keyframe_prompt(sc, b, cx.chars, wardrobe, i == 0, edit=bool(images))
+    if sc.get('set3d'):
+        prompt += (' Image 1 is the exact rendered room and camera for this beat. Keep its canvas, crop, lens, '
+                   'walls, window and furniture fixed. Add only the specified people at the required framing; '
+                   'do not move or reframe the background to fit them.')
     if pose:
         if source in {"zimage", "flux_lora", "flux2_klein"} and (b.get("custom_pose_map") or any(
                 fact.get("pose") for fact in b.get("facts") or [])):
@@ -1373,14 +1404,32 @@ def _draw_rounds(cx: _Ctx, sc: dict, i: int, kf: dict, checks: list[dict]):
             cx.say(f"{b['id']}: drawing {conf['candidates']} pictures (try {rnd + 1}) - {b['text'][:80]}")
             paths = _film_edit(cx, image_settings, source, prompt, images, cx.seed + 101 * (i + 1) + 7 * rnd + 31 * kf.get("attempt", 0),
                                conf["candidates"], os.path.join(cx.dir, sc["id"]), tag, b)
-        res = _check_images(cx, [(p, checks) for p in paths])
+        composite_metadata = {}
+        if sc.get("set3d"):
+            from . import locations3d
+            pasted = []
+            for raw in paths:
+                try:
+                    path, evidence = locations3d.paste_keyframe(cx.job, sc, b, raw,
+                        actor_refs={cid: cx.ref_photos(cid, 4) for cid in b.get('present') or []})
+                except (ValueError, RuntimeError) as exc:
+                    # Preserve the failed picture for diagnosis without selecting an uncomposited room.
+                    reason = '3D actor preparation: ' + str(exc)
+                    kf['candidates'].append({'file': store.rel(raw), 'passed': False, 'failed': [reason],
+                                             'preprocessing_failed': True, 'generator': source})
+                    cx.say(f'{b["id"]}: {reason}')
+                    continue
+                pasted.append(path)
+                composite_metadata[path] = evidence
+            paths = pasted
+        res = _check_images(cx, [(p, checks) for p in paths]) if paths else []
         for p, r in zip(paths, res):
             sc_ = _apply_likeness(cx, score(checks, r["answers"]), p, b.get("present") or [], b.get("framing") or "wide")
             kf["candidates"].append({"file": store.rel(p), **sc_,
-                                     "answers": {c["q"]: a for c, a in zip(checks, r["answers"])}})
+                                     "answers": {c["q"]: a for c, a in zip(checks, r["answers"])}, **({"composite3d": composite_metadata[p]} if p in composite_metadata else {})})
             cx.say(f"   {os.path.basename(p)}: " + ("passed" if sc_["passed"] else "failed: " + "; ".join(sc_["failed"])[:200]))
         best = pick(kf["candidates"])
-        kf["selected"] = best["file"] if best else None
+        kf["selected"] = best["file"] if best and not best.get('preprocessing_failed') else None
         kf["status"] = "passed" if best and best["passed"] else "failing"
         kf["approved"] = False
         cx.save()
@@ -1753,6 +1802,8 @@ def _infinitetalk_beat(cx, sc, b, first, dest, seconds, seed):
         prefix = os.path.splitext(os.path.basename(dest))[0]
         mixed = os.path.join(work, "mixed.wav")
         _talk_audio(cx, lines, mixed, seconds)
+        if sc.get('set3d'):
+            shutil.copy2(mixed, os.path.splitext(dest)[0] + '.input.wav')
         tracks, masks = [c.upload(mixed, f"{prefix}_voice.wav")], None
         if len(present) == 2:
             positions = {item["id"]: item.get("side") for item in sc.get("positions") or []}
@@ -1771,7 +1822,11 @@ def _infinitetalk_beat(cx, sc, b, first, dest, seconds, seed):
         workflow = workflows.infinitetalk(cx.s, c.upload(first, f"{prefix}_first.png"), tracks[0],
                                            prompt, frames, seed, f"film/{prefix}",
                                            audio2=tracks[1] if masks else None, masks=masks)
-        result = c.run(workflow, cancel=lambda: cx.job.cancel_flag)
+        if sc.get('set3d'):
+            from .locations3d import run_comfy
+            result = run_comfy(cx.job, c, workflow)
+        else:
+            result = c.run(workflow, cancel=lambda: cx.job.cancel_flag)
         silent = os.path.join(work, "silent.mp4")
         c.download(result["videos"][0], silent)
         media._run([cx.s["ffmpeg"], "-v", "error", "-y", "-i", silent, "-i", mixed, "-map", "0:v:0",
@@ -1800,7 +1855,7 @@ def make_clips(cx: _Ctx, beat_ids=None, force=False):
             if engine not in FILM_VIDEO_CHOICES:
                 cx.say(f"{b['id']}: use Generate take in the shot editor to render with {engine}.")
                 continue
-            if b["clip"].get("file") and not force:
+            if b["clip"].get("file") and not force and not b["clip"].get("stale"):
                 expected = _clip_key(b, by.get(cp["to"]), engine)
                 previous = b["clip"].get("from") or []
                 same_inputs = previous == expected or (previous == expected[:2]
@@ -1843,6 +1898,8 @@ def make_clips(cx: _Ctx, beat_ids=None, force=False):
         clip = {"file": store.rel(dest), "mode": cp["mode"], "to": cp["to"], "seconds": seconds,
                 "from": _clip_key(b, nb, engine), "trim": None, "trim_manual": None, "checks": [], "engine": engine,
                 "lipsync": bool(voice), "faces": faces["sims"]}
+        if got.get('composite3d'):
+            clip['composite3d'] = got['composite3d']
         history.append(copy.deepcopy(clip))
         clip["history"], clip["selected"] = history, clip["file"]
         b["clip"] = clip
@@ -1855,6 +1912,26 @@ def make_clips(cx: _Ctx, beat_ids=None, force=False):
 def _render_beat_clip(cx: _Ctx, engine: str, sc, b, nb, cp, first, last, dest, n, spent, budget, price) -> dict:
     """Render one beat's clip with the chosen engine. Returns {seconds, voice, spent}."""
     seconds, voice = cp["seconds"], None
+    output = dest
+    if engine == 'wan_fun_control' and not sc.get('set3d'):
+        raise ValueError('Wan Fun Control needs a saved 3D location and rendered camera passes')
+    if sc.get('set3d'):
+        from . import locations3d
+        if engine == 'ltx':
+            from . import film_video
+            voice = _beat_voice(cx, b)
+            if voice:
+                seconds = max(seconds, round(duration_of(voice) + .5, 2))
+                if duration_of(voice) > film_video.MAX_SECONDS:
+                    raise ValueError('Split this spoken line into shorter beats before rendering its 3D camera')
+        elif engine == 'infinitetalk':
+            if int(cx.s['infinitetalk']['fps']) != 25:
+                raise ValueError('The approved InfiniteTalk camera path requires native25fps')
+            seconds = max(seconds, talk_duration(cx, on_screen_lines(b)) + .1)
+        if engine == 'wan_fun_control' and last:
+            raise ValueError('Fun Control uses a starting picture and camera depth; choose first picture only')
+        locations3d.prepare_video(cx, sc, b, engine, seconds, nb if last else None)
+        dest = os.path.splitext(output)[0] + f'_model_{cx.seed + n}.mp4'
     if engine == "vivix":
         from . import film_video
         if spent + price > budget:
@@ -1878,11 +1955,24 @@ def _render_beat_clip(cx: _Ctx, engine: str, sc, b, nb, cp, first, last, dest, n
                                                            [d["speaker"] for d in on_screen_lines(b)],
                                                            gaze=gaze_text(b, cx.names, nb)),
                                cx.abs(first), cx.abs(last) if last else None, seconds, cx.seed + n, dest,
-                               cx.size["video"], voice=voice)
+                               cx.size["video"], voice=voice, **({'job': cx.job} if sc.get('set3d') else {}))
+    elif sc.get('set3d') and engine in {'wan', 'wan_fun_control'}:
+        locations3d.render_wan(cx, b, first, last, seconds, dest, cx.seed + n,
+                               clip_prompt(b, cx.style, cx.names, nb), control=engine == 'wan_fun_control')
     else:
         render_clip(cx.s, clip_prompt(b, cx.style, cx.names, nb), cx.abs(first), cx.abs(last) if last else None,
                     seconds, cx.size["video"], cx.seed + n, dest)
-    return {"seconds": seconds, "voice": voice, "spent": spent}
+    result = {"seconds": seconds, "voice": voice, "spent": spent}
+    if sc.get('set3d'):
+        from . import media
+        media.size_video(cx.s['ffmpeg'], cx.s['ffprobe'], dest, *cx.size['video'])
+        startup = {'image': cx.abs(first), 'audio': os.path.splitext(dest)[0] + '.input.wav'} if engine == 'infinitetalk' else None
+        pasted, metadata = locations3d.paste_video(cx.job, b, dest, cx.s, **({'startup_hold': startup} if startup else {}))
+        shutil.copy2(pasted, output)
+        result['composite3d'] = metadata
+        result['seconds'] = metadata['frames'] / metadata['fps']
+        cx.video3d = {**getattr(cx, 'video3d', {}), b['id']: metadata}
+    return result
 
 
 def _clip_clean(cx: _Ctx, path: str) -> dict:

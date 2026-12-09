@@ -1,0 +1,26 @@
+{
+  "live_url": "http://127.0.0.1:8020",
+  "errors": [],
+  "room": "blue_training_room@v002",
+  "states": [
+    "default",
+    "bench moved"
+  ],
+  "lights": [
+    "day",
+    "night"
+  ],
+  "camera": "cam.training.MASTER",
+  "look_options": [
+    "Original materials",
+    "Natural materials \u00b7 approved camera"
+  ],
+  "map_loaded": true,
+  "no_horizontal_overflow": true,
+  "job_id": "2b1e0d36a4",
+  "job_status": "done",
+  "job_log": [
+    "08:49:37 B1: verified cached camera plates"
+  ],
+  "passed": true
+}

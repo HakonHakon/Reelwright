@@ -1,0 +1,3181 @@
+{
+  "source_state": "/home/hakon/RealAI/Reelwright/.runtime/locations/app-wide-start-state.json",
+  "video": "series/3d_wide_dialogue_integration_demo/episodes/locked_dialogue_with_floor_contacts/film/SC1/B1_locked_dialogue_model_3d_2fca42c7/composite.mp4",
+  "video_sha256": "37fa1f0ec571994b3894218af842db29c715d6a15d31474b74efdac03f38f133",
+  "frames": [
+    {
+      "frame": 1,
+      "sha256": "b14b193f8f62c957dbb314b0a73ea73786d2d18b58cd8ba3272f4fc1888628bf",
+      "outside_union_equal": true,
+      "contacts": [
+        {
+          "actor": "hakon",
+          "sole_pixel": [
+            103.0,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            107.51255934097392,
+            787.5644535906818
+          ],
+          "error_px": 4.533529803638775,
+          "tolerance_px": 12,
+          "passed": true
+        },
+        {
+          "actor": "maryam",
+          "sole_pixel": [
+            471.0,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            468.4874278360272,
+            787.5644514147361
+          ],
+          "error_px": 2.550043421060942,
+          "tolerance_px": 12,
+          "passed": true
+        }
+      ],
+      "likeness": {
+        "maryam": 0.634,
+        "hakon": 0.623
+      },
+      "identity_passed": true
+    },
+    {
+      "frame": 2,
+      "sha256": "5866030a8770a997f0e485900754c1e74662b196cb7301c8da0c04c8db324cee",
+      "outside_union_equal": true,
+      "contacts": [
+        {
+          "actor": "hakon",
+          "sole_pixel": [
+            103.0,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            107.51255934097392,
+            787.5644535906818
+          ],
+          "error_px": 4.533529803638775,
+          "tolerance_px": 12,
+          "passed": true
+        },
+        {
+          "actor": "maryam",
+          "sole_pixel": [
+            471.0,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            468.4874278360272,
+            787.5644514147361
+          ],
+          "error_px": 2.550043421060942,
+          "tolerance_px": 12,
+          "passed": true
+        }
+      ],
+      "likeness": {
+        "maryam": 0.634,
+        "hakon": 0.634
+      },
+      "identity_passed": true
+    },
+    {
+      "frame": 3,
+      "sha256": "1e3f294bea1c9b09cd2ade03cf38af931b8fe1f9768bd1b5fddefb19b2e1afb8",
+      "outside_union_equal": true,
+      "contacts": [
+        {
+          "actor": "hakon",
+          "sole_pixel": [
+            103.0,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            107.51255934097392,
+            787.5644535906818
+          ],
+          "error_px": 4.533529803638775,
+          "tolerance_px": 12,
+          "passed": true
+        },
+        {
+          "actor": "maryam",
+          "sole_pixel": [
+            471.0,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            468.4874278360272,
+            787.5644514147361
+          ],
+          "error_px": 2.550043421060942,
+          "tolerance_px": 12,
+          "passed": true
+        }
+      ],
+      "likeness": {
+        "maryam": 0.636,
+        "hakon": 0.634
+      },
+      "identity_passed": true
+    },
+    {
+      "frame": 4,
+      "sha256": "ac419d9cd8bbdd4d35efbb873b498522fbd8c3dc731172976022b8914e888458",
+      "outside_union_equal": true,
+      "contacts": [
+        {
+          "actor": "hakon",
+          "sole_pixel": [
+            103.5,
+            787.0
+          ],
+          "expected_sole_pixel": [
+            107.51255934097392,
+            787.5644535906818
+          ],
+          "error_px": 4.052066179231357,
+          "tolerance_px": 12,
+          "passed": true
+        },
+        {
+          "actor": "maryam",
+          "sole_pixel": [
+            469.0,
+            787.0
+          ],
+          "expected_sole_pixel": [
+            468.4874278360272,
+            787.5644514147361
+          ],
+          "error_px": 0.7624536857261339,
+          "tolerance_px": 12,
+          "passed": true
+        }
+      ],
+      "likeness": {
+        "maryam": 0.646,
+        "hakon": 0.614
+      },
+      "identity_passed": true
+    },
+    {
+      "frame": 5,
+      "sha256": "5bfa528ef63923fa223a0bdbd1227cbc2f0448f1d2db7eecac21c76781d61c7a",
+      "outside_union_equal": true,
+      "contacts": [
+        {
+          "actor": "hakon",
+          "sole_pixel": [
+            103.0,
+            787.0
+          ],
+          "expected_sole_pixel": [
+            107.51255934097392,
+            787.5644535906818
+          ],
+          "error_px": 4.5477246686496455,
+          "tolerance_px": 12,
+          "passed": true
+        },
+        {
+          "actor": "maryam",
+          "sole_pixel": [
+            472.0,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            468.4874278360272,
+            787.5644514147361
+          ],
+          "error_px": 3.539472528109485,
+          "tolerance_px": 12,
+          "passed": true
+        }
+      ],
+      "likeness": {
+        "maryam": 0.493,
+        "hakon": 0.52
+      },
+      "identity_passed": true
+    },
+    {
+      "frame": 6,
+      "sha256": "52fdfe9921eb5962243b16e5e650f244971c68945b26d19032995f289d567644",
+      "outside_union_equal": true,
+      "contacts": [
+        {
+          "actor": "hakon",
+          "sole_pixel": [
+            103.0,
+            787.0
+          ],
+          "expected_sole_pixel": [
+            107.51255934097392,
+            787.5644535906818
+          ],
+          "error_px": 4.5477246686496455,
+          "tolerance_px": 12,
+          "passed": true
+        },
+        {
+          "actor": "maryam",
+          "sole_pixel": [
+            469.0,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            468.4874278360272,
+            787.5644514147361
+          ],
+          "error_px": 0.6726312462301205,
+          "tolerance_px": 12,
+          "passed": true
+        }
+      ],
+      "likeness": {
+        "maryam": 0.518,
+        "hakon": 0.545
+      },
+      "identity_passed": true
+    },
+    {
+      "frame": 7,
+      "sha256": "87559c9086f2391914b95b8dbdc1e21f5c7df0b89ddc85ceb2ffd07405e262cd",
+      "outside_union_equal": true,
+      "contacts": [
+        {
+          "actor": "hakon",
+          "sole_pixel": [
+            103.0,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            107.51255934097392,
+            787.5644535906818
+          ],
+          "error_px": 4.533529803638775,
+          "tolerance_px": 12,
+          "passed": true
+        },
+        {
+          "actor": "maryam",
+          "sole_pixel": [
+            469.5,
+            787.0
+          ],
+          "expected_sole_pixel": [
+            468.4874278360272,
+            787.5644514147361
+          ],
+          "error_px": 1.1592703683136834,
+          "tolerance_px": 12,
+          "passed": true
+        }
+      ],
+      "likeness": {
+        "maryam": 0.529,
+        "hakon": 0.533
+      },
+      "identity_passed": true
+    },
+    {
+      "frame": 8,
+      "sha256": "c23469b5b60928f1df831f7a129ed5f393f7b738d1720f415837c336f54cf6a2",
+      "outside_union_equal": true,
+      "contacts": [
+        {
+          "actor": "hakon",
+          "sole_pixel": [
+            103.0,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            107.51255934097392,
+            787.5644535906818
+          ],
+          "error_px": 4.533529803638775,
+          "tolerance_px": 12,
+          "passed": true
+        },
+        {
+          "actor": "maryam",
+          "sole_pixel": [
+            470.0,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            468.4874278360272,
+            787.5644514147361
+          ],
+          "error_px": 1.5740321220834852,
+          "tolerance_px": 12,
+          "passed": true
+        }
+      ],
+      "likeness": {
+        "maryam": 0.551,
+        "hakon": 0.531
+      },
+      "identity_passed": true
+    },
+    {
+      "frame": 9,
+      "sha256": "6e0852781b4cfc06b61a5b299bad1a26e85005c86f0b947e82755157fbb80607",
+      "outside_union_equal": true,
+      "contacts": [
+        {
+          "actor": "hakon",
+          "sole_pixel": [
+            103.0,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            107.51255934097392,
+            787.5644535906818
+          ],
+          "error_px": 4.533529803638775,
+          "tolerance_px": 12,
+          "passed": true
+        },
+        {
+          "actor": "maryam",
+          "sole_pixel": [
+            469.0,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            468.4874278360272,
+            787.5644514147361
+          ],
+          "error_px": 0.6726312462301205,
+          "tolerance_px": 12,
+          "passed": true
+        }
+      ],
+      "likeness": {
+        "maryam": 0.479,
+        "hakon": 0.574
+      },
+      "identity_passed": true
+    },
+    {
+      "frame": 10,
+      "sha256": "b74a29045a74d7d4deb9689df7fb94eb4dda8628b80f2df3480fff6a4ef4f9f7",
+      "outside_union_equal": true,
+      "contacts": [
+        {
+          "actor": "hakon",
+          "sole_pixel": [
+            103.5,
+            787.0
+          ],
+          "expected_sole_pixel": [
+            107.51255934097392,
+            787.5644535906818
+          ],
+          "error_px": 4.052066179231357,
+          "tolerance_px": 12,
+          "passed": true
+        },
+        {
+          "actor": "maryam",
+          "sole_pixel": [
+            468.5,
+            787.0
+          ],
+          "expected_sole_pixel": [
+            468.4874278360272,
+            787.5644514147361
+          ],
+          "error_px": 0.5645914088122391,
+          "tolerance_px": 12,
+          "passed": true
+        }
+      ],
+      "likeness": {
+        "maryam": 0.567,
+        "hakon": 0.55
+      },
+      "identity_passed": true
+    },
+    {
+      "frame": 11,
+      "sha256": "756c6cde4cb2f381b93fd4354bcbee5ef5c26f8a8bdca47ba9cd44542443770b",
+      "outside_union_equal": true,
+      "contacts": [
+        {
+          "actor": "hakon",
+          "sole_pixel": [
+            103.0,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            107.51255934097392,
+            787.5644535906818
+          ],
+          "error_px": 4.533529803638775,
+          "tolerance_px": 12,
+          "passed": true
+        },
+        {
+          "actor": "maryam",
+          "sole_pixel": [
+            469.5,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            468.4874278360272,
+            787.5644514147361
+          ],
+          "error_px": 1.1022726329624002,
+          "tolerance_px": 12,
+          "passed": true
+        }
+      ],
+      "likeness": {
+        "maryam": 0.507,
+        "hakon": 0.545
+      },
+      "identity_passed": true
+    },
+    {
+      "frame": 12,
+      "sha256": "daf83d03068c2d7c2e9c207c4a03830ada437470cc34cc056ff018e0adc760a6",
+      "outside_union_equal": true,
+      "contacts": [
+        {
+          "actor": "hakon",
+          "sole_pixel": [
+            102.5,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            107.51255934097392,
+            787.5644535906818
+          ],
+          "error_px": 5.03144629519733,
+          "tolerance_px": 12,
+          "passed": true
+        },
+        {
+          "actor": "maryam",
+          "sole_pixel": [
+            469.0,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            468.4874278360272,
+            787.5644514147361
+          ],
+          "error_px": 0.6726312462301205,
+          "tolerance_px": 12,
+          "passed": true
+        }
+      ],
+      "likeness": {
+        "maryam": 0.597,
+        "hakon": 0.544
+      },
+      "identity_passed": true
+    },
+    {
+      "frame": 13,
+      "sha256": "452857972b5839328f2b764440d37968a03d6534f1df0279b6743674b6bc0e04",
+      "outside_union_equal": true,
+      "contacts": [
+        {
+          "actor": "hakon",
+          "sole_pixel": [
+            102.5,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            107.51255934097392,
+            787.5644535906818
+          ],
+          "error_px": 5.03144629519733,
+          "tolerance_px": 12,
+          "passed": true
+        },
+        {
+          "actor": "maryam",
+          "sole_pixel": [
+            469.0,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            468.4874278360272,
+            787.5644514147361
+          ],
+          "error_px": 0.6726312462301205,
+          "tolerance_px": 12,
+          "passed": true
+        }
+      ],
+      "likeness": {
+        "maryam": 0.503,
+        "hakon": 0.524
+      },
+      "identity_passed": true
+    },
+    {
+      "frame": 14,
+      "sha256": "702c82b1fb64117e675be3684ac0cfbaebacb5cc467e497e4939518c812a7014",
+      "outside_union_equal": true,
+      "contacts": [
+        {
+          "actor": "hakon",
+          "sole_pixel": [
+            102.5,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            107.51255934097392,
+            787.5644535906818
+          ],
+          "error_px": 5.03144629519733,
+          "tolerance_px": 12,
+          "passed": true
+        },
+        {
+          "actor": "maryam",
+          "sole_pixel": [
+            468.5,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            468.4874278360272,
+            787.5644514147361
+          ],
+          "error_px": 0.4357299960208246,
+          "tolerance_px": 12,
+          "passed": true
+        }
+      ],
+      "likeness": {
+        "hakon": 0.528,
+        "maryam": 0.59
+      },
+      "identity_passed": true
+    },
+    {
+      "frame": 15,
+      "sha256": "b847fe6df5a06d4edfdae93b82a5309dcc4384d9af5fb1389e10bb9f9d8d7695",
+      "outside_union_equal": true,
+      "contacts": [
+        {
+          "actor": "hakon",
+          "sole_pixel": [
+            102.5,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            107.51255934097392,
+            787.5644535906818
+          ],
+          "error_px": 5.03144629519733,
+          "tolerance_px": 12,
+          "passed": true
+        },
+        {
+          "actor": "maryam",
+          "sole_pixel": [
+            469.0,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            468.4874278360272,
+            787.5644514147361
+          ],
+          "error_px": 0.6726312462301205,
+          "tolerance_px": 12,
+          "passed": true
+        }
+      ],
+      "likeness": {
+        "maryam": 0.552,
+        "hakon": 0.519
+      },
+      "identity_passed": true
+    },
+    {
+      "frame": 16,
+      "sha256": "86924412c2ea6b518274fe28c4bdb87be1dba0ad7b06b901642303e83e4a2663",
+      "outside_union_equal": true,
+      "contacts": [
+        {
+          "actor": "hakon",
+          "sole_pixel": [
+            102.5,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            107.51255934097392,
+            787.5644535906818
+          ],
+          "error_px": 5.03144629519733,
+          "tolerance_px": 12,
+          "passed": true
+        },
+        {
+          "actor": "maryam",
+          "sole_pixel": [
+            469.0,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            468.4874278360272,
+            787.5644514147361
+          ],
+          "error_px": 0.6726312462301205,
+          "tolerance_px": 12,
+          "passed": true
+        }
+      ],
+      "likeness": {
+        "maryam": 0.512,
+        "hakon": 0.508
+      },
+      "identity_passed": true
+    },
+    {
+      "frame": 17,
+      "sha256": "0bec18f6c3bbafe783cdc91b564cc707f9ac252ff27a1a44a5f15d99d2351094",
+      "outside_union_equal": true,
+      "contacts": [
+        {
+          "actor": "hakon",
+          "sole_pixel": [
+            102.5,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            107.51255934097392,
+            787.5644535906818
+          ],
+          "error_px": 5.03144629519733,
+          "tolerance_px": 12,
+          "passed": true
+        },
+        {
+          "actor": "maryam",
+          "sole_pixel": [
+            468.5,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            468.4874278360272,
+            787.5644514147361
+          ],
+          "error_px": 0.4357299960208246,
+          "tolerance_px": 12,
+          "passed": true
+        }
+      ],
+      "likeness": {
+        "maryam": 0.467,
+        "hakon": 0.502
+      },
+      "identity_passed": true
+    },
+    {
+      "frame": 18,
+      "sha256": "3857a10b5fdc6e50931f4dbf54e4be8bdc0ed78a06e5480b13f1109b2faad5e6",
+      "outside_union_equal": true,
+      "contacts": [
+        {
+          "actor": "hakon",
+          "sole_pixel": [
+            102.5,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            107.51255934097392,
+            787.5644535906818
+          ],
+          "error_px": 5.03144629519733,
+          "tolerance_px": 12,
+          "passed": true
+        },
+        {
+          "actor": "maryam",
+          "sole_pixel": [
+            469.0,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            468.4874278360272,
+            787.5644514147361
+          ],
+          "error_px": 0.6726312462301205,
+          "tolerance_px": 12,
+          "passed": true
+        }
+      ],
+      "likeness": {
+        "maryam": 0.546,
+        "hakon": 0.521
+      },
+      "identity_passed": true
+    },
+    {
+      "frame": 19,
+      "sha256": "34a4c5f61e7971538817a21c2fdbe0d0873019a9ff1353236b702a3ba8295c49",
+      "outside_union_equal": true,
+      "contacts": [
+        {
+          "actor": "hakon",
+          "sole_pixel": [
+            103.0,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            107.51255934097392,
+            787.5644535906818
+          ],
+          "error_px": 4.533529803638775,
+          "tolerance_px": 12,
+          "passed": true
+        },
+        {
+          "actor": "maryam",
+          "sole_pixel": [
+            468.5,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            468.4874278360272,
+            787.5644514147361
+          ],
+          "error_px": 0.4357299960208246,
+          "tolerance_px": 12,
+          "passed": true
+        }
+      ],
+      "likeness": {
+        "maryam": 0.53,
+        "hakon": 0.519
+      },
+      "identity_passed": true
+    },
+    {
+      "frame": 20,
+      "sha256": "25b602c4cbe3fcbf67513657ca8333965c9fb2c937c53fa040f9b5ef638e8d79",
+      "outside_union_equal": true,
+      "contacts": [
+        {
+          "actor": "hakon",
+          "sole_pixel": [
+            103.0,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            107.51255934097392,
+            787.5644535906818
+          ],
+          "error_px": 4.533529803638775,
+          "tolerance_px": 12,
+          "passed": true
+        },
+        {
+          "actor": "maryam",
+          "sole_pixel": [
+            469.0,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            468.4874278360272,
+            787.5644514147361
+          ],
+          "error_px": 0.6726312462301205,
+          "tolerance_px": 12,
+          "passed": true
+        }
+      ],
+      "likeness": {
+        "maryam": 0.518,
+        "hakon": 0.5
+      },
+      "identity_passed": true
+    },
+    {
+      "frame": 21,
+      "sha256": "c8a547556824d23369903a4babcd2f67e67d23f7583ec89325c4f806003076ef",
+      "outside_union_equal": true,
+      "contacts": [
+        {
+          "actor": "hakon",
+          "sole_pixel": [
+            103.0,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            107.51255934097392,
+            787.5644535906818
+          ],
+          "error_px": 4.533529803638775,
+          "tolerance_px": 12,
+          "passed": true
+        },
+        {
+          "actor": "maryam",
+          "sole_pixel": [
+            468.0,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            468.4874278360272,
+            787.5644514147361
+          ],
+          "error_px": 0.65367305700903,
+          "tolerance_px": 12,
+          "passed": true
+        }
+      ],
+      "likeness": {
+        "maryam": 0.517,
+        "hakon": 0.524
+      },
+      "identity_passed": true
+    },
+    {
+      "frame": 22,
+      "sha256": "6d4ed9904d934bd5d1fa8d435f8147a2aada046b1b4fb33aa87a220308851f86",
+      "outside_union_equal": true,
+      "contacts": [
+        {
+          "actor": "hakon",
+          "sole_pixel": [
+            103.0,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            107.51255934097392,
+            787.5644535906818
+          ],
+          "error_px": 4.533529803638775,
+          "tolerance_px": 12,
+          "passed": true
+        },
+        {
+          "actor": "maryam",
+          "sole_pixel": [
+            471.0,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            468.4874278360272,
+            787.5644514147361
+          ],
+          "error_px": 2.550043421060942,
+          "tolerance_px": 12,
+          "passed": true
+        }
+      ],
+      "likeness": {
+        "maryam": 0.549,
+        "hakon": 0.584
+      },
+      "identity_passed": true
+    },
+    {
+      "frame": 23,
+      "sha256": "3c93c28d93c472dc80ae6765c878693c9636c6d530c7d751c4553f1cd54c5df5",
+      "outside_union_equal": true,
+      "contacts": [
+        {
+          "actor": "hakon",
+          "sole_pixel": [
+            103.0,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            107.51255934097392,
+            787.5644535906818
+          ],
+          "error_px": 4.533529803638775,
+          "tolerance_px": 12,
+          "passed": true
+        },
+        {
+          "actor": "maryam",
+          "sole_pixel": [
+            469.0,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            468.4874278360272,
+            787.5644514147361
+          ],
+          "error_px": 0.6726312462301205,
+          "tolerance_px": 12,
+          "passed": true
+        }
+      ],
+      "likeness": {
+        "maryam": 0.534,
+        "hakon": 0.51
+      },
+      "identity_passed": true
+    },
+    {
+      "frame": 24,
+      "sha256": "954ce628af75525ba6e730cae94273212bdb5fe6eb5ab72e0a8e29d8c74cc157",
+      "outside_union_equal": true,
+      "contacts": [
+        {
+          "actor": "hakon",
+          "sole_pixel": [
+            102.5,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            107.51255934097392,
+            787.5644535906818
+          ],
+          "error_px": 5.03144629519733,
+          "tolerance_px": 12,
+          "passed": true
+        },
+        {
+          "actor": "maryam",
+          "sole_pixel": [
+            469.0,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            468.4874278360272,
+            787.5644514147361
+          ],
+          "error_px": 0.6726312462301205,
+          "tolerance_px": 12,
+          "passed": true
+        }
+      ],
+      "likeness": {
+        "maryam": 0.599,
+        "hakon": 0.55
+      },
+      "identity_passed": true
+    },
+    {
+      "frame": 25,
+      "sha256": "4744f53467cfbb32228009a4a105d7850bb91f799ab984bde2001c0736d8ece6",
+      "outside_union_equal": true,
+      "contacts": [
+        {
+          "actor": "hakon",
+          "sole_pixel": [
+            103.0,
+            787.0
+          ],
+          "expected_sole_pixel": [
+            107.51255934097392,
+            787.5644535906818
+          ],
+          "error_px": 4.5477246686496455,
+          "tolerance_px": 12,
+          "passed": true
+        },
+        {
+          "actor": "maryam",
+          "sole_pixel": [
+            469.0,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            468.4874278360272,
+            787.5644514147361
+          ],
+          "error_px": 0.6726312462301205,
+          "tolerance_px": 12,
+          "passed": true
+        }
+      ],
+      "likeness": {
+        "hakon": 0.529,
+        "maryam": 0.57
+      },
+      "identity_passed": true
+    },
+    {
+      "frame": 26,
+      "sha256": "07e31ac7fbcdb8161500469eab459c410b1fd1d23cc456979f4910fa630c3573",
+      "outside_union_equal": true,
+      "contacts": [
+        {
+          "actor": "hakon",
+          "sole_pixel": [
+            102.5,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            107.51255934097392,
+            787.5644535906818
+          ],
+          "error_px": 5.03144629519733,
+          "tolerance_px": 12,
+          "passed": true
+        },
+        {
+          "actor": "maryam",
+          "sole_pixel": [
+            471.0,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            468.4874278360272,
+            787.5644514147361
+          ],
+          "error_px": 2.550043421060942,
+          "tolerance_px": 12,
+          "passed": true
+        }
+      ],
+      "likeness": {
+        "hakon": 0.554,
+        "maryam": 0.546
+      },
+      "identity_passed": true
+    },
+    {
+      "frame": 27,
+      "sha256": "a379c20c42bce33563ab0cebac3faef0b93dede5cfa7ce02e9fabf491be72e8c",
+      "outside_union_equal": true,
+      "contacts": [
+        {
+          "actor": "hakon",
+          "sole_pixel": [
+            102.5,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            107.51255934097392,
+            787.5644535906818
+          ],
+          "error_px": 5.03144629519733,
+          "tolerance_px": 12,
+          "passed": true
+        },
+        {
+          "actor": "maryam",
+          "sole_pixel": [
+            468.5,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            468.4874278360272,
+            787.5644514147361
+          ],
+          "error_px": 0.4357299960208246,
+          "tolerance_px": 12,
+          "passed": true
+        }
+      ],
+      "likeness": {
+        "maryam": 0.582,
+        "hakon": 0.555
+      },
+      "identity_passed": true
+    },
+    {
+      "frame": 28,
+      "sha256": "f69e28dedc57747ac9d029fc9978e612cd6a38d7d8f138e62da6af1bed56d138",
+      "outside_union_equal": true,
+      "contacts": [
+        {
+          "actor": "hakon",
+          "sole_pixel": [
+            103.0,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            107.51255934097392,
+            787.5644535906818
+          ],
+          "error_px": 4.533529803638775,
+          "tolerance_px": 12,
+          "passed": true
+        },
+        {
+          "actor": "maryam",
+          "sole_pixel": [
+            471.0,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            468.4874278360272,
+            787.5644514147361
+          ],
+          "error_px": 2.550043421060942,
+          "tolerance_px": 12,
+          "passed": true
+        }
+      ],
+      "likeness": {
+        "maryam": 0.622,
+        "hakon": 0.488
+      },
+      "identity_passed": true
+    },
+    {
+      "frame": 29,
+      "sha256": "f03ed7cae13187186968f618faa96a14a1c39bf9ec53e8e241f6cf6b6486d95a",
+      "outside_union_equal": true,
+      "contacts": [
+        {
+          "actor": "hakon",
+          "sole_pixel": [
+            103.0,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            107.51255934097392,
+            787.5644535906818
+          ],
+          "error_px": 4.533529803638775,
+          "tolerance_px": 12,
+          "passed": true
+        },
+        {
+          "actor": "maryam",
+          "sole_pixel": [
+            469.0,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            468.4874278360272,
+            787.5644514147361
+          ],
+          "error_px": 0.6726312462301205,
+          "tolerance_px": 12,
+          "passed": true
+        }
+      ],
+      "likeness": {
+        "maryam": 0.587,
+        "hakon": 0.525
+      },
+      "identity_passed": true
+    },
+    {
+      "frame": 30,
+      "sha256": "648c5c36d0a41934c6f82c4e0b38dc3c9245b79ede2e3fe93565da0675b3f6a9",
+      "outside_union_equal": true,
+      "contacts": [
+        {
+          "actor": "hakon",
+          "sole_pixel": [
+            102.5,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            107.51255934097392,
+            787.5644535906818
+          ],
+          "error_px": 5.03144629519733,
+          "tolerance_px": 12,
+          "passed": true
+        },
+        {
+          "actor": "maryam",
+          "sole_pixel": [
+            468.0,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            468.4874278360272,
+            787.5644514147361
+          ],
+          "error_px": 0.65367305700903,
+          "tolerance_px": 12,
+          "passed": true
+        }
+      ],
+      "likeness": {
+        "maryam": 0.543,
+        "hakon": 0.528
+      },
+      "identity_passed": true
+    },
+    {
+      "frame": 31,
+      "sha256": "4dfcf134ff7884326173a376c5ca51f15f73ff1bf2e9fc4eeab477a57fa04f2b",
+      "outside_union_equal": true,
+      "contacts": [
+        {
+          "actor": "hakon",
+          "sole_pixel": [
+            103.0,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            107.51255934097392,
+            787.5644535906818
+          ],
+          "error_px": 4.533529803638775,
+          "tolerance_px": 12,
+          "passed": true
+        },
+        {
+          "actor": "maryam",
+          "sole_pixel": [
+            469.0,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            468.4874278360272,
+            787.5644514147361
+          ],
+          "error_px": 0.6726312462301205,
+          "tolerance_px": 12,
+          "passed": true
+        }
+      ],
+      "likeness": {
+        "maryam": 0.59,
+        "hakon": 0.547
+      },
+      "identity_passed": true
+    },
+    {
+      "frame": 32,
+      "sha256": "89aa3361ad723d29eaeefc39c220e785de89a66e8bc8ae025af1647cf82dc6b2",
+      "outside_union_equal": true,
+      "contacts": [
+        {
+          "actor": "hakon",
+          "sole_pixel": [
+            103.0,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            107.51255934097392,
+            787.5644535906818
+          ],
+          "error_px": 4.533529803638775,
+          "tolerance_px": 12,
+          "passed": true
+        },
+        {
+          "actor": "maryam",
+          "sole_pixel": [
+            469.0,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            468.4874278360272,
+            787.5644514147361
+          ],
+          "error_px": 0.6726312462301205,
+          "tolerance_px": 12,
+          "passed": true
+        }
+      ],
+      "likeness": {
+        "maryam": 0.611,
+        "hakon": 0.521
+      },
+      "identity_passed": true
+    },
+    {
+      "frame": 33,
+      "sha256": "d83787dd52eadb111977760159cf19ba5d020ac277e5bd216ef1631315a1043d",
+      "outside_union_equal": true,
+      "contacts": [
+        {
+          "actor": "hakon",
+          "sole_pixel": [
+            102.5,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            107.51255934097392,
+            787.5644535906818
+          ],
+          "error_px": 5.03144629519733,
+          "tolerance_px": 12,
+          "passed": true
+        },
+        {
+          "actor": "maryam",
+          "sole_pixel": [
+            469.0,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            468.4874278360272,
+            787.5644514147361
+          ],
+          "error_px": 0.6726312462301205,
+          "tolerance_px": 12,
+          "passed": true
+        }
+      ],
+      "likeness": {
+        "hakon": 0.471,
+        "maryam": 0.6
+      },
+      "identity_passed": true
+    },
+    {
+      "frame": 34,
+      "sha256": "1350726e1fdafdfba895fe2d47ac90aca461f180180b2f0ce43d6bb0b5312a63",
+      "outside_union_equal": true,
+      "contacts": [
+        {
+          "actor": "hakon",
+          "sole_pixel": [
+            102.5,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            107.51255934097392,
+            787.5644535906818
+          ],
+          "error_px": 5.03144629519733,
+          "tolerance_px": 12,
+          "passed": true
+        },
+        {
+          "actor": "maryam",
+          "sole_pixel": [
+            469.0,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            468.4874278360272,
+            787.5644514147361
+          ],
+          "error_px": 0.6726312462301205,
+          "tolerance_px": 12,
+          "passed": true
+        }
+      ],
+      "likeness": {
+        "hakon": 0.491,
+        "maryam": 0.577
+      },
+      "identity_passed": true
+    },
+    {
+      "frame": 35,
+      "sha256": "5588931471f74352622c492df8f64201e5484ad5c66ac327462707101ae8c1c1",
+      "outside_union_equal": true,
+      "contacts": [
+        {
+          "actor": "hakon",
+          "sole_pixel": [
+            102.5,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            107.51255934097392,
+            787.5644535906818
+          ],
+          "error_px": 5.03144629519733,
+          "tolerance_px": 12,
+          "passed": true
+        },
+        {
+          "actor": "maryam",
+          "sole_pixel": [
+            469.0,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            468.4874278360272,
+            787.5644514147361
+          ],
+          "error_px": 0.6726312462301205,
+          "tolerance_px": 12,
+          "passed": true
+        }
+      ],
+      "likeness": {
+        "hakon": 0.504,
+        "maryam": 0.567
+      },
+      "identity_passed": true
+    },
+    {
+      "frame": 36,
+      "sha256": "4634b3abc66efa6171f42307f6f21f76227fc182740c54a9656cad1c80e99a91",
+      "outside_union_equal": true,
+      "contacts": [
+        {
+          "actor": "hakon",
+          "sole_pixel": [
+            102.5,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            107.51255934097392,
+            787.5644535906818
+          ],
+          "error_px": 5.03144629519733,
+          "tolerance_px": 12,
+          "passed": true
+        },
+        {
+          "actor": "maryam",
+          "sole_pixel": [
+            469.0,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            468.4874278360272,
+            787.5644514147361
+          ],
+          "error_px": 0.6726312462301205,
+          "tolerance_px": 12,
+          "passed": true
+        }
+      ],
+      "likeness": {
+        "hakon": 0.46,
+        "maryam": 0.586
+      },
+      "identity_passed": true
+    },
+    {
+      "frame": 37,
+      "sha256": "64a7e09e214bd853f9f99c902b6e83983cee009fa6d90552f46f44efe80a2bd7",
+      "outside_union_equal": true,
+      "contacts": [
+        {
+          "actor": "hakon",
+          "sole_pixel": [
+            102.5,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            107.51255934097392,
+            787.5644535906818
+          ],
+          "error_px": 5.03144629519733,
+          "tolerance_px": 12,
+          "passed": true
+        },
+        {
+          "actor": "maryam",
+          "sole_pixel": [
+            471.0,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            468.4874278360272,
+            787.5644514147361
+          ],
+          "error_px": 2.550043421060942,
+          "tolerance_px": 12,
+          "passed": true
+        }
+      ],
+      "likeness": {
+        "hakon": 0.462,
+        "maryam": 0.488
+      },
+      "identity_passed": true
+    },
+    {
+      "frame": 38,
+      "sha256": "52a03a4604134c8c2a19d8c711d2c475806e69d6b95a714414e79f85fa63c7c2",
+      "outside_union_equal": true,
+      "contacts": [
+        {
+          "actor": "hakon",
+          "sole_pixel": [
+            102.5,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            107.51255934097392,
+            787.5644535906818
+          ],
+          "error_px": 5.03144629519733,
+          "tolerance_px": 12,
+          "passed": true
+        },
+        {
+          "actor": "maryam",
+          "sole_pixel": [
+            469.0,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            468.4874278360272,
+            787.5644514147361
+          ],
+          "error_px": 0.6726312462301205,
+          "tolerance_px": 12,
+          "passed": true
+        }
+      ],
+      "likeness": {
+        "maryam": 0.62,
+        "hakon": 0.5
+      },
+      "identity_passed": true
+    },
+    {
+      "frame": 39,
+      "sha256": "77396c9ba26e37bfacacf9a94021524736014e6e26e1112c04b16c05ee227779",
+      "outside_union_equal": true,
+      "contacts": [
+        {
+          "actor": "hakon",
+          "sole_pixel": [
+            102.5,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            107.51255934097392,
+            787.5644535906818
+          ],
+          "error_px": 5.03144629519733,
+          "tolerance_px": 12,
+          "passed": true
+        },
+        {
+          "actor": "maryam",
+          "sole_pixel": [
+            469.0,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            468.4874278360272,
+            787.5644514147361
+          ],
+          "error_px": 0.6726312462301205,
+          "tolerance_px": 12,
+          "passed": true
+        }
+      ],
+      "likeness": {
+        "maryam": 0.606,
+        "hakon": 0.527
+      },
+      "identity_passed": true
+    },
+    {
+      "frame": 40,
+      "sha256": "36663b99d62c2def745815e073d91ec8b8bd27401e89096a1a0df28f2f3e441f",
+      "outside_union_equal": true,
+      "contacts": [
+        {
+          "actor": "hakon",
+          "sole_pixel": [
+            102.5,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            107.51255934097392,
+            787.5644535906818
+          ],
+          "error_px": 5.03144629519733,
+          "tolerance_px": 12,
+          "passed": true
+        },
+        {
+          "actor": "maryam",
+          "sole_pixel": [
+            469.0,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            468.4874278360272,
+            787.5644514147361
+          ],
+          "error_px": 0.6726312462301205,
+          "tolerance_px": 12,
+          "passed": true
+        }
+      ],
+      "likeness": {
+        "maryam": 0.634,
+        "hakon": 0.531
+      },
+      "identity_passed": true
+    },
+    {
+      "frame": 41,
+      "sha256": "3f6015b77bd02a7f845aec69233dda34967205d42ac57b750141f375a1103252",
+      "outside_union_equal": true,
+      "contacts": [
+        {
+          "actor": "hakon",
+          "sole_pixel": [
+            102.0,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            107.51255934097392,
+            787.5644535906818
+          ],
+          "error_px": 5.529738796944108,
+          "tolerance_px": 12,
+          "passed": true
+        },
+        {
+          "actor": "maryam",
+          "sole_pixel": [
+            469.0,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            468.4874278360272,
+            787.5644514147361
+          ],
+          "error_px": 0.6726312462301205,
+          "tolerance_px": 12,
+          "passed": true
+        }
+      ],
+      "likeness": {
+        "maryam": 0.638,
+        "hakon": 0.536
+      },
+      "identity_passed": true
+    },
+    {
+      "frame": 42,
+      "sha256": "52fef3748473d1ceb502e4729b441df2510b6c3be103a781ffa595afd1890c8c",
+      "outside_union_equal": true,
+      "contacts": [
+        {
+          "actor": "hakon",
+          "sole_pixel": [
+            102.0,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            107.51255934097392,
+            787.5644535906818
+          ],
+          "error_px": 5.529738796944108,
+          "tolerance_px": 12,
+          "passed": true
+        },
+        {
+          "actor": "maryam",
+          "sole_pixel": [
+            469.0,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            468.4874278360272,
+            787.5644514147361
+          ],
+          "error_px": 0.6726312462301205,
+          "tolerance_px": 12,
+          "passed": true
+        }
+      ],
+      "likeness": {
+        "maryam": 0.653,
+        "hakon": 0.591
+      },
+      "identity_passed": true
+    },
+    {
+      "frame": 43,
+      "sha256": "abf32a1f32650194126b9ad0c447968a1bf28cce293f0e9a13cfa5d690f0bea2",
+      "outside_union_equal": true,
+      "contacts": [
+        {
+          "actor": "hakon",
+          "sole_pixel": [
+            102.5,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            107.51255934097392,
+            787.5644535906818
+          ],
+          "error_px": 5.03144629519733,
+          "tolerance_px": 12,
+          "passed": true
+        },
+        {
+          "actor": "maryam",
+          "sole_pixel": [
+            471.0,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            468.4874278360272,
+            787.5644514147361
+          ],
+          "error_px": 2.550043421060942,
+          "tolerance_px": 12,
+          "passed": true
+        }
+      ],
+      "likeness": {
+        "maryam": 0.537,
+        "hakon": 0.512
+      },
+      "identity_passed": true
+    },
+    {
+      "frame": 44,
+      "sha256": "c9c0b7fa1be4be8db1aa86213df80380a3e6012ce6e28649035632db724ae191",
+      "outside_union_equal": true,
+      "contacts": [
+        {
+          "actor": "hakon",
+          "sole_pixel": [
+            102.5,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            107.51255934097392,
+            787.5644535906818
+          ],
+          "error_px": 5.03144629519733,
+          "tolerance_px": 12,
+          "passed": true
+        },
+        {
+          "actor": "maryam",
+          "sole_pixel": [
+            471.0,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            468.4874278360272,
+            787.5644514147361
+          ],
+          "error_px": 2.550043421060942,
+          "tolerance_px": 12,
+          "passed": true
+        }
+      ],
+      "likeness": {
+        "maryam": 0.562,
+        "hakon": 0.57
+      },
+      "identity_passed": true
+    },
+    {
+      "frame": 45,
+      "sha256": "6dd89aa915ae42ce7b9216388739e164eb40b7692f295ff5115dfd1659e677fa",
+      "outside_union_equal": true,
+      "contacts": [
+        {
+          "actor": "hakon",
+          "sole_pixel": [
+            102.5,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            107.51255934097392,
+            787.5644535906818
+          ],
+          "error_px": 5.03144629519733,
+          "tolerance_px": 12,
+          "passed": true
+        },
+        {
+          "actor": "maryam",
+          "sole_pixel": [
+            471.0,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            468.4874278360272,
+            787.5644514147361
+          ],
+          "error_px": 2.550043421060942,
+          "tolerance_px": 12,
+          "passed": true
+        }
+      ],
+      "likeness": {
+        "maryam": 0.575,
+        "hakon": 0.522
+      },
+      "identity_passed": true
+    },
+    {
+      "frame": 46,
+      "sha256": "f57a6b77f6915971f3cc7c2faa796462ba63e7082e2377686dbf0b6770713c74",
+      "outside_union_equal": true,
+      "contacts": [
+        {
+          "actor": "hakon",
+          "sole_pixel": [
+            102.5,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            107.51255934097392,
+            787.5644535906818
+          ],
+          "error_px": 5.03144629519733,
+          "tolerance_px": 12,
+          "passed": true
+        },
+        {
+          "actor": "maryam",
+          "sole_pixel": [
+            471.0,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            468.4874278360272,
+            787.5644514147361
+          ],
+          "error_px": 2.550043421060942,
+          "tolerance_px": 12,
+          "passed": true
+        }
+      ],
+      "likeness": {
+        "maryam": 0.627,
+        "hakon": 0.497
+      },
+      "identity_passed": true
+    },
+    {
+      "frame": 47,
+      "sha256": "911513d3ecc12af6ad6cbf1ce8eef88e1865dbcef461aad14f62f49f87766e56",
+      "outside_union_equal": true,
+      "contacts": [
+        {
+          "actor": "hakon",
+          "sole_pixel": [
+            102.5,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            107.51255934097392,
+            787.5644535906818
+          ],
+          "error_px": 5.03144629519733,
+          "tolerance_px": 12,
+          "passed": true
+        },
+        {
+          "actor": "maryam",
+          "sole_pixel": [
+            471.0,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            468.4874278360272,
+            787.5644514147361
+          ],
+          "error_px": 2.550043421060942,
+          "tolerance_px": 12,
+          "passed": true
+        }
+      ],
+      "likeness": {
+        "maryam": 0.648,
+        "hakon": 0.51
+      },
+      "identity_passed": true
+    },
+    {
+      "frame": 48,
+      "sha256": "16a244b5156c525b689470c48f15411834541fa488816a00297e5bc4a1da31df",
+      "outside_union_equal": true,
+      "contacts": [
+        {
+          "actor": "hakon",
+          "sole_pixel": [
+            102.5,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            107.51255934097392,
+            787.5644535906818
+          ],
+          "error_px": 5.03144629519733,
+          "tolerance_px": 12,
+          "passed": true
+        },
+        {
+          "actor": "maryam",
+          "sole_pixel": [
+            469.0,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            468.4874278360272,
+            787.5644514147361
+          ],
+          "error_px": 0.6726312462301205,
+          "tolerance_px": 12,
+          "passed": true
+        }
+      ],
+      "likeness": {
+        "maryam": 0.646,
+        "hakon": 0.531
+      },
+      "identity_passed": true
+    },
+    {
+      "frame": 49,
+      "sha256": "0708c6d436d821544069df9416f28e08f9e3cd00592a07bfff782e7f65564c23",
+      "outside_union_equal": true,
+      "contacts": [
+        {
+          "actor": "hakon",
+          "sole_pixel": [
+            102.5,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            107.51255934097392,
+            787.5644535906818
+          ],
+          "error_px": 5.03144629519733,
+          "tolerance_px": 12,
+          "passed": true
+        },
+        {
+          "actor": "maryam",
+          "sole_pixel": [
+            469.0,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            468.4874278360272,
+            787.5644514147361
+          ],
+          "error_px": 0.6726312462301205,
+          "tolerance_px": 12,
+          "passed": true
+        }
+      ],
+      "likeness": {
+        "maryam": 0.627,
+        "hakon": 0.542
+      },
+      "identity_passed": true
+    },
+    {
+      "frame": 50,
+      "sha256": "5805488ebf5aac590a1e9b20417fce39bb588f070ed410aa9dac3b384a254a01",
+      "outside_union_equal": true,
+      "contacts": [
+        {
+          "actor": "hakon",
+          "sole_pixel": [
+            102.5,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            107.51255934097392,
+            787.5644535906818
+          ],
+          "error_px": 5.03144629519733,
+          "tolerance_px": 12,
+          "passed": true
+        },
+        {
+          "actor": "maryam",
+          "sole_pixel": [
+            469.0,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            468.4874278360272,
+            787.5644514147361
+          ],
+          "error_px": 0.6726312462301205,
+          "tolerance_px": 12,
+          "passed": true
+        }
+      ],
+      "likeness": {
+        "maryam": 0.578,
+        "hakon": 0.525
+      },
+      "identity_passed": true
+    },
+    {
+      "frame": 51,
+      "sha256": "666804fe2fcaa790a410a6c5752dcbd9ea21ce2710df7249509ae7da2eef7331",
+      "outside_union_equal": true,
+      "contacts": [
+        {
+          "actor": "hakon",
+          "sole_pixel": [
+            102.5,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            107.51255934097392,
+            787.5644535906818
+          ],
+          "error_px": 5.03144629519733,
+          "tolerance_px": 12,
+          "passed": true
+        },
+        {
+          "actor": "maryam",
+          "sole_pixel": [
+            469.0,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            468.4874278360272,
+            787.5644514147361
+          ],
+          "error_px": 0.6726312462301205,
+          "tolerance_px": 12,
+          "passed": true
+        }
+      ],
+      "likeness": {
+        "hakon": 0.514,
+        "maryam": 0.471
+      },
+      "identity_passed": true
+    },
+    {
+      "frame": 52,
+      "sha256": "7a6cd0270b3e736ef4d6997b693d6f26ac40d0a06c6934085aaae628ae284863",
+      "outside_union_equal": true,
+      "contacts": [
+        {
+          "actor": "hakon",
+          "sole_pixel": [
+            102.5,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            107.51255934097392,
+            787.5644535906818
+          ],
+          "error_px": 5.03144629519733,
+          "tolerance_px": 12,
+          "passed": true
+        },
+        {
+          "actor": "maryam",
+          "sole_pixel": [
+            471.0,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            468.4874278360272,
+            787.5644514147361
+          ],
+          "error_px": 2.550043421060942,
+          "tolerance_px": 12,
+          "passed": true
+        }
+      ],
+      "likeness": {
+        "hakon": 0.485,
+        "maryam": 0.545
+      },
+      "identity_passed": true
+    },
+    {
+      "frame": 53,
+      "sha256": "f13084966592b5084dc7e7836af2780fafdb511be4094e432e367046da62c1b2",
+      "outside_union_equal": true,
+      "contacts": [
+        {
+          "actor": "hakon",
+          "sole_pixel": [
+            102.5,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            107.51255934097392,
+            787.5644535906818
+          ],
+          "error_px": 5.03144629519733,
+          "tolerance_px": 12,
+          "passed": true
+        },
+        {
+          "actor": "maryam",
+          "sole_pixel": [
+            471.0,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            468.4874278360272,
+            787.5644514147361
+          ],
+          "error_px": 2.550043421060942,
+          "tolerance_px": 12,
+          "passed": true
+        }
+      ],
+      "likeness": {
+        "hakon": 0.566,
+        "maryam": 0.551
+      },
+      "identity_passed": true
+    },
+    {
+      "frame": 54,
+      "sha256": "b1d4aaf692ec66e077166b8de86cac313710cff3d99f7db481bcba4e108d4992",
+      "outside_union_equal": true,
+      "contacts": [
+        {
+          "actor": "hakon",
+          "sole_pixel": [
+            103.0,
+            787.0
+          ],
+          "expected_sole_pixel": [
+            107.51255934097392,
+            787.5644535906818
+          ],
+          "error_px": 4.5477246686496455,
+          "tolerance_px": 12,
+          "passed": true
+        },
+        {
+          "actor": "maryam",
+          "sole_pixel": [
+            470.5,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            468.4874278360272,
+            787.5644514147361
+          ],
+          "error_px": 2.0591622775593517,
+          "tolerance_px": 12,
+          "passed": true
+        }
+      ],
+      "likeness": {
+        "hakon": 0.537,
+        "maryam": 0.55
+      },
+      "identity_passed": true
+    },
+    {
+      "frame": 55,
+      "sha256": "fcd5d8f18eb9fbd59528364685ec7e46f356e8e23b8c672220cbf72cdbedc4a9",
+      "outside_union_equal": true,
+      "contacts": [
+        {
+          "actor": "hakon",
+          "sole_pixel": [
+            102.5,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            107.51255934097392,
+            787.5644535906818
+          ],
+          "error_px": 5.03144629519733,
+          "tolerance_px": 12,
+          "passed": true
+        },
+        {
+          "actor": "maryam",
+          "sole_pixel": [
+            471.0,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            468.4874278360272,
+            787.5644514147361
+          ],
+          "error_px": 2.550043421060942,
+          "tolerance_px": 12,
+          "passed": true
+        }
+      ],
+      "likeness": {
+        "hakon": 0.515,
+        "maryam": 0.592
+      },
+      "identity_passed": true
+    },
+    {
+      "frame": 56,
+      "sha256": "d7e96cd2a4006f2280a2e5d1a62753d055edac82ad9567ff6bedaf30fcc2d4d0",
+      "outside_union_equal": true,
+      "contacts": [
+        {
+          "actor": "hakon",
+          "sole_pixel": [
+            103.0,
+            787.0
+          ],
+          "expected_sole_pixel": [
+            107.51255934097392,
+            787.5644535906818
+          ],
+          "error_px": 4.5477246686496455,
+          "tolerance_px": 12,
+          "passed": true
+        },
+        {
+          "actor": "maryam",
+          "sole_pixel": [
+            471.0,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            468.4874278360272,
+            787.5644514147361
+          ],
+          "error_px": 2.550043421060942,
+          "tolerance_px": 12,
+          "passed": true
+        }
+      ],
+      "likeness": {
+        "hakon": 0.536,
+        "maryam": 0.591
+      },
+      "identity_passed": true
+    },
+    {
+      "frame": 57,
+      "sha256": "dcf0205d8094ec621ece122334c50572f270e1b8a8c3874a21f57b0f3c5abe20",
+      "outside_union_equal": true,
+      "contacts": [
+        {
+          "actor": "hakon",
+          "sole_pixel": [
+            103.0,
+            787.0
+          ],
+          "expected_sole_pixel": [
+            107.51255934097392,
+            787.5644535906818
+          ],
+          "error_px": 4.5477246686496455,
+          "tolerance_px": 12,
+          "passed": true
+        },
+        {
+          "actor": "maryam",
+          "sole_pixel": [
+            471.0,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            468.4874278360272,
+            787.5644514147361
+          ],
+          "error_px": 2.550043421060942,
+          "tolerance_px": 12,
+          "passed": true
+        }
+      ],
+      "likeness": {
+        "hakon": 0.545,
+        "maryam": 0.587
+      },
+      "identity_passed": true
+    },
+    {
+      "frame": 58,
+      "sha256": "ab90ad9192db1394587d9e68eb8c625e09cd6135147cebfa55d372b836646b89",
+      "outside_union_equal": true,
+      "contacts": [
+        {
+          "actor": "hakon",
+          "sole_pixel": [
+            103.0,
+            787.0
+          ],
+          "expected_sole_pixel": [
+            107.51255934097392,
+            787.5644535906818
+          ],
+          "error_px": 4.5477246686496455,
+          "tolerance_px": 12,
+          "passed": true
+        },
+        {
+          "actor": "maryam",
+          "sole_pixel": [
+            470.5,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            468.4874278360272,
+            787.5644514147361
+          ],
+          "error_px": 2.0591622775593517,
+          "tolerance_px": 12,
+          "passed": true
+        }
+      ],
+      "likeness": {
+        "hakon": 0.533,
+        "maryam": 0.582
+      },
+      "identity_passed": true
+    },
+    {
+      "frame": 59,
+      "sha256": "e5ff07d159b9dc24ee753f0c80de6d2f8787a603807668fbf931d059a25c6a6e",
+      "outside_union_equal": true,
+      "contacts": [
+        {
+          "actor": "hakon",
+          "sole_pixel": [
+            103.0,
+            787.0
+          ],
+          "expected_sole_pixel": [
+            107.51255934097392,
+            787.5644535906818
+          ],
+          "error_px": 4.5477246686496455,
+          "tolerance_px": 12,
+          "passed": true
+        },
+        {
+          "actor": "maryam",
+          "sole_pixel": [
+            470.5,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            468.4874278360272,
+            787.5644514147361
+          ],
+          "error_px": 2.0591622775593517,
+          "tolerance_px": 12,
+          "passed": true
+        }
+      ],
+      "likeness": {
+        "maryam": 0.581,
+        "hakon": 0.539
+      },
+      "identity_passed": true
+    },
+    {
+      "frame": 60,
+      "sha256": "2f26cee8191dd725ff538439e8d3f3bbdb3a7ad71a9bbef122a5018b237e5316",
+      "outside_union_equal": true,
+      "contacts": [
+        {
+          "actor": "hakon",
+          "sole_pixel": [
+            103.0,
+            787.0
+          ],
+          "expected_sole_pixel": [
+            107.51255934097392,
+            787.5644535906818
+          ],
+          "error_px": 4.5477246686496455,
+          "tolerance_px": 12,
+          "passed": true
+        },
+        {
+          "actor": "maryam",
+          "sole_pixel": [
+            471.0,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            468.4874278360272,
+            787.5644514147361
+          ],
+          "error_px": 2.550043421060942,
+          "tolerance_px": 12,
+          "passed": true
+        }
+      ],
+      "likeness": {
+        "maryam": 0.577,
+        "hakon": 0.56
+      },
+      "identity_passed": true
+    },
+    {
+      "frame": 61,
+      "sha256": "b859e0d790bcba8f0a80b9b5728e038a92b72d2d8805e75c639c349418d652cd",
+      "outside_union_equal": true,
+      "contacts": [
+        {
+          "actor": "hakon",
+          "sole_pixel": [
+            103.0,
+            787.0
+          ],
+          "expected_sole_pixel": [
+            107.51255934097392,
+            787.5644535906818
+          ],
+          "error_px": 4.5477246686496455,
+          "tolerance_px": 12,
+          "passed": true
+        },
+        {
+          "actor": "maryam",
+          "sole_pixel": [
+            471.0,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            468.4874278360272,
+            787.5644514147361
+          ],
+          "error_px": 2.550043421060942,
+          "tolerance_px": 12,
+          "passed": true
+        }
+      ],
+      "likeness": {
+        "hakon": 0.535,
+        "maryam": 0.56
+      },
+      "identity_passed": true
+    },
+    {
+      "frame": 62,
+      "sha256": "51eea96cbb05aa8320a17cc7ff0a1e4a88a8d3c69c8b389b0196f3ef75709953",
+      "outside_union_equal": true,
+      "contacts": [
+        {
+          "actor": "hakon",
+          "sole_pixel": [
+            103.0,
+            787.0
+          ],
+          "expected_sole_pixel": [
+            107.51255934097392,
+            787.5644535906818
+          ],
+          "error_px": 4.5477246686496455,
+          "tolerance_px": 12,
+          "passed": true
+        },
+        {
+          "actor": "maryam",
+          "sole_pixel": [
+            471.0,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            468.4874278360272,
+            787.5644514147361
+          ],
+          "error_px": 2.550043421060942,
+          "tolerance_px": 12,
+          "passed": true
+        }
+      ],
+      "likeness": {
+        "hakon": 0.547,
+        "maryam": 0.559
+      },
+      "identity_passed": true
+    },
+    {
+      "frame": 63,
+      "sha256": "03f4825dc71ad36f7ded056610196b076782242b0f6f1d8c8a52e24202c065b2",
+      "outside_union_equal": true,
+      "contacts": [
+        {
+          "actor": "hakon",
+          "sole_pixel": [
+            103.0,
+            787.0
+          ],
+          "expected_sole_pixel": [
+            107.51255934097392,
+            787.5644535906818
+          ],
+          "error_px": 4.5477246686496455,
+          "tolerance_px": 12,
+          "passed": true
+        },
+        {
+          "actor": "maryam",
+          "sole_pixel": [
+            471.0,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            468.4874278360272,
+            787.5644514147361
+          ],
+          "error_px": 2.550043421060942,
+          "tolerance_px": 12,
+          "passed": true
+        }
+      ],
+      "likeness": {
+        "maryam": 0.593,
+        "hakon": 0.522
+      },
+      "identity_passed": true
+    },
+    {
+      "frame": 64,
+      "sha256": "e9f5fe62bbf67e5e09374562890bac66a1947d90fc951a0fe1a6cf1bf4337815",
+      "outside_union_equal": true,
+      "contacts": [
+        {
+          "actor": "hakon",
+          "sole_pixel": [
+            103.5,
+            787.0
+          ],
+          "expected_sole_pixel": [
+            107.51255934097392,
+            787.5644535906818
+          ],
+          "error_px": 4.052066179231357,
+          "tolerance_px": 12,
+          "passed": true
+        },
+        {
+          "actor": "maryam",
+          "sole_pixel": [
+            471.0,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            468.4874278360272,
+            787.5644514147361
+          ],
+          "error_px": 2.550043421060942,
+          "tolerance_px": 12,
+          "passed": true
+        }
+      ],
+      "likeness": {
+        "maryam": 0.579,
+        "hakon": 0.516
+      },
+      "identity_passed": true
+    },
+    {
+      "frame": 65,
+      "sha256": "2e2cd6b0d5aa49f6a54309ef657476ec205cfb0a2ef19864238aae80d64cc0c8",
+      "outside_union_equal": true,
+      "contacts": [
+        {
+          "actor": "hakon",
+          "sole_pixel": [
+            103.5,
+            787.0
+          ],
+          "expected_sole_pixel": [
+            107.51255934097392,
+            787.5644535906818
+          ],
+          "error_px": 4.052066179231357,
+          "tolerance_px": 12,
+          "passed": true
+        },
+        {
+          "actor": "maryam",
+          "sole_pixel": [
+            471.0,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            468.4874278360272,
+            787.5644514147361
+          ],
+          "error_px": 2.550043421060942,
+          "tolerance_px": 12,
+          "passed": true
+        }
+      ],
+      "likeness": {
+        "hakon": 0.558,
+        "maryam": 0.567
+      },
+      "identity_passed": true
+    },
+    {
+      "frame": 66,
+      "sha256": "091563e0cf837a08de8f01dab2bb7cf4ed09eb799e4a33df786b485b306e49e5",
+      "outside_union_equal": true,
+      "contacts": [
+        {
+          "actor": "hakon",
+          "sole_pixel": [
+            103.5,
+            787.0
+          ],
+          "expected_sole_pixel": [
+            107.51255934097392,
+            787.5644535906818
+          ],
+          "error_px": 4.052066179231357,
+          "tolerance_px": 12,
+          "passed": true
+        },
+        {
+          "actor": "maryam",
+          "sole_pixel": [
+            470.5,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            468.4874278360272,
+            787.5644514147361
+          ],
+          "error_px": 2.0591622775593517,
+          "tolerance_px": 12,
+          "passed": true
+        }
+      ],
+      "likeness": {
+        "hakon": 0.561,
+        "maryam": 0.568
+      },
+      "identity_passed": true
+    },
+    {
+      "frame": 67,
+      "sha256": "2f50f3ae654e05f442765a952517f3ec9765942d46cad00db0f3cae1406580fc",
+      "outside_union_equal": true,
+      "contacts": [
+        {
+          "actor": "hakon",
+          "sole_pixel": [
+            103.5,
+            787.0
+          ],
+          "expected_sole_pixel": [
+            107.51255934097392,
+            787.5644535906818
+          ],
+          "error_px": 4.052066179231357,
+          "tolerance_px": 12,
+          "passed": true
+        },
+        {
+          "actor": "maryam",
+          "sole_pixel": [
+            470.5,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            468.4874278360272,
+            787.5644514147361
+          ],
+          "error_px": 2.0591622775593517,
+          "tolerance_px": 12,
+          "passed": true
+        }
+      ],
+      "likeness": {
+        "hakon": 0.554,
+        "maryam": 0.573
+      },
+      "identity_passed": true
+    },
+    {
+      "frame": 68,
+      "sha256": "dc268d6b21b54088f740143bf8500e241f3a80c3164ef22a91dd4650335f07c8",
+      "outside_union_equal": true,
+      "contacts": [
+        {
+          "actor": "hakon",
+          "sole_pixel": [
+            103.5,
+            787.0
+          ],
+          "expected_sole_pixel": [
+            107.51255934097392,
+            787.5644535906818
+          ],
+          "error_px": 4.052066179231357,
+          "tolerance_px": 12,
+          "passed": true
+        },
+        {
+          "actor": "maryam",
+          "sole_pixel": [
+            470.5,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            468.4874278360272,
+            787.5644514147361
+          ],
+          "error_px": 2.0591622775593517,
+          "tolerance_px": 12,
+          "passed": true
+        }
+      ],
+      "likeness": {
+        "hakon": 0.55,
+        "maryam": 0.568
+      },
+      "identity_passed": true
+    },
+    {
+      "frame": 69,
+      "sha256": "50f36ae3627d5b33a23803efaeb8723b598617b3b2a6082654343567719a8c60",
+      "outside_union_equal": true,
+      "contacts": [
+        {
+          "actor": "hakon",
+          "sole_pixel": [
+            103.5,
+            787.0
+          ],
+          "expected_sole_pixel": [
+            107.51255934097392,
+            787.5644535906818
+          ],
+          "error_px": 4.052066179231357,
+          "tolerance_px": 12,
+          "passed": true
+        },
+        {
+          "actor": "maryam",
+          "sole_pixel": [
+            470.5,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            468.4874278360272,
+            787.5644514147361
+          ],
+          "error_px": 2.0591622775593517,
+          "tolerance_px": 12,
+          "passed": true
+        }
+      ],
+      "likeness": {
+        "maryam": 0.589,
+        "hakon": 0.555
+      },
+      "identity_passed": true
+    },
+    {
+      "frame": 70,
+      "sha256": "2541669d4c06bb8d8600d1fe108356242b4da093b980cee8fd4ecf52d97b7299",
+      "outside_union_equal": true,
+      "contacts": [
+        {
+          "actor": "hakon",
+          "sole_pixel": [
+            103.5,
+            787.0
+          ],
+          "expected_sole_pixel": [
+            107.51255934097392,
+            787.5644535906818
+          ],
+          "error_px": 4.052066179231357,
+          "tolerance_px": 12,
+          "passed": true
+        },
+        {
+          "actor": "maryam",
+          "sole_pixel": [
+            470.5,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            468.4874278360272,
+            787.5644514147361
+          ],
+          "error_px": 2.0591622775593517,
+          "tolerance_px": 12,
+          "passed": true
+        }
+      ],
+      "likeness": {
+        "hakon": 0.54,
+        "maryam": 0.569
+      },
+      "identity_passed": true
+    },
+    {
+      "frame": 71,
+      "sha256": "e1c83a42e080bd7bd52ff0ba474361c5869f2058d9eaf5beeb2150a9e295bf55",
+      "outside_union_equal": true,
+      "contacts": [
+        {
+          "actor": "hakon",
+          "sole_pixel": [
+            103.5,
+            787.0
+          ],
+          "expected_sole_pixel": [
+            107.51255934097392,
+            787.5644535906818
+          ],
+          "error_px": 4.052066179231357,
+          "tolerance_px": 12,
+          "passed": true
+        },
+        {
+          "actor": "maryam",
+          "sole_pixel": [
+            470.5,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            468.4874278360272,
+            787.5644514147361
+          ],
+          "error_px": 2.0591622775593517,
+          "tolerance_px": 12,
+          "passed": true
+        }
+      ],
+      "likeness": {
+        "hakon": 0.563,
+        "maryam": 0.526
+      },
+      "identity_passed": true
+    },
+    {
+      "frame": 72,
+      "sha256": "7825e994b8cf972571e857e48ba40d19b457520e56ba33c151db90f7d035cf2b",
+      "outside_union_equal": true,
+      "contacts": [
+        {
+          "actor": "hakon",
+          "sole_pixel": [
+            103.5,
+            787.0
+          ],
+          "expected_sole_pixel": [
+            107.51255934097392,
+            787.5644535906818
+          ],
+          "error_px": 4.052066179231357,
+          "tolerance_px": 12,
+          "passed": true
+        },
+        {
+          "actor": "maryam",
+          "sole_pixel": [
+            470.5,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            468.4874278360272,
+            787.5644514147361
+          ],
+          "error_px": 2.0591622775593517,
+          "tolerance_px": 12,
+          "passed": true
+        }
+      ],
+      "likeness": {
+        "hakon": 0.569,
+        "maryam": 0.55
+      },
+      "identity_passed": true
+    },
+    {
+      "frame": 73,
+      "sha256": "3914e49e21ad7261d01188b1d94998e39b94e2f622a6d0cfd518aa0beadd1d49",
+      "outside_union_equal": true,
+      "contacts": [
+        {
+          "actor": "hakon",
+          "sole_pixel": [
+            103.5,
+            787.0
+          ],
+          "expected_sole_pixel": [
+            107.51255934097392,
+            787.5644535906818
+          ],
+          "error_px": 4.052066179231357,
+          "tolerance_px": 12,
+          "passed": true
+        },
+        {
+          "actor": "maryam",
+          "sole_pixel": [
+            470.5,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            468.4874278360272,
+            787.5644514147361
+          ],
+          "error_px": 2.0591622775593517,
+          "tolerance_px": 12,
+          "passed": true
+        }
+      ],
+      "likeness": {
+        "hakon": 0.58,
+        "maryam": 0.53
+      },
+      "identity_passed": true
+    },
+    {
+      "frame": 74,
+      "sha256": "e9c8d27eeed9cdabb49acf6872101e41fba4ea9f1a5ff5185908f18b5a0f9593",
+      "outside_union_equal": true,
+      "contacts": [
+        {
+          "actor": "hakon",
+          "sole_pixel": [
+            103.5,
+            787.0
+          ],
+          "expected_sole_pixel": [
+            107.51255934097392,
+            787.5644535906818
+          ],
+          "error_px": 4.052066179231357,
+          "tolerance_px": 12,
+          "passed": true
+        },
+        {
+          "actor": "maryam",
+          "sole_pixel": [
+            470.5,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            468.4874278360272,
+            787.5644514147361
+          ],
+          "error_px": 2.0591622775593517,
+          "tolerance_px": 12,
+          "passed": true
+        }
+      ],
+      "likeness": {
+        "maryam": 0.55,
+        "hakon": 0.544
+      },
+      "identity_passed": true
+    },
+    {
+      "frame": 75,
+      "sha256": "2603821883e3b84cef05df1f0d2de3634291c37bc1410d9ec822c93f6865e7cc",
+      "outside_union_equal": true,
+      "contacts": [
+        {
+          "actor": "hakon",
+          "sole_pixel": [
+            103.5,
+            787.0
+          ],
+          "expected_sole_pixel": [
+            107.51255934097392,
+            787.5644535906818
+          ],
+          "error_px": 4.052066179231357,
+          "tolerance_px": 12,
+          "passed": true
+        },
+        {
+          "actor": "maryam",
+          "sole_pixel": [
+            468.5,
+            788.0
+          ],
+          "expected_sole_pixel": [
+            468.4874278360272,
+            787.5644514147361
+          ],
+          "error_px": 0.4357299960208246,
+          "tolerance_px": 12,
+          "passed": true
+        }
+      ],
+      "likeness": {
+        "maryam": 0.475,
+        "hakon": 0.559
+      },
+      "identity_passed": true
+    }
+  ],
+  "all_identity_passed": true,
+  "all_contacts_passed": true,
+  "all_protected_pixels_equal": true,
+  "native_probe": {
+    "duration": 3.0,
+    "video_duration": 3.0,
+    "has_audio": true,
+    "width": 576,
+    "height": 1024,
+    "fps": 25.0
+  },
+  "direct_listening": "not_performed",
+  "status": "measured_needs_actual_visual_review",
+  "audio": {
+    "model": "openai/whisper-tiny.en",
+    "model_revision": "87c7102498dcde7456f24cfd30239ca606ed9063",
+    "transcript": "You got the tickets!",
+    "expected_line": "You got the tickets?",
+    "phrase_matches": true,
+    "waveform_correlation_with_expected_mux_input": 0.9998676079451359,
+    "waveform_lag_ms": 0.0,
+    "clipped_fraction": 0.0,
+    "voiced_interval_seconds": [
+      0.2,
+      1.34
+    ],
+    "video_sha256": "37fa1f0ec571994b3894218af842db29c715d6a15d31474b74efdac03f38f133",
+    "audio_text_and_mux_checks_passed": true,
+    "direct_listening": "not_supported_by_this_agent_runtime; not_performed",
+    "visual_sample_review": "Separate sampled visual review required; ASR and waveform checks do not assess mouth motion."
+  },
+  "sampled_vision": [
+    {
+      "frame": 1,
+      "passed": true,
+      "review": false,
+      "score": 1.0,
+      "failed": [],
+      "uncertain": [],
+      "soft_failed": [],
+      "check_confidence": {
+        "Is Hakon turned toward the RIGHT side of the picture (side view or three-quarter view)?": 1.0,
+        "Are Hakon and Maryam placed so that Hakon can actually see Maryam: Hakon's face and body turned toward Maryam (if Maryam is behind Hakon, deeper in the room, Hakon has turned around and we see Hakon's back or side)?": 1.0,
+        "Are Hakon's eyes looking at Maryam (not at the camera, not elsewhere)?": 1.0,
+        "Does Hakon's face look relaxed and calm (not shocked, mouth closed)?": 1.0,
+        "Is Maryam turned toward the LEFT side of the picture (side view or three-quarter view)?": 1.0,
+        "Are Maryam and Hakon placed so that Maryam can actually see Hakon: Maryam's face and body turned toward Hakon (if Hakon is behind Maryam, deeper in the room, Maryam has turned around and we see Maryam's back or side)?": 1.0,
+        "Are Maryam's eyes looking at Hakon (not at the camera, not elsewhere)?": 1.0,
+        "Does Maryam's face look relaxed and calm (not shocked, mouth closed)?": 1.0,
+        "Are Hakon and Maryam looking straight into each other's eyes (clear eye contact between them, not past each other)?": 1.0,
+        "Are the intended people fully visible from head to feet?": 1.0,
+        "Are the people small enough in the frame to leave clear location context?": 1.0,
+        "Are exactly 2 people visible in the frame (Hakon, Maryam)? Count every person in the foreground and middle ground, even partly visible; ignore only tiny far-away passers-by in the distance.": 1.0,
+        "Is any person's gaze directed straight into the camera lens (eye contact with the viewer)?": 1.0,
+        "Is there any written text, caption, logo or watermark in the image?": 1.0,
+        "Are both people solid, opaque and complete, without double exposure, duplicates or blended ghosts?": 1.0,
+        "Is the man listening with his mouth closed?": 1.0
+      },
+      "check_threshold": 0.5
+    },
+    {
+      "frame": 19,
+      "passed": true,
+      "review": false,
+      "score": 1.0,
+      "failed": [],
+      "uncertain": [],
+      "soft_failed": [],
+      "check_confidence": {
+        "Is Hakon turned toward the RIGHT side of the picture (side view or three-quarter view)?": 1.0,
+        "Are Hakon and Maryam placed so that Hakon can actually see Maryam: Hakon's face and body turned toward Maryam (if Maryam is behind Hakon, deeper in the room, Hakon has turned around and we see Hakon's back or side)?": 1.0,
+        "Are Hakon's eyes looking at Maryam (not at the camera, not elsewhere)?": 1.0,
+        "Does Hakon's face look relaxed and calm (not shocked, mouth closed)?": 1.0,
+        "Is Maryam turned toward the LEFT side of the picture (side view or three-quarter view)?": 1.0,
+        "Are Maryam and Hakon placed so that Maryam can actually see Hakon: Maryam's face and body turned toward Hakon (if Hakon is behind Maryam, deeper in the room, Maryam has turned around and we see Maryam's back or side)?": 1.0,
+        "Are Maryam's eyes looking at Hakon (not at the camera, not elsewhere)?": 1.0,
+        "Does Maryam's face look relaxed and calm (not shocked, mouth closed)?": 1.0,
+        "Are Hakon and Maryam looking straight into each other's eyes (clear eye contact between them, not past each other)?": 1.0,
+        "Are the intended people fully visible from head to feet?": 1.0,
+        "Are the people small enough in the frame to leave clear location context?": 1.0,
+        "Are exactly 2 people visible in the frame (Hakon, Maryam)? Count every person in the foreground and middle ground, even partly visible; ignore only tiny far-away passers-by in the distance.": 1.0,
+        "Is any person's gaze directed straight into the camera lens (eye contact with the viewer)?": 1.0,
+        "Is there any written text, caption, logo or watermark in the image?": 1.0,
+        "Are both people solid, opaque and complete, without double exposure, duplicates or blended ghosts?": 1.0,
+        "Is the man listening with his mouth closed?": 1.0
+      },
+      "check_threshold": 0.5
+    },
+    {
+      "frame": 38,
+      "passed": true,
+      "review": false,
+      "score": 1.0,
+      "failed": [],
+      "uncertain": [],
+      "soft_failed": [],
+      "check_confidence": {
+        "Is Hakon turned toward the RIGHT side of the picture (side view or three-quarter view)?": 1.0,
+        "Are Hakon and Maryam placed so that Hakon can actually see Maryam: Hakon's face and body turned toward Maryam (if Maryam is behind Hakon, deeper in the room, Hakon has turned around and we see Hakon's back or side)?": 1.0,
+        "Are Hakon's eyes looking at Maryam (not at the camera, not elsewhere)?": 1.0,
+        "Does Hakon's face look relaxed and calm (not shocked, mouth closed)?": 1.0,
+        "Is Maryam turned toward the LEFT side of the picture (side view or three-quarter view)?": 1.0,
+        "Are Maryam and Hakon placed so that Maryam can actually see Hakon: Maryam's face and body turned toward Hakon (if Hakon is behind Maryam, deeper in the room, Maryam has turned around and we see Maryam's back or side)?": 1.0,
+        "Are Maryam's eyes looking at Hakon (not at the camera, not elsewhere)?": 1.0,
+        "Does Maryam's face look relaxed and calm (not shocked, mouth closed)?": 1.0,
+        "Are Hakon and Maryam looking straight into each other's eyes (clear eye contact between them, not past each other)?": 1.0,
+        "Are the intended people fully visible from head to feet?": 1.0,
+        "Are the people small enough in the frame to leave clear location context?": 1.0,
+        "Are exactly 2 people visible in the frame (Hakon, Maryam)? Count every person in the foreground and middle ground, even partly visible; ignore only tiny far-away passers-by in the distance.": 1.0,
+        "Is any person's gaze directed straight into the camera lens (eye contact with the viewer)?": 1.0,
+        "Is there any written text, caption, logo or watermark in the image?": 1.0,
+        "Are both people solid, opaque and complete, without double exposure, duplicates or blended ghosts?": 1.0,
+        "Is the man listening with his mouth closed?": 1.0
+      },
+      "check_threshold": 0.5
+    },
+    {
+      "frame": 57,
+      "passed": true,
+      "review": false,
+      "score": 1.0,
+      "failed": [],
+      "uncertain": [],
+      "soft_failed": [],
+      "check_confidence": {
+        "Is Hakon turned toward the RIGHT side of the picture (side view or three-quarter view)?": 1.0,
+        "Are Hakon and Maryam placed so that Hakon can actually see Maryam: Hakon's face and body turned toward Maryam (if Maryam is behind Hakon, deeper in the room, Hakon has turned around and we see Hakon's back or side)?": 1.0,
+        "Are Hakon's eyes looking at Maryam (not at the camera, not elsewhere)?": 1.0,
+        "Does Hakon's face look relaxed and calm (not shocked, mouth closed)?": 1.0,
+        "Is Maryam turned toward the LEFT side of the picture (side view or three-quarter view)?": 1.0,
+        "Are Maryam and Hakon placed so that Maryam can actually see Hakon: Maryam's face and body turned toward Hakon (if Hakon is behind Maryam, deeper in the room, Maryam has turned around and we see Maryam's back or side)?": 1.0,
+        "Are Maryam's eyes looking at Hakon (not at the camera, not elsewhere)?": 1.0,
+        "Does Maryam's face look relaxed and calm (not shocked, mouth closed)?": 1.0,
+        "Are Hakon and Maryam looking straight into each other's eyes (clear eye contact between them, not past each other)?": 1.0,
+        "Are the intended people fully visible from head to feet?": 1.0,
+        "Are the people small enough in the frame to leave clear location context?": 1.0,
+        "Are exactly 2 people visible in the frame (Hakon, Maryam)? Count every person in the foreground and middle ground, even partly visible; ignore only tiny far-away passers-by in the distance.": 1.0,
+        "Is any person's gaze directed straight into the camera lens (eye contact with the viewer)?": 1.0,
+        "Is there any written text, caption, logo or watermark in the image?": 1.0,
+        "Are both people solid, opaque and complete, without double exposure, duplicates or blended ghosts?": 1.0,
+        "Is the man listening with his mouth closed?": 1.0
+      },
+      "check_threshold": 0.5
+    },
+    {
+      "frame": 75,
+      "passed": true,
+      "review": false,
+      "score": 1.0,
+      "failed": [],
+      "uncertain": [],
+      "soft_failed": [],
+      "check_confidence": {
+        "Is Hakon turned toward the RIGHT side of the picture (side view or three-quarter view)?": 1.0,
+        "Are Hakon and Maryam placed so that Hakon can actually see Maryam: Hakon's face and body turned toward Maryam (if Maryam is behind Hakon, deeper in the room, Hakon has turned around and we see Hakon's back or side)?": 1.0,
+        "Are Hakon's eyes looking at Maryam (not at the camera, not elsewhere)?": 1.0,
+        "Does Hakon's face look relaxed and calm (not shocked, mouth closed)?": 1.0,
+        "Is Maryam turned toward the LEFT side of the picture (side view or three-quarter view)?": 1.0,
+        "Are Maryam and Hakon placed so that Maryam can actually see Hakon: Maryam's face and body turned toward Hakon (if Hakon is behind Maryam, deeper in the room, Maryam has turned around and we see Maryam's back or side)?": 1.0,
+        "Are Maryam's eyes looking at Hakon (not at the camera, not elsewhere)?": 1.0,
+        "Does Maryam's face look relaxed and calm (not shocked, mouth closed)?": 1.0,
+        "Are Hakon and Maryam looking straight into each other's eyes (clear eye contact between them, not past each other)?": 1.0,
+        "Are the intended people fully visible from head to feet?": 1.0,
+        "Are the people small enough in the frame to leave clear location context?": 1.0,
+        "Are exactly 2 people visible in the frame (Hakon, Maryam)? Count every person in the foreground and middle ground, even partly visible; ignore only tiny far-away passers-by in the distance.": 1.0,
+        "Is any person's gaze directed straight into the camera lens (eye contact with the viewer)?": 1.0,
+        "Is there any written text, caption, logo or watermark in the image?": 1.0,
+        "Are both people solid, opaque and complete, without double exposure, duplicates or blended ghosts?": 1.0,
+        "Is the man listening with his mouth closed?": 1.0
+      },
+      "check_threshold": 0.5
+    }
+  ],
+  "objective_checks_passed": true
+}

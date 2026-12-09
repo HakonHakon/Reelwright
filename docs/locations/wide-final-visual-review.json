@@ -1,0 +1,20 @@
+{
+  "reviewer": "Codex under full execution approval",
+  "frames_reviewed": [
+    1,
+    5,
+    6,
+    19,
+    38,
+    75
+  ],
+  "actual_artifacts": [
+    ".runtime/locations/wide-final-review.jpg",
+    ".runtime/locations/wide-final-mouth-review.jpg",
+    ".runtime/locations/retarget-fair-contact.jpg",
+    ".runtime/locations/standin-review.jpg"
+  ],
+  "findings": "Revised wide starts naturally with a closed mouth during verified200ms silence, transitions to model frame6 without visible double outlines, Maryam articulates during voiced interval and closes mouth after; Hakon listens with closed mouth. Bodies/shoes grounded, opposite eyelines preserved. FLF phone/raised-arm and stand-in-depth frontal gaze explicitly rejected.",
+  "audio_source_verified": "bench_dialogue/the_envelope episode.json SC1_B5 identifies Maryam as speaker of the exact existing recorded line.",
+  "limitations": "No direct audio listening or fine phoneme-level perceptual assessment. Audio words/waveform timing verified objectively; actual speech/rest image samples reviewed. No claim all75frames were played back as video."
+}

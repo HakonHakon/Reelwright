@@ -1,0 +1,71 @@
+{
+  "source_sha256": "31f4777a0b4eb9fab48d2844b5e8985ad9eecbfd387c4a6b4ee04461e0abe6d9",
+  "chosen_route": "assembled",
+  "decision": "Only assembled geometry passes the complete room/off-axis/editability requirements. Reconstruction remains optional background material, never the actor area.",
+  "routes": {
+    "6A_assembled": {
+      "accepted": true,
+      "reference_mean_error_px": 1.9356046166150318,
+      "reference_diagonal_fraction": 0.0010983239800696639,
+      "off_axis": "side/reverse/walkthrough visually pass",
+      "real_depth": "metric render passes validated; planar scripted walls/floor",
+      "editable": "complete five-part bench edit verified",
+      "local": true,
+      "measured_build_and_previews_seconds": 17.81,
+      "time_limitations": "Source selection, camera fitting and agent/operator labour were not separately timed;17.81s is saved-generator execution only.",
+      "evidence": [
+        "reference-match.json",
+        "production-set-v002.json",
+        "production-reproducibility.json"
+      ]
+    },
+    "6B_local_single_view_alternative": {
+      "accepted": false,
+      "model": "MoGe2 small",
+      "model_elapsed_seconds": 5.740497063030489,
+      "peak_gpu_allocated_bytes": 756016128,
+      "opaque_view_coverage": {
+        "REF_MATCH": 0.9012345679012346,
+        "SIDE_TEST": 0.5661410108024691,
+        "REVERSE_TEST": 0.19246117862654322
+      },
+      "decisive_failure": "Severe unobserved-side and reverse holes",
+      "unrun_checks": "Prop edit and detailed physical floor/plane scoring skipped after decisive off-axis failure",
+      "planned_world_generators": "HunyuanWorld and WorldMirror weights excluded by their recorded EU licence restrictions. MoGe is a local geometry alternative, not a complete-world generator.",
+      "evidence": "moge-route-result.json"
+    },
+    "6C_generated_multiview": {
+      "accepted": false,
+      "source": "Actual local Wan I2V from the same original image;49native frames16fps;13views sampled forCOLMAP",
+      "generation_execution_seconds_from_comfy_events": 95.313,
+      "registered_views": 13,
+      "sparse_points": 1279,
+      "sparse_mean_reprojection_error_px": 0.7612531093166885,
+      "sfm_seconds": 2.0487666800036095,
+      "dense_fused_points": 50747,
+      "mesh_vertices": 170739,
+      "mesh_faces": 340064,
+      "opaque_view_coverage": {
+        "REF_MATCH": 0.8987087673611112,
+        "SIDE_TEST": 0.38971776138117287,
+        "REVERSE_TEST": 0.0
+      },
+      "decisive_failure": "Holes/smearing in reference and side; entire reverse empty. Bench partially fused into blobby shell.",
+      "depth_status": "Real triangulated/dense geometry, but observed off-axis mesh visibly fails structural quality; detailed planarity scoring skipped after rejection.",
+      "editable": "No separately editable complete bench after this reconstruction",
+      "default_poisson_trim10": "Empty mesh; retained as failed output",
+      "diagnostic_poisson_trim5": "Separate mesh_trim5.ply, actual three-camera renders reviewed",
+      "metric_scale": "Assumed from source camera-fit landmarks;7supports, scale CV0.04556; not measured real-world scale",
+      "evidence": [
+        "generated-walkthrough-input.json",
+        "walkthrough-sfm.json",
+        "walkthrough-dense.json"
+      ]
+    },
+    "real_photo_multiview": {
+      "status": "not_run",
+      "reason": "No real overlapping photo walk supplied; generated input was tested instead as the plan permits."
+    }
+  },
+  "limitations": "No claim that all world generators or real-photo capture were evaluated. Rejected routes stop after decisive mandatory failures; no missing check is counted as a pass."
+}

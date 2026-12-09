@@ -1,0 +1,28 @@
+{
+  "model": "Ruicheng/moge-2-vits-normal",
+  "model_revision": "26b477f41595707c5db6770294c0d1721e8ed4ed",
+  "model_card_license": "mit",
+  "source_sha256": "31f4777a0b4eb9fab48d2844b5e8985ad9eecbfd387c4a6b4ee04461e0abe6d9",
+  "code_revision": "74fbce054ebed49800de42d0ad0e83495065719a",
+  "torch_version": "2.14.1+cu130",
+  "gpu": "NVIDIA GeForce RTX 3090",
+  "peak_allocated_bytes": 756016128,
+  "elapsed_seconds": 5.740497063030489,
+  "valid_fraction": 1.0,
+  "scale_to_assumed_room": 1.125036709821591,
+  "vertices": 20736,
+  "faces": 37880,
+  "created_at": "2026-12-08T21:50:12.387131+00:00",
+  "limitation": "Single observed view only. Unobserved reverse surfaces are absent; not a complete generated world.",
+  "views": {
+    "REF_MATCH": {
+      "opaque_fraction": 0.9012345679012346
+    },
+    "SIDE_TEST": {
+      "opaque_fraction": 0.5661410108024691
+    },
+    "REVERSE_TEST": {
+      "opaque_fraction": 0.19246117862654322
+    }
+  }
+}

@@ -115,7 +115,8 @@ class Comfy:
         return dest
 
     # ── execution ──
-    def run(self, wf: dict, log=None, cancel=None, poll: float = 2.0, max_wait: int = 4 * 3600) -> dict:
+    def run(self, wf: dict, log=None, cancel=None, poll: float = 2.0, max_wait: int = 4 * 3600,
+            cancel_prompt=None) -> dict:
         """Queue a workflow and wait. Returns images, videos, audios and elapsed seconds."""
         problems = self.validate(wf)
         if problems:
@@ -125,10 +126,15 @@ class Comfy:
         if r.status_code != 200:
             raise ComfyError(f"ComfyUI rejected the workflow: {r.text[:2000]}")
         pid = r.json()["prompt_id"]
+        if log:
+            log(f'ComfyUI prompt {pid} (client {self.client_id})')
         t0 = time.time()
         while True:
             if cancel and cancel():
-                requests.post(f"{self.base}/interrupt", timeout=10)
+                if cancel_prompt is not None:
+                    cancel_prompt(pid)
+                else:
+                    requests.post(f"{self.base}/interrupt", timeout=10)
                 raise ComfyError("cancelled")
             if time.time() - t0 > max_wait:
                 raise ComfyError("timed out waiting for ComfyUI")

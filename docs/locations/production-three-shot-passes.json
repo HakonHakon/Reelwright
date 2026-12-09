@@ -1,0 +1,143 @@
+{
+  "S010": {
+    "passed": true,
+    "errors": [],
+    "sequences": {
+      "rgb_clean": {
+        "frames": 49,
+        "minimum_nonzero_fraction": 1.0,
+        "minimum_range": null
+      },
+      "blocking": {
+        "frames": 49,
+        "minimum_nonzero_fraction": 0.9997227044753086,
+        "minimum_range": null
+      },
+      "depth_raw": {
+        "frames": 49,
+        "minimum_nonzero_fraction": null,
+        "minimum_range": null
+      },
+      "depth_model": {
+        "frames": 49,
+        "minimum_nonzero_fraction": 0.9961088204089507,
+        "minimum_range": 57806
+      },
+      "normals": {
+        "frames": 49,
+        "minimum_nonzero_fraction": 0.9727084940843621,
+        "minimum_range": null
+      },
+      "mattes/floor": {
+        "frames": 49,
+        "minimum_nonzero_fraction": 0.46135344328703703,
+        "minimum_range": null
+      },
+      "mattes/actor.hakon": {
+        "frames": 49,
+        "minimum_nonzero_fraction": 0.07291365258487655,
+        "minimum_range": null
+      },
+      "mattes/actor.maryam": {
+        "frames": 49,
+        "minimum_nonzero_fraction": 0.04879195601851852,
+        "minimum_range": null
+      }
+    },
+    "depth_calibrated": false
+  },
+  "S020": {
+    "passed": true,
+    "errors": [],
+    "sequences": {
+      "rgb_clean": {
+        "frames": 49,
+        "minimum_nonzero_fraction": 0.999949765303498,
+        "minimum_range": null
+      },
+      "blocking": {
+        "frames": 49,
+        "minimum_nonzero_fraction": 0.9999648357124485,
+        "minimum_range": null
+      },
+      "depth_raw": {
+        "frames": 49,
+        "minimum_nonzero_fraction": null,
+        "minimum_range": null
+      },
+      "depth_model": {
+        "frames": 49,
+        "minimum_nonzero_fraction": 0.9952467930169753,
+        "minimum_range": 55464
+      },
+      "normals": {
+        "frames": 49,
+        "minimum_nonzero_fraction": 0.9572613249099794,
+        "minimum_range": null
+      },
+      "mattes/floor": {
+        "frames": 49,
+        "minimum_nonzero_fraction": 0.30756896219135804,
+        "minimum_range": null
+      },
+      "mattes/actor.hakon": {
+        "frames": 49,
+        "minimum_nonzero_fraction": 0.0,
+        "minimum_range": null
+      },
+      "mattes/actor.maryam": {
+        "frames": 49,
+        "minimum_nonzero_fraction": 0.24023738908179013,
+        "minimum_range": null
+      }
+    },
+    "depth_calibrated": false
+  },
+  "S030": {
+    "passed": true,
+    "errors": [],
+    "sequences": {
+      "rgb_clean": {
+        "frames": 49,
+        "minimum_nonzero_fraction": 0.9998924977494856,
+        "minimum_range": null
+      },
+      "blocking": {
+        "frames": 49,
+        "minimum_nonzero_fraction": 0.9999879436728395,
+        "minimum_range": null
+      },
+      "depth_raw": {
+        "frames": 49,
+        "minimum_nonzero_fraction": null,
+        "minimum_range": null
+      },
+      "depth_model": {
+        "frames": 49,
+        "minimum_nonzero_fraction": 0.9873257860725309,
+        "minimum_range": 49981
+      },
+      "normals": {
+        "frames": 49,
+        "minimum_nonzero_fraction": 0.9411520624356996,
+        "minimum_range": null
+      },
+      "mattes/floor": {
+        "frames": 49,
+        "minimum_nonzero_fraction": 0.15976743344907407,
+        "minimum_range": null
+      },
+      "mattes/actor.hakon": {
+        "frames": 49,
+        "minimum_nonzero_fraction": 0.394799503279321,
+        "minimum_range": null
+      },
+      "mattes/actor.maryam": {
+        "frames": 49,
+        "minimum_nonzero_fraction": 0.0,
+        "minimum_range": null
+      }
+    },
+    "depth_calibrated": false
+  }
+}

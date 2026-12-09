@@ -1,0 +1,80 @@
+{
+  "passed": true,
+  "mean_error_px": 1.9356046166150318,
+  "held_out_mean_px": 1.8029707543451905,
+  "mean_error_diagonal_fraction": 0.0010983239800696639,
+  "landmarks": [
+    {
+      "name": "rear.0",
+      "role": "camera_fit",
+      "projected": [
+        465.3042634166783,
+        116.41547637587695
+      ],
+      "error_px": 1.447808549979756
+    },
+    {
+      "name": "rear.1",
+      "role": "camera_fit",
+      "projected": [
+        1152.1290981885315,
+        119.12200707388558
+      ],
+      "error_px": 2.4066489088060994
+    },
+    {
+      "name": "rear.2",
+      "role": "camera_fit",
+      "projected": [
+        1149.3453180266606,
+        515.4476068005207
+      ],
+      "error_px": 2.6350179375032203
+    },
+    {
+      "name": "rear.3",
+      "role": "camera_fit",
+      "projected": [
+        467.2165766519375,
+        515.98597180649
+      ],
+      "error_px": 1.783478519250416
+    },
+    {
+      "name": "window.top_right",
+      "role": "held_out",
+      "projected": [
+        916.6314763365989,
+        180.93147262099114
+      ],
+      "error_px": 0.6351837256717011
+    },
+    {
+      "name": "window.bottom_left",
+      "role": "held_out",
+      "projected": [
+        625.4346071421917,
+        392.80526827577063
+      ],
+      "error_px": 1.85684595902511
+    },
+    {
+      "name": "door.top_right",
+      "role": "held_out",
+      "projected": [
+        1135.8772053031605,
+        240.24915143012205
+      ],
+      "error_px": 1.8936673903686996
+    },
+    {
+      "name": "door.bottom_left",
+      "role": "held_out",
+      "projected": [
+        1034.611955658339,
+        515.5381592484234
+      ],
+      "error_px": 2.8261859423152518
+    }
+  ]
+}

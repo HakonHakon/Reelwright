@@ -1,0 +1,12 @@
+{
+  "location_id": "warm_reading_room",
+  "route": "assembled_reuse",
+  "status": "source_selected_build_pending",
+  "started_at": "2026-12-09T07:26:15.957469+00:00",
+  "source_generated_at": "2026-12-09T07:26:42.362782+00:00",
+  "source_generation_wall_seconds": 26.405313,
+  "source_sha256": "4dad2a214293f209fd48817bd94560861ed9cbccc0e382ef9cf58972d3b7c4f2",
+  "first_plates_at": null,
+  "one_day_target_proven": false,
+  "note": "Durable source worker start to recorded original image; complete location-to-plate and operator time remain unmeasured."
+}

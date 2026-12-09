@@ -22,6 +22,7 @@ dependencies = [
 [project.optional-dependencies]
 test = ["pytest", "httpx", "playwright"]
 legacy = ["sv_ttk"]  # the old Tk director agent only
+locations = ["OpenEXR>=3.3"]  # validate metric depth from Blender (offline 3D-location proof)
 
 [project.scripts]
 reelwright-studio = "studio.__main__:main"

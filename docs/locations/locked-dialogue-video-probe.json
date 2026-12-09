@@ -1,0 +1,14 @@
+{
+  "native_silent.mp4": {
+    "fps": 25.0,
+    "frames": 75,
+    "width": 432,
+    "height": 768
+  },
+  "locked_dialogue.mp4": {
+    "fps": 25.0,
+    "frames": 75,
+    "width": 432,
+    "height": 768
+  }
+}

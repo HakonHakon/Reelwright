@@ -249,6 +249,23 @@ async function updateCustomPose(card, base, file) {
   }
 }
 
+function filmCamera3dControls(ctx, sc, b, busy) {
+  if (!sc.set3d) return "";
+  const location = (ctx.locations3d || []).find(x => x.id === sc.set3d.location_id);
+  const version = location?.versions.find(x => x.version === sc.set3d.version);
+  const who = Object.fromEntries(Object.entries(sc.set3d.marks || {}).map(([id, mark]) => [mark, ctx.chars[id]?.name || id]));
+  const labels = {master: "Two-shot", single: "Single", ots: "Over shoulder", insert: "Detail"};
+  const cameras = (version?.cameras || []).filter(c => (c.grammar.subject || []).every(mark => !version.marks[mark] || who[mark]));
+  return `<fieldset class="full film-camera3d"><legend>Room camera</legend>
+    <div class="row"><label>View <select data-camera3d-name data-ui-only ${busy ? "disabled" : ""}>
+      <option value="">From beat framing</option>${cameras.map(c => `<option value="${esc(c.name)}" ${b.camera?.name === c.name ? "selected" : ""}>${esc(labels[c.role] || c.role)}${c.role !== "master" ? " · " + esc((c.grammar.subject || []).map(mark => who[mark] || mark.split(".").slice(1).join(" ")).join(", ")) : ""}</option>`).join("")}
+    </select></label><label>Move <select data-camera3d-move data-ui-only ${busy ? "disabled" : ""}>${(ctx.cameraMoves || ["locked"]).map(move => `<option value="${move}" ${(b.camera?.preset || "locked") === move ? "selected" : ""}>${esc(move.replaceAll("_", " "))}</option>`).join("")}</select></label>
+    <label>Room look <select data-camera3d-look data-ui-only ${busy ? "disabled" : ""}><option value="">Original materials</option>${(version?.looks || []).map(look => `<option value="${esc(look.key)}" ${b.camera?.look_key === look.key ? "selected" : ""}>${esc(look.label)}</option>`).join("")}</select></label>
+    <button type="button" data-camera3d-save data-director-action="set_beat_camera" ${busy ? "disabled" : ""}>Re-solve and render</button></div>
+    ${b.plate3d?.first ? `<div class="film-camera3d-preview"><img src="${media(b.plate3d.first)}" alt="This beat’s empty camera view" data-zoom="${media(b.plate3d.first)}">${b.plate3d.map ? `<img src="${media(b.plate3d.map)}" alt="Room map with actor marks and camera">` : ""}<span class="small muted">${b.plate3d.range.fps} fps · ${b.plate3d.range.last} frames</span></div>` : '<p class="muted small">Render this camera before drawing its people.</p>'}
+  </fieldset>`;
+}
+
 function beatCard(ctx, sc, b, i, pictureSources, advanced = false, busy = false) {
   const kf = b.keyframe || {}, sel = (kf.candidates || []).find((c) => c.file === kf.selected);
   const pictures = [...(kf.earlier || []), ...(kf.candidates || [])].filter((c, n, all) => c.file && all.findIndex((x) => x.file === c.file) === n);
@@ -289,6 +306,7 @@ function beatCard(ctx, sc, b, i, pictureSources, advanced = false, busy = false)
     </section>
     <details class="beat-edit" open><summary>${advanced ? "Shot controls" : "Edit beat"}</summary>
       <div class="form-grid">
+        ${filmCamera3dControls(ctx, sc, b, busy)}
         <div class="full"><label>What happens</label><input data-f="text" data-director-action="edit_beat" value="${esc(b.text || "")}"></div>
         <div class="full"><label>Picture prompt</label><textarea data-f="frame_prompt" data-director-action="edit_beat" rows="3">${esc(b.frame_prompt || "")}</textarea></div>
         <fieldset class="full beat-pose-controls">
@@ -415,7 +433,15 @@ function filmPictureChoices(items, current, kind) {
 
 function filmCastEditor(ctx, sc, libraryActors, busy) {
   const plates = [...(sc.plate?.earlier || []), ...(sc.plate?.candidates || [])].filter((x, i, all) => x.file && all.findIndex(y => y.file === x.file) === i);
-  return `<article class="card film-cast-scene" data-scene="${esc(sc.id)}"><h3>${esc(sc.title)}</h3><div class="scene-set">${sc.plate?.selected ? `<img src="${media(sc.plate.selected)}" data-zoom="${media(sc.plate.selected)}" alt="Empty set">` : `<div class="film-set-empty">No set picture yet</div>`}<div><p class="small"><b>Set:</b> ${esc(sc.location)}</p><p class="small"><b>Blocking:</b> ${esc(sc.blocking || "")}</p>
+  const selected3d = (ctx.locations3d || []).find(x => x.id === sc.set3d?.location_id)?.versions.find(v => v.version === sc.set3d?.version);
+  const location3d = `<fieldset class="film-location3d"><legend>Saved 3D room</legend><label>Location and version <select data-location3d data-director-action="set_scene_location3d" ${busy ? "disabled" : ""}>
+    <option value="">Use set pictures</option>${(ctx.locations3d || []).flatMap(loc => loc.versions.map(v => `<option value="${esc(loc.id + "@" + v.version)}" ${sc.set3d?.location_id === loc.id && sc.set3d?.version === v.version ? "selected" : ""}>${esc(loc.name)} · ${esc(v.version)}</option>`)).join("")}</select></label>
+    ${sc.set3d ? `<label>Lighting <select data-location3d-light data-director-action="set_scene_location3d" ${busy ? "disabled" : ""}>${(selected3d?.lights || []).map(light => `<option ${light === sc.set3d.light ? "selected" : ""}>${esc(light)}</option>`).join("")}</select></label>
+    <label>Prop state <select data-location3d-state data-director-action="set_scene_location3d" ${busy ? "disabled" : ""}>${(selected3d?.states || ["default"]).map(state => `<option value="${esc(state)}" ${state === (sc.set3d.prop_state || "default") ? "selected" : ""}>${esc(state.replaceAll("_", " "))}</option>`).join("")}</select></label>
+    <div class="row">${(sc.cast || []).map(c => `<label>${esc(ctx.chars[c.id]?.name || c.id)} position <select data-mark3d="${esc(c.id)}" data-ui-only ${busy ? "disabled" : ""}>${Object.keys(selected3d?.marks || {}).map(mark => `<option value="${esc(mark)}" ${sc.set3d.marks?.[c.id] === mark ? "selected" : ""}>${esc(mark.split(".").slice(1).join(" "))}</option>`).join("")}</select></label>`).join("")}</div>
+    <div class="row"><button type="button" data-location3d-marks data-director-action="set_scene_location3d" ${busy ? "disabled" : ""}>Save positions</button><button type="button" data-render3d data-director-action="render_plates" ${busy ? "disabled" : ""}>Render scene cameras</button></div>` : ""}
+    <p class="small muted">Changing the room or camera keeps earlier pictures and takes in their history.</p></fieldset>`;
+  return `<article class="card film-cast-scene" data-scene="${esc(sc.id)}"><h3>${esc(sc.title)}</h3>${location3d}<div class="scene-set">${sc.plate?.selected ? `<img src="${media(sc.plate.selected)}" data-zoom="${media(sc.plate.selected)}" alt="Empty set">` : `<div class="film-set-empty">No set picture yet</div>`}<div><p class="small"><b>Set:</b> ${esc(sc.location)}</p><p class="small"><b>Blocking:</b> ${esc(sc.blocking || "")}</p>
   ${filmPictureChoices(plates, sc.plate?.selected, "set") }
   <div class="row small"><label class="film-upload-button">Upload set picture<input type="file" accept="image/*" data-scene-upload="set" data-director-action="pick_set_picture" hidden></label><label>Image model <select data-set-image-model data-ui-only>${filmImageOptions(ctx, "")}</select></label><button data-redraw-set data-director-action="redraw_set" ${busy ? "disabled" : ""}>Generate set picture</button></div></div></div>
   <div class="film-cast-members">${(sc.cast || []).map(c => {
@@ -444,7 +470,9 @@ async function tabFilm(el, ctx) {
   const advanced = FILM_ADVANCED.some(([key]) => key === ctx.filmSection);
   const sections = advanced ? FILM_ADVANCED : standard;
   const section = sections.some(([key]) => key === ctx.filmSection) ? ctx.filmSection : "story";
-  const [running] = await Promise.all([GET("/api/jobs"), loadVideoModels()]);
+  const [running, , sets3d] = await Promise.all([GET("/api/jobs"), loadVideoModels(), GET("/api/locations3d").catch(() => ({locations: [], moves: []}))]);
+  ctx.locations3d = sets3d.locations;
+  ctx.cameraMoves = sets3d.moves;
   const busy = running.some((j) => j.kind === "film" && ["queued", "running"].includes(j.status) && j.params?.eid === ctx.eid && j.params?.sid === ctx.sid);
   workspace[advanced ? "advanced" : "standard"] = section;
   const shotRows = (f.scenes || []).flatMap(sc => sc.beats.map((beat, index) => ({sc, beat, index})));
@@ -627,6 +655,19 @@ async function tabFilm(el, ctx) {
     if (t.matches("[data-pose-upload]") && t.files?.[0])
       return updateCustomPose(t.closest("[data-beat]"), base, t.files[0]);
     const sceneCard = t.closest("[data-scene]");
+    if (sceneCard && t.matches("[data-location3d], [data-location3d-light], [data-location3d-state]")) {
+      const [location_id, version] = sceneCard.querySelector("[data-location3d]").value.split("@");
+      const saved = ctx.locations3d.find(x => x.id === location_id)?.versions.find(x => x.version === version);
+      const requestedLight = sceneCard.querySelector("[data-location3d-light]")?.value;
+      const state = sceneCard.querySelector("[data-location3d-state]")?.value;
+      try {
+        await POST(`${base}/film/scene/${encodeURIComponent(sceneCard.dataset.scene)}/location3d`,
+          {location_id, version, light: saved?.lights.includes(requestedLight) ? requestedLight : saved?.lights[0],
+           prop_state: saved?.states?.includes(state) ? state : "default"});
+        App.dirty = false; toast(location_id ? "3D room selected. Render its cameras next." : "Set pictures restored."); route();
+      } catch (err) { toast(String(err.message || err), true); route(); }
+      return;
+    }
     if (sceneCard && t.matches("[data-position]")) {
       const positions = [...sceneCard.querySelectorAll("[data-character]")].map(x => ({ id: x.dataset.character, side: x.querySelector("[data-position]").value }));
       try { await POST(`${base}/film_edit`, { scene: sceneCard.dataset.scene, set: { positions } }); App.dirty = false; toast("Blocking position saved."); }
@@ -672,6 +713,37 @@ async function tabFilm(el, ctx) {
     if (activeBeat) workspace.beat = activeBeat.dataset.beat;
     if (t.dataset.zoom) return zoom(t.dataset.zoom);
     const sceneCard = t.closest("[data-scene]");
+    if (sceneCard && t.closest("[data-location3d-marks]")) {
+      const [location_id, version] = sceneCard.querySelector("[data-location3d]").value.split("@");
+      const marks = Object.fromEntries([...sceneCard.querySelectorAll("[data-mark3d]")].map(x => [x.dataset.mark3d, x.value]));
+      try {
+        await POST(`${base}/film/scene/${encodeURIComponent(sceneCard.dataset.scene)}/location3d`,
+          {location_id, version, light: sceneCard.querySelector("[data-location3d-light]").value,
+           prop_state: sceneCard.querySelector("[data-location3d-state]").value, marks});
+        App.dirty = false; toast("Actor positions saved."); route();
+      } catch (err) { toast(String(err.message || err), true); }
+      return;
+    }
+    if (sceneCard && t.closest("[data-render3d]")) {
+      try { await POST(`${base}/film/3d/render`, {scene_id: sceneCard.dataset.scene}); toast("Camera renders queued."); route(); }
+      catch (err) { toast(String(err.message || err), true); }
+      return;
+    }
+    if (activeBeat && t.closest("[data-camera3d-save]")) {
+      const current = f.scenes.flatMap(sc => sc.beats).find(b => b.id === activeBeat.dataset.beat);
+      const name = activeBeat.querySelector("[data-camera3d-name]").value;
+      const camera = {...(name === (current?.camera?.name || "") ? current?.camera || {} : {}),
+        preset: activeBeat.querySelector("[data-camera3d-move]").value};
+      if (name) camera.name = name; else delete camera.name;
+      const look = activeBeat.querySelector("[data-camera3d-look]").value;
+      if (look) camera.look_key = look; else delete camera.look_key;
+      try {
+        await POST(`${base}/film/beat/${encodeURIComponent(activeBeat.dataset.beat)}/camera3d`, {camera});
+        await POST(`${base}/film/3d/render`, {beat_ids: [activeBeat.dataset.beat]});
+        App.dirty = false; toast("Camera solved; rendering its plates."); route();
+      } catch (err) { toast(String(err.message || err), true); route(); }
+      return;
+    }
     const scenePicture = t.closest("[data-scene-picture]");
     if (sceneCard && scenePicture) {
       const file = scenePicture.dataset.scenePicture;

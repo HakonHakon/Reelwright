@@ -1,0 +1,28 @@
+{
+  "pycolmap": "4.2.1",
+  "cuda": true,
+  "stages": {
+    "undistort": true,
+    "patch_match": true,
+    "fusion": true,
+    "mesh": true
+  },
+  "source": "actual 13-view generated walkthrough COLMAP model, not the assembled room",
+  "full_room_accepted": false,
+  "remaining": "Align assumed metric scale and first camera; render identical three views and score geometry/holes/editability",
+  "limitations": "AI views may drift. Poisson interpolates between observations; unseen surfaces remain unverified.",
+  "current_invocation_elapsed_seconds": 3.1024271039641462,
+  "patch_match_elapsed_seconds_from_log_rounded": 149.82,
+  "timing_note": "Dense GPU stage completed before fusion argument error. Resumed fusion/meshing only; current invocation time excludes the already completed 2.497 minute PatchMatch stage.",
+  "fused_points": 50747,
+  "mesh_vertices": 0,
+  "mesh_faces": 0,
+  "mesh_usable": false,
+  "diagnostic_mesh": {
+    "path": "mesh_trim5.ply",
+    "vertices": 170739,
+    "faces": 340064,
+    "density_trim": 5,
+    "reason": "Default trim10 empty; separate diagnostic output, pending camera review"
+  }
+}

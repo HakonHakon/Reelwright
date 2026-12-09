@@ -1,0 +1,9 @@
+{
+  "repo": "alibaba-pai/Z-Image-Turbo-Fun-Controlnet-Union-2.1",
+  "revision": "5155fc56d17821007d6f62ac192c09e0f0e72016",
+  "file": "Z-Image-Turbo-Fun-Controlnet-Union-2.1-lite-2602-8steps.safetensors",
+  "bytes": 2016627488,
+  "sha256": "3ea098db9bd145be525c7e2366920b6d76c5ffd46b3d7aa8169bbc943fdaee35",
+  "license": "apache-2.0",
+  "runtime_test": "not_run"
+}

@@ -1,0 +1,4033 @@
+{
+  "takes": {
+    "wan_flf": {
+      "status": "measured",
+      "native_fps": 16.0,
+      "frames": 49,
+      "identity": [
+        {
+          "frame": 1,
+          "faces": 1,
+          "similarity": 0.763,
+          "passed": true
+        },
+        {
+          "frame": 2,
+          "faces": 1,
+          "similarity": 0.756,
+          "passed": true
+        },
+        {
+          "frame": 3,
+          "faces": 1,
+          "similarity": 0.725,
+          "passed": true
+        },
+        {
+          "frame": 4,
+          "faces": 1,
+          "similarity": 0.747,
+          "passed": true
+        },
+        {
+          "frame": 5,
+          "faces": 1,
+          "similarity": 0.764,
+          "passed": true
+        },
+        {
+          "frame": 6,
+          "faces": 1,
+          "similarity": 0.759,
+          "passed": true
+        },
+        {
+          "frame": 7,
+          "faces": 1,
+          "similarity": 0.763,
+          "passed": true
+        },
+        {
+          "frame": 8,
+          "faces": 1,
+          "similarity": 0.762,
+          "passed": true
+        },
+        {
+          "frame": 9,
+          "faces": 1,
+          "similarity": 0.689,
+          "passed": true
+        },
+        {
+          "frame": 10,
+          "faces": 1,
+          "similarity": 0.704,
+          "passed": true
+        },
+        {
+          "frame": 11,
+          "faces": 1,
+          "similarity": 0.709,
+          "passed": true
+        },
+        {
+          "frame": 12,
+          "faces": 1,
+          "similarity": 0.709,
+          "passed": true
+        },
+        {
+          "frame": 13,
+          "faces": 1,
+          "similarity": 0.711,
+          "passed": true
+        },
+        {
+          "frame": 14,
+          "faces": 1,
+          "similarity": 0.723,
+          "passed": true
+        },
+        {
+          "frame": 15,
+          "faces": 1,
+          "similarity": 0.686,
+          "passed": true
+        },
+        {
+          "frame": 16,
+          "faces": 1,
+          "similarity": 0.725,
+          "passed": true
+        },
+        {
+          "frame": 17,
+          "faces": 1,
+          "similarity": 0.68,
+          "passed": true
+        },
+        {
+          "frame": 18,
+          "faces": 1,
+          "similarity": 0.656,
+          "passed": true
+        },
+        {
+          "frame": 19,
+          "faces": 1,
+          "similarity": 0.692,
+          "passed": true
+        },
+        {
+          "frame": 20,
+          "faces": 1,
+          "similarity": 0.678,
+          "passed": true
+        },
+        {
+          "frame": 21,
+          "faces": 1,
+          "similarity": 0.703,
+          "passed": true
+        },
+        {
+          "frame": 22,
+          "faces": 1,
+          "similarity": 0.678,
+          "passed": true
+        },
+        {
+          "frame": 23,
+          "faces": 1,
+          "similarity": 0.686,
+          "passed": true
+        },
+        {
+          "frame": 24,
+          "faces": 1,
+          "similarity": 0.713,
+          "passed": true
+        },
+        {
+          "frame": 25,
+          "faces": 1,
+          "similarity": 0.703,
+          "passed": true
+        },
+        {
+          "frame": 26,
+          "faces": 1,
+          "similarity": 0.689,
+          "passed": true
+        },
+        {
+          "frame": 27,
+          "faces": 1,
+          "similarity": 0.684,
+          "passed": true
+        },
+        {
+          "frame": 28,
+          "faces": 1,
+          "similarity": 0.705,
+          "passed": true
+        },
+        {
+          "frame": 29,
+          "faces": 1,
+          "similarity": 0.691,
+          "passed": true
+        },
+        {
+          "frame": 30,
+          "faces": 1,
+          "similarity": 0.606,
+          "passed": true
+        },
+        {
+          "frame": 31,
+          "faces": 1,
+          "similarity": 0.597,
+          "passed": true
+        },
+        {
+          "frame": 32,
+          "faces": 1,
+          "similarity": 0.628,
+          "passed": true
+        },
+        {
+          "frame": 33,
+          "faces": 1,
+          "similarity": 0.626,
+          "passed": true
+        },
+        {
+          "frame": 34,
+          "faces": 1,
+          "similarity": 0.598,
+          "passed": true
+        },
+        {
+          "frame": 35,
+          "faces": 1,
+          "similarity": 0.574,
+          "passed": true
+        },
+        {
+          "frame": 36,
+          "faces": 1,
+          "similarity": 0.596,
+          "passed": true
+        },
+        {
+          "frame": 37,
+          "faces": 1,
+          "similarity": 0.643,
+          "passed": true
+        },
+        {
+          "frame": 38,
+          "faces": 1,
+          "similarity": 0.661,
+          "passed": true
+        },
+        {
+          "frame": 39,
+          "faces": 1,
+          "similarity": 0.627,
+          "passed": true
+        },
+        {
+          "frame": 40,
+          "faces": 1,
+          "similarity": 0.617,
+          "passed": true
+        },
+        {
+          "frame": 41,
+          "faces": 1,
+          "similarity": 0.637,
+          "passed": true
+        },
+        {
+          "frame": 42,
+          "faces": 1,
+          "similarity": 0.639,
+          "passed": true
+        },
+        {
+          "frame": 43,
+          "faces": 1,
+          "similarity": 0.641,
+          "passed": true
+        },
+        {
+          "frame": 44,
+          "faces": 1,
+          "similarity": 0.646,
+          "passed": true
+        },
+        {
+          "frame": 45,
+          "faces": 1,
+          "similarity": 0.614,
+          "passed": true
+        },
+        {
+          "frame": 46,
+          "faces": 1,
+          "similarity": 0.635,
+          "passed": true
+        },
+        {
+          "frame": 47,
+          "faces": 1,
+          "similarity": 0.565,
+          "passed": true
+        },
+        {
+          "frame": 48,
+          "faces": 1,
+          "similarity": 0.537,
+          "passed": true
+        },
+        {
+          "frame": 49,
+          "faces": 1,
+          "similarity": 0.65,
+          "passed": true
+        }
+      ],
+      "all_identity_passed": true,
+      "samples": [
+        {
+          "frame": 1,
+          "raw_background": {
+            "masked_ssim": 0.9479912519454956,
+            "masked_mae_8bit": 5.140976905822754,
+            "background_fraction": 0.7157298900462963,
+            "outside_mask_equal": false
+          },
+          "composited_background": {
+            "masked_ssim": 1.0,
+            "masked_mae_8bit": 0.0,
+            "background_fraction": 0.7157298900462963,
+            "outside_mask_equal": true
+          },
+          "raw_camera": {
+            "mean_error_px": 0.16949388596483253,
+            "tracked_landmarks": 11,
+            "status": "measured",
+            "landmarks": [
+              {
+                "name": "feature.00",
+                "projected": [
+                  346.0,
+                  246.0
+                ],
+                "tracked": [
+                  345.9450378417969,
+                  245.92648315429688
+                ],
+                "reliable": true,
+                "error_px": 0.09179087728261948
+              },
+              {
+                "name": "feature.01",
+                "projected": [
+                  319.0,
+                  223.0
+                ],
+                "tracked": [
+                  319.15240478515625,
+                  222.99098205566406
+                ],
+                "reliable": true,
+                "error_px": 0.15267135202884674
+              },
+              {
+                "name": "feature.02",
+                "projected": [
+                  371.0,
+                  223.0
+                ],
+                "tracked": [
+                  370.8796081542969,
+                  222.9920654296875
+                ],
+                "reliable": true,
+                "error_px": 0.12065303325653076
+              },
+              {
+                "name": "feature.03",
+                "projected": [
+                  348.0,
+                  200.0
+                ],
+                "tracked": [
+                  347.9949951171875,
+                  200.1186981201172
+                ],
+                "reliable": true,
+                "error_px": 0.11880359053611755
+              },
+              {
+                "name": "feature.04",
+                "projected": [
+                  382.0,
+                  190.0
+                ],
+                "tracked": [
+                  381.79412841796875,
+                  190.1273956298828
+                ],
+                "reliable": true,
+                "error_px": 0.24210071563720703
+              },
+              {
+                "name": "feature.05",
+                "projected": [
+                  379.0,
+                  255.0
+                ],
+                "tracked": [
+                  378.78900146484375,
+                  254.97193908691406
+                ],
+                "reliable": true,
+                "error_px": 0.21285627782344818
+              },
+              {
+                "name": "feature.06",
+                "projected": [
+                  313.0,
+                  255.0
+                ],
+                "tracked": [
+                  313.1770324707031,
+                  254.9167022705078
+                ],
+                "reliable": true,
+                "error_px": 0.19565020501613617
+              },
+              {
+                "name": "feature.07",
+                "projected": [
+                  316.0,
+                  191.0
+                ],
+                "tracked": [
+                  316.1172790527344,
+                  191.1646270751953
+                ],
+                "reliable": true,
+                "error_px": 0.2021297812461853
+              },
+              {
+                "name": "feature.08",
+                "projected": [
+                  259.0,
+                  365.0
+                ],
+                "tracked": [
+                  258.9093017578125,
+                  364.92498779296875
+                ],
+                "reliable": true,
+                "error_px": 0.1176987811923027
+              },
+              {
+                "name": "feature.09",
+                "projected": [
+                  349.0,
+                  220.0
+                ],
+                "tracked": [
+                  349.0087890625,
+                  220.01235961914062
+                ],
+                "reliable": true,
+                "error_px": 0.015166007913649082
+              },
+              {
+                "name": "feature.10",
+                "projected": [
+                  265.0,
+                  112.0
+                ],
+                "tracked": [
+                  264.8360595703125,
+                  112.3592758178711
+                ],
+                "reliable": true,
+                "error_px": 0.39491212368011475
+              },
+              {
+                "name": "feature.11",
+                "projected": [
+                  97.0,
+                  119.0
+                ],
+                "tracked": [
+                  97.10038757324219,
+                  119.35822296142578
+                ],
+                "reliable": false,
+                "error_px": null
+              }
+            ]
+          },
+          "composited_camera": {
+            "mean_error_px": 4.999489696770483e-05,
+            "tracked_landmarks": 11,
+            "status": "measured",
+            "landmarks": [
+              {
+                "name": "feature.00",
+                "projected": [
+                  346.0,
+                  246.0
+                ],
+                "tracked": [
+                  346.0,
+                  246.0
+                ],
+                "reliable": true,
+                "error_px": 0.0
+              },
+              {
+                "name": "feature.01",
+                "projected": [
+                  319.0,
+                  223.0
+                ],
+                "tracked": [
+                  319.0001220703125,
+                  223.00003051757812
+                ],
+                "reliable": true,
+                "error_px": 0.0001258271950064227
+              },
+              {
+                "name": "feature.02",
+                "projected": [
+                  371.0,
+                  223.0
+                ],
+                "tracked": [
+                  371.0,
+                  223.0
+                ],
+                "reliable": true,
+                "error_px": 0.0
+              },
+              {
+                "name": "feature.03",
+                "projected": [
+                  348.0,
+                  200.0
+                ],
+                "tracked": [
+                  348.0,
+                  200.0
+                ],
+                "reliable": true,
+                "error_px": 0.0
+              },
+              {
+                "name": "feature.04",
+                "projected": [
+                  382.0,
+                  190.0
+                ],
+                "tracked": [
+                  382.0,
+                  190.0
+                ],
+                "reliable": true,
+                "error_px": 0.0
+              },
+              {
+                "name": "feature.05",
+                "projected": [
+                  379.0,
+                  255.0
+                ],
+                "tracked": [
+                  379.0,
+                  255.0
+                ],
+                "reliable": true,
+                "error_px": 0.0
+              },
+              {
+                "name": "feature.06",
+                "projected": [
+                  313.0,
+                  255.0
+                ],
+                "tracked": [
+                  312.9999694824219,
+                  254.99996948242188
+                ],
+                "reliable": true,
+                "error_px": 4.31583721365314e-05
+              },
+              {
+                "name": "feature.07",
+                "projected": [
+                  316.0,
+                  191.0
+                ],
+                "tracked": [
+                  316.0000915527344,
+                  190.99998474121094
+                ],
+                "reliable": true,
+                "error_px": 9.281559323426336e-05
+              },
+              {
+                "name": "feature.08",
+                "projected": [
+                  259.0,
+                  365.0
+                ],
+                "tracked": [
+                  258.99993896484375,
+                  364.9999084472656
+                ],
+                "reliable": true,
+                "error_px": 0.0001100326917367056
+              },
+              {
+                "name": "feature.09",
+                "projected": [
+                  349.0,
+                  220.0
+                ],
+                "tracked": [
+                  349.0,
+                  220.0
+                ],
+                "reliable": true,
+                "error_px": 0.0
+              },
+              {
+                "name": "feature.10",
+                "projected": [
+                  265.0,
+                  112.0
+                ],
+                "tracked": [
+                  264.9998779296875,
+                  111.99987030029297
+                ],
+                "reliable": true,
+                "error_px": 0.00017811001453083009
+              },
+              {
+                "name": "feature.11",
+                "projected": [
+                  97.0,
+                  119.0
+                ],
+                "tracked": [
+                  97.00000762939453,
+                  119.0
+                ],
+                "reliable": false,
+                "error_px": null
+              }
+            ]
+          }
+        },
+        {
+          "frame": 13,
+          "raw_background": {
+            "masked_ssim": 0.8053610324859619,
+            "masked_mae_8bit": 7.272968292236328,
+            "background_fraction": 0.6755461516203703,
+            "outside_mask_equal": false
+          },
+          "composited_background": {
+            "masked_ssim": 1.0,
+            "masked_mae_8bit": 0.0,
+            "background_fraction": 0.6755461516203703,
+            "outside_mask_equal": true
+          },
+          "raw_camera": {
+            "mean_error_px": 1.658569704402577,
+            "tracked_landmarks": 11,
+            "status": "measured",
+            "landmarks": [
+              {
+                "name": "feature.00",
+                "projected": [
+                  348.0430603027344,
+                  244.73851013183594
+                ],
+                "tracked": [
+                  349.65130615234375,
+                  244.08360290527344
+                ],
+                "reliable": true,
+                "error_px": 1.736478567123413
+              },
+              {
+                "name": "feature.01",
+                "projected": [
+                  320.78997802734375,
+                  221.5318603515625
+                ],
+                "tracked": [
+                  322.2055358886719,
+                  220.8663787841797
+                ],
+                "reliable": true,
+                "error_px": 1.5641833543777466
+              },
+              {
+                "name": "feature.02",
+                "projected": [
+                  373.2987976074219,
+                  221.51040649414062
+                ],
+                "tracked": [
+                  375.0443420410156,
+                  220.6871337890625
+                ],
+                "reliable": true,
+                "error_px": 1.9299490451812744
+              },
+              {
+                "name": "feature.03",
+                "projected": [
+                  350.0812683105469,
+                  198.3002166748047
+                ],
+                "tracked": [
+                  351.6859130859375,
+                  197.39141845703125
+                ],
+                "reliable": true,
+                "error_px": 1.844125509262085
+              },
+              {
+                "name": "feature.04",
+                "projected": [
+                  384.4189758300781,
+                  188.19056701660156
+                ],
+                "tracked": [
+                  386.23687744140625,
+                  187.3221893310547
+                ],
+                "reliable": true,
+                "error_px": 2.014657735824585
+              },
+              {
+                "name": "feature.05",
+                "projected": [
+                  381.35833740234375,
+                  253.8148193359375
+                ],
+                "tracked": [
+                  383.02557373046875,
+                  253.22654724121094
+                ],
+                "reliable": true,
+                "error_px": 1.7679765224456787
+              },
+              {
+                "name": "feature.06",
+                "projected": [
+                  314.7176208496094,
+                  253.83644104003906
+                ],
+                "tracked": [
+                  316.0948486328125,
+                  253.2266082763672
+                ],
+                "reliable": true,
+                "error_px": 1.506204605102539
+              },
+              {
+                "name": "feature.07",
+                "projected": [
+                  317.768798828125,
+                  189.2328643798828
+                ],
+                "tracked": [
+                  319.0960388183594,
+                  188.2751922607422
+                ],
+                "reliable": true,
+                "error_px": 1.6366740465164185
+              },
+              {
+                "name": "feature.08",
+                "projected": [
+                  260.1664123535156,
+                  364.8410949707031
+                ],
+                "tracked": [
+                  261.1793212890625,
+                  364.8266296386719
+                ],
+                "reliable": true,
+                "error_px": 1.013012170791626
+              },
+              {
+                "name": "feature.09",
+                "projected": [
+                  351.0788879394531,
+                  218.49392700195312
+                ],
+                "tracked": [
+                  352.5953674316406,
+                  217.82080078125
+                ],
+                "reliable": true,
+                "error_px": 1.6591591835021973
+              },
+              {
+                "name": "feature.10",
+                "projected": [
+                  266.18133544921875,
+                  109.7361068725586
+                ],
+                "tracked": [
+                  266.8619079589844,
+                  108.3192367553711
+                ],
+                "reliable": true,
+                "error_px": 1.5718460083007812
+              },
+              {
+                "name": "feature.11",
+                "projected": [
+                  96.79095458984375,
+                  116.9006118774414
+                ],
+                "tracked": [
+                  96.4341049194336,
+                  115.87432098388672
+                ],
+                "reliable": false,
+                "error_px": null
+              }
+            ]
+          },
+          "composited_camera": {
+            "mean_error_px": 0.00013828385338208383,
+            "tracked_landmarks": 11,
+            "status": "measured",
+            "landmarks": [
+              {
+                "name": "feature.00",
+                "projected": [
+                  348.0430603027344,
+                  244.73851013183594
+                ],
+                "tracked": [
+                  348.0430603027344,
+                  244.73851013183594
+                ],
+                "reliable": true,
+                "error_px": 0.0
+              },
+              {
+                "name": "feature.01",
+                "projected": [
+                  320.78997802734375,
+                  221.5318603515625
+                ],
+                "tracked": [
+                  320.7900085449219,
+                  221.53082275390625
+                ],
+                "reliable": true,
+                "error_px": 0.001038046320900321
+              },
+              {
+                "name": "feature.02",
+                "projected": [
+                  373.2987976074219,
+                  221.51040649414062
+                ],
+                "tracked": [
+                  373.2987976074219,
+                  221.51040649414062
+                ],
+                "reliable": true,
+                "error_px": 0.0
+              },
+              {
+                "name": "feature.03",
+                "projected": [
+                  350.0812683105469,
+                  198.3002166748047
+                ],
+                "tracked": [
+                  350.0812683105469,
+                  198.3002166748047
+                ],
+                "reliable": true,
+                "error_px": 0.0
+              },
+              {
+                "name": "feature.04",
+                "projected": [
+                  384.4189758300781,
+                  188.19056701660156
+                ],
+                "tracked": [
+                  384.4189758300781,
+                  188.19056701660156
+                ],
+                "reliable": true,
+                "error_px": 0.0
+              },
+              {
+                "name": "feature.05",
+                "projected": [
+                  381.35833740234375,
+                  253.8148193359375
+                ],
+                "tracked": [
+                  381.35833740234375,
+                  253.8148193359375
+                ],
+                "reliable": true,
+                "error_px": 0.0
+              },
+              {
+                "name": "feature.06",
+                "projected": [
+                  314.7176208496094,
+                  253.83644104003906
+                ],
+                "tracked": [
+                  314.7176208496094,
+                  253.83639526367188
+                ],
+                "reliable": true,
+                "error_px": 4.57763671875e-05
+              },
+              {
+                "name": "feature.07",
+                "projected": [
+                  317.768798828125,
+                  189.2328643798828
+                ],
+                "tracked": [
+                  317.7688903808594,
+                  189.23268127441406
+                ],
+                "reliable": true,
+                "error_px": 0.00020471813331823796
+              },
+              {
+                "name": "feature.08",
+                "projected": [
+                  260.1664123535156,
+                  364.8410949707031
+                ],
+                "tracked": [
+                  260.1664733886719,
+                  364.8409423828125
+                ],
+                "reliable": true,
+                "error_px": 0.0001643421855987981
+              },
+              {
+                "name": "feature.09",
+                "projected": [
+                  351.0788879394531,
+                  218.49392700195312
+                ],
+                "tracked": [
+                  351.0788879394531,
+                  218.49392700195312
+                ],
+                "reliable": true,
+                "error_px": 0.0
+              },
+              {
+                "name": "feature.10",
+                "projected": [
+                  266.18133544921875,
+                  109.7361068725586
+                ],
+                "tracked": [
+                  266.181396484375,
+                  109.73613739013672
+                ],
+                "reliable": true,
+                "error_px": 6.823938019806519e-05
+              },
+              {
+                "name": "feature.11",
+                "projected": [
+                  96.79095458984375,
+                  116.9006118774414
+                ],
+                "tracked": [
+                  96.79086303710938,
+                  116.9007339477539
+                ],
+                "reliable": false,
+                "error_px": null
+              }
+            ]
+          }
+        },
+        {
+          "frame": 25,
+          "raw_background": {
+            "masked_ssim": 0.8241344690322876,
+            "masked_mae_8bit": 7.85679817199707,
+            "background_fraction": 0.6401759018132716,
+            "outside_mask_equal": false
+          },
+          "composited_background": {
+            "masked_ssim": 1.0,
+            "masked_mae_8bit": 0.0,
+            "background_fraction": 0.6401759018132716,
+            "outside_mask_equal": true
+          },
+          "raw_camera": {
+            "mean_error_px": 2.0224405201998623,
+            "tracked_landmarks": 11,
+            "status": "measured",
+            "landmarks": [
+              {
+                "name": "feature.00",
+                "projected": [
+                  352.67236328125,
+                  241.87945556640625
+                ],
+                "tracked": [
+                  350.82049560546875,
+                  241.52101135253906
+                ],
+                "reliable": true,
+                "error_px": 1.8862385749816895
+              },
+              {
+                "name": "feature.01",
+                "projected": [
+                  324.8454895019531,
+                  218.20480346679688
+                ],
+                "tracked": [
+                  323.0702209472656,
+                  217.84011840820312
+                ],
+                "reliable": true,
+                "error_px": 1.8123393058776855
+              },
+              {
+                "name": "feature.02",
+                "projected": [
+                  378.5093688964844,
+                  218.13330078125
+                ],
+                "tracked": [
+                  376.627685546875,
+                  217.73086547851562
+                ],
+                "reliable": true,
+                "error_px": 1.924236536026001
+              },
+              {
+                "name": "feature.03",
+                "projected": [
+                  354.7984924316406,
+                  194.4468994140625
+                ],
+                "tracked": [
+                  352.94549560546875,
+                  194.08432006835938
+                ],
+                "reliable": true,
+                "error_px": 1.8881369829177856
+              },
+              {
+                "name": "feature.04",
+                "projected": [
+                  389.90325927734375,
+                  184.0875244140625
+                ],
+                "tracked": [
+                  388.07427978515625,
+                  183.64129638671875
+                ],
+                "reliable": true,
+                "error_px": 1.882627248764038
+              },
+              {
+                "name": "feature.05",
+                "projected": [
+                  386.702880859375,
+                  251.12823486328125
+                ],
+                "tracked": [
+                  384.7755126953125,
+                  250.77569580078125
+                ],
+                "reliable": true,
+                "error_px": 1.959344744682312
+              },
+              {
+                "name": "feature.06",
+                "projected": [
+                  318.6080017089844,
+                  251.20028686523438
+                ],
+                "tracked": [
+                  316.91943359375,
+                  250.763427734375
+                ],
+                "reliable": true,
+                "error_px": 1.7441641092300415
+              },
+              {
+                "name": "feature.07",
+                "projected": [
+                  321.7767028808594,
+                  185.22793579101562
+                ],
+                "tracked": [
+                  320.0273742675781,
+                  184.8326416015625
+                ],
+                "reliable": true,
+                "error_px": 1.793434739112854
+              },
+              {
+                "name": "feature.08",
+                "projected": [
+                  262.80438232421875,
+                  364.4810791015625
+                ],
+                "tracked": [
+                  260.1988525390625,
+                  363.926513671875
+                ],
+                "reliable": true,
+                "error_px": 2.663893461227417
+              },
+              {
+                "name": "feature.09",
+                "projected": [
+                  355.78997802734375,
+                  215.08023071289062
+                ],
+                "tracked": [
+                  353.8630065917969,
+                  214.75709533691406
+                ],
+                "reliable": true,
+                "error_px": 1.9538769721984863
+              },
+              {
+                "name": "feature.10",
+                "projected": [
+                  268.850830078125,
+                  104.61944580078125
+                ],
+                "tracked": [
+                  266.12969970703125,
+                  104.31102752685547
+                ],
+                "reliable": true,
+                "error_px": 2.738553047180176
+              },
+              {
+                "name": "feature.11",
+                "projected": [
+                  96.31900024414062,
+                  112.161865234375
+                ],
+                "tracked": [
+                  185.88734436035156,
+                  305.8204040527344
+                ],
+                "reliable": false,
+                "error_px": null
+              }
+            ]
+          },
+          "composited_camera": {
+            "mean_error_px": 8.882603486364877e-05,
+            "tracked_landmarks": 11,
+            "status": "measured",
+            "landmarks": [
+              {
+                "name": "feature.00",
+                "projected": [
+                  352.67236328125,
+                  241.87945556640625
+                ],
+                "tracked": [
+                  352.67236328125,
+                  241.87945556640625
+                ],
+                "reliable": true,
+                "error_px": 0.0
+              },
+              {
+                "name": "feature.01",
+                "projected": [
+                  324.8454895019531,
+                  218.20480346679688
+                ],
+                "tracked": [
+                  324.845458984375,
+                  218.20504760742188
+                ],
+                "reliable": true,
+                "error_px": 0.0002460405812598765
+              },
+              {
+                "name": "feature.02",
+                "projected": [
+                  378.5093688964844,
+                  218.13330078125
+                ],
+                "tracked": [
+                  378.5093688964844,
+                  218.13330078125
+                ],
+                "reliable": true,
+                "error_px": 0.0
+              },
+              {
+                "name": "feature.03",
+                "projected": [
+                  354.7984924316406,
+                  194.4468994140625
+                ],
+                "tracked": [
+                  354.7984924316406,
+                  194.4468994140625
+                ],
+                "reliable": true,
+                "error_px": 0.0
+              },
+              {
+                "name": "feature.04",
+                "projected": [
+                  389.90325927734375,
+                  184.0875244140625
+                ],
+                "tracked": [
+                  389.90325927734375,
+                  184.0875244140625
+                ],
+                "reliable": true,
+                "error_px": 0.0
+              },
+              {
+                "name": "feature.05",
+                "projected": [
+                  386.702880859375,
+                  251.12823486328125
+                ],
+                "tracked": [
+                  386.702880859375,
+                  251.12823486328125
+                ],
+                "reliable": true,
+                "error_px": 0.0
+              },
+              {
+                "name": "feature.06",
+                "projected": [
+                  318.6080017089844,
+                  251.20028686523438
+                ],
+                "tracked": [
+                  318.608154296875,
+                  251.2002716064453
+                ],
+                "reliable": true,
+                "error_px": 0.00015334892668761313
+              },
+              {
+                "name": "feature.07",
+                "projected": [
+                  321.7767028808594,
+                  185.22793579101562
+                ],
+                "tracked": [
+                  321.776611328125,
+                  185.22808837890625
+                ],
+                "reliable": true,
+                "error_px": 0.00017794652376323938
+              },
+              {
+                "name": "feature.08",
+                "projected": [
+                  262.80438232421875,
+                  364.4810791015625
+                ],
+                "tracked": [
+                  262.80438232421875,
+                  364.4808349609375
+                ],
+                "reliable": true,
+                "error_px": 0.000244140625
+              },
+              {
+                "name": "feature.09",
+                "projected": [
+                  355.78997802734375,
+                  215.08023071289062
+                ],
+                "tracked": [
+                  355.78997802734375,
+                  215.08023071289062
+                ],
+                "reliable": true,
+                "error_px": 0.0
+              },
+              {
+                "name": "feature.10",
+                "projected": [
+                  268.850830078125,
+                  104.61944580078125
+                ],
+                "tracked": [
+                  268.8507995605469,
+                  104.61959838867188
+                ],
+                "reliable": true,
+                "error_px": 0.00015560972678940743
+              },
+              {
+                "name": "feature.11",
+                "projected": [
+                  96.31900024414062,
+                  112.161865234375
+                ],
+                "tracked": [
+                  96.31898498535156,
+                  112.16190338134766
+                ],
+                "reliable": false,
+                "error_px": null
+              }
+            ]
+          }
+        },
+        {
+          "frame": 37,
+          "raw_background": {
+            "masked_ssim": 0.8296101093292236,
+            "masked_mae_8bit": 8.330670356750488,
+            "background_fraction": 0.6063579041280864,
+            "outside_mask_equal": false
+          },
+          "composited_background": {
+            "masked_ssim": 1.0,
+            "masked_mae_8bit": 0.0,
+            "background_fraction": 0.6063579041280864,
+            "outside_mask_equal": true
+          },
+          "raw_camera": {
+            "mean_error_px": 7.51906909942627,
+            "tracked_landmarks": 10,
+            "status": "measured",
+            "landmarks": [
+              {
+                "name": "feature.00",
+                "projected": [
+                  357.49658203125,
+                  238.90045166015625
+                ],
+                "tracked": [
+                  364.9854431152344,
+                  238.85972595214844
+                ],
+                "reliable": true,
+                "error_px": 7.488972187042236
+              },
+              {
+                "name": "feature.01",
+                "projected": [
+                  329.0711975097656,
+                  214.7385711669922
+                ],
+                "tracked": [
+                  336.5658264160156,
+                  214.91172790527344
+                ],
+                "reliable": true,
+                "error_px": 7.496629238128662
+              },
+              {
+                "name": "feature.02",
+                "projected": [
+                  383.9419250488281,
+                  214.6127471923828
+                ],
+                "tracked": [
+                  391.5509033203125,
+                  214.65093994140625
+                ],
+                "reliable": true,
+                "error_px": 7.609074115753174
+              },
+              {
+                "name": "feature.03",
+                "projected": [
+                  359.7163391113281,
+                  190.43020629882812
+                ],
+                "tracked": [
+                  367.3106994628906,
+                  190.52548217773438
+                ],
+                "reliable": true,
+                "error_px": 7.5949578285217285
+              },
+              {
+                "name": "feature.04",
+                "projected": [
+                  395.6230163574219,
+                  179.80877685546875
+                ],
+                "tracked": [
+                  403.3908996582031,
+                  180.04049682617188
+                ],
+                "reliable": true,
+                "error_px": 7.771338939666748
+              },
+              {
+                "name": "feature.05",
+                "projected": [
+                  392.273681640625,
+                  248.32835388183594
+                ],
+                "tracked": [
+                  399.8521423339844,
+                  248.312744140625
+                ],
+                "reliable": true,
+                "error_px": 7.578476905822754
+              },
+              {
+                "name": "feature.06",
+                "projected": [
+                  322.6599426269531,
+                  248.455078125
+                ],
+                "tracked": [
+                  330.10736083984375,
+                  248.53555297851562
+                ],
+                "reliable": true,
+                "error_px": 7.447853088378906
+              },
+              {
+                "name": "feature.07",
+                "projected": [
+                  325.9534606933594,
+                  181.05477905273438
+                ],
+                "tracked": [
+                  333.4729309082031,
+                  181.19146728515625
+                ],
+                "reliable": true,
+                "error_px": 7.520712375640869
+              },
+              {
+                "name": "feature.08",
+                "projected": [
+                  265.54620361328125,
+                  364.1072692871094
+                ],
+                "tracked": [
+                  272.75439453125,
+                  363.8116760253906
+                ],
+                "reliable": true,
+                "error_px": 7.214249134063721
+              },
+              {
+                "name": "feature.09",
+                "projected": [
+                  360.70025634765625,
+                  211.5226593017578
+                ],
+                "tracked": [
+                  368.16473388671875,
+                  211.76551818847656
+                ],
+                "reliable": true,
+                "error_px": 7.4684271812438965
+              },
+              {
+                "name": "feature.10",
+                "projected": [
+                  271.6221008300781,
+                  99.30830383300781
+                ],
+                "tracked": [
+                  278.2937927246094,
+                  99.68441772460938
+                ],
+                "reliable": false,
+                "error_px": null
+              },
+              {
+                "name": "feature.11",
+                "projected": [
+                  95.83009338378906,
+                  107.25202941894531
+                ],
+                "tracked": [
+                  197.1453094482422,
+                  308.0165100097656
+                ],
+                "reliable": false,
+                "error_px": null
+              }
+            ]
+          },
+          "composited_camera": {
+            "mean_error_px": 0.00012351508848951198,
+            "tracked_landmarks": 10,
+            "status": "measured",
+            "landmarks": [
+              {
+                "name": "feature.00",
+                "projected": [
+                  357.49658203125,
+                  238.90045166015625
+                ],
+                "tracked": [
+                  357.49658203125,
+                  238.90045166015625
+                ],
+                "reliable": true,
+                "error_px": 0.0
+              },
+              {
+                "name": "feature.01",
+                "projected": [
+                  329.0711975097656,
+                  214.7385711669922
+                ],
+                "tracked": [
+                  329.0712890625,
+                  214.739501953125
+                ],
+                "reliable": true,
+                "error_px": 0.0009352779015898705
+              },
+              {
+                "name": "feature.02",
+                "projected": [
+                  383.9419250488281,
+                  214.6127471923828
+                ],
+                "tracked": [
+                  383.9419250488281,
+                  214.6127471923828
+                ],
+                "reliable": true,
+                "error_px": 0.0
+              },
+              {
+                "name": "feature.03",
+                "projected": [
+                  359.7163391113281,
+                  190.43020629882812
+                ],
+                "tracked": [
+                  359.7163391113281,
+                  190.43020629882812
+                ],
+                "reliable": true,
+                "error_px": 0.0
+              },
+              {
+                "name": "feature.04",
+                "projected": [
+                  395.6230163574219,
+                  179.80877685546875
+                ],
+                "tracked": [
+                  395.6230163574219,
+                  179.80877685546875
+                ],
+                "reliable": true,
+                "error_px": 0.0
+              },
+              {
+                "name": "feature.05",
+                "projected": [
+                  392.273681640625,
+                  248.32835388183594
+                ],
+                "tracked": [
+                  392.273681640625,
+                  248.32835388183594
+                ],
+                "reliable": true,
+                "error_px": 0.0
+              },
+              {
+                "name": "feature.06",
+                "projected": [
+                  322.6599426269531,
+                  248.455078125
+                ],
+                "tracked": [
+                  322.6599426269531,
+                  248.45501708984375
+                ],
+                "reliable": true,
+                "error_px": 6.103515625e-05
+              },
+              {
+                "name": "feature.07",
+                "projected": [
+                  325.9534606933594,
+                  181.05477905273438
+                ],
+                "tracked": [
+                  325.9534912109375,
+                  181.0546112060547
+                ],
+                "reliable": true,
+                "error_px": 0.00017059844685718417
+              },
+              {
+                "name": "feature.08",
+                "projected": [
+                  265.54620361328125,
+                  364.1072692871094
+                ],
+                "tracked": [
+                  265.5462646484375,
+                  364.1072998046875
+                ],
+                "reliable": true,
+                "error_px": 6.823938019806519e-05
+              },
+              {
+                "name": "feature.09",
+                "projected": [
+                  360.70025634765625,
+                  211.5226593017578
+                ],
+                "tracked": [
+                  360.70025634765625,
+                  211.5226593017578
+                ],
+                "reliable": true,
+                "error_px": 0.0
+              },
+              {
+                "name": "feature.10",
+                "projected": [
+                  271.6221008300781,
+                  99.30830383300781
+                ],
+                "tracked": [
+                  271.6221618652344,
+                  99.30863189697266
+                ],
+                "reliable": false,
+                "error_px": null
+              },
+              {
+                "name": "feature.11",
+                "projected": [
+                  95.83009338378906,
+                  107.25202941894531
+                ],
+                "tracked": [
+                  197.256103515625,
+                  307.68548583984375
+                ],
+                "reliable": false,
+                "error_px": null
+              }
+            ]
+          }
+        },
+        {
+          "frame": 49,
+          "raw_background": {
+            "masked_ssim": 0.9343233108520508,
+            "masked_mae_8bit": 3.583942413330078,
+            "background_fraction": 0.6016800491898148,
+            "outside_mask_equal": false
+          },
+          "composited_background": {
+            "masked_ssim": 1.0,
+            "masked_mae_8bit": 0.0,
+            "background_fraction": 0.6016800491898148,
+            "outside_mask_equal": true
+          },
+          "raw_camera": {
+            "mean_error_px": 0.20012969772020975,
+            "tracked_landmarks": 9,
+            "status": "measured",
+            "landmarks": [
+              {
+                "name": "feature.00",
+                "projected": [
+                  359.7570495605469,
+                  237.50440979003906
+                ],
+                "tracked": [
+                  359.5317687988281,
+                  237.5694122314453
+                ],
+                "reliable": true,
+                "error_px": 0.2344711869955063
+              },
+              {
+                "name": "feature.01",
+                "projected": [
+                  331.0510559082031,
+                  213.11436462402344
+                ],
+                "tracked": [
+                  330.9375305175781,
+                  213.24713134765625
+                ],
+                "reliable": true,
+                "error_px": 0.17468547821044922
+              },
+              {
+                "name": "feature.02",
+                "projected": [
+                  386.4884338378906,
+                  212.9623260498047
+                ],
+                "tracked": [
+                  386.30810546875,
+                  213.02447509765625
+                ],
+                "reliable": true,
+                "error_px": 0.19073757529258728
+              },
+              {
+                "name": "feature.03",
+                "projected": [
+                  362.0213928222656,
+                  188.5473175048828
+                ],
+                "tracked": [
+                  361.86370849609375,
+                  188.70460510253906
+                ],
+                "reliable": true,
+                "error_px": 0.2227189540863037
+              },
+              {
+                "name": "feature.04",
+                "projected": [
+                  398.3047790527344,
+                  177.80245971679688
+                ],
+                "tracked": [
+                  398.1632080078125,
+                  177.9194793701172
+                ],
+                "reliable": true,
+                "error_px": 0.18367351591587067
+              },
+              {
+                "name": "feature.05",
+                "projected": [
+                  394.8844299316406,
+                  247.01602172851562
+                ],
+                "tracked": [
+                  394.7423400878906,
+                  247.1150665283203
+                ],
+                "reliable": true,
+                "error_px": 0.17320333421230316
+              },
+              {
+                "name": "feature.06",
+                "projected": [
+                  324.55780029296875,
+                  247.1691131591797
+                ],
+                "tracked": [
+                  324.4510498046875,
+                  247.29368591308594
+                ],
+                "reliable": true,
+                "error_px": 0.1640549898147583
+              },
+              {
+                "name": "feature.07",
+                "projected": [
+                  327.9106140136719,
+                  179.09912109375
+                ],
+                "tracked": [
+                  327.7418212890625,
+                  179.22084045410156
+                ],
+                "reliable": false,
+                "error_px": null
+              },
+              {
+                "name": "feature.08",
+                "projected": [
+                  266.8283386230469,
+                  363.9323425292969
+                ],
+                "tracked": [
+                  266.9449462890625,
+                  364.19097900390625
+                ],
+                "reliable": true,
+                "error_px": 0.2837078869342804
+              },
+              {
+                "name": "feature.09",
+                "projected": [
+                  363.0013427734375,
+                  209.8553009033203
+                ],
+                "tracked": [
+                  362.8890075683594,
+                  209.98806762695312
+                ],
+                "reliable": true,
+                "error_px": 0.1739143580198288
+              },
+              {
+                "name": "feature.10",
+                "projected": [
+                  272.91693115234375,
+                  96.82653045654297
+                ],
+                "tracked": [
+                  271.6363830566406,
+                  145.7625732421875
+                ],
+                "reliable": false,
+                "error_px": null
+              },
+              {
+                "name": "feature.11",
+                "projected": [
+                  95.6019058227539,
+                  104.96089935302734
+                ],
+                "tracked": [
+                  198.42266845703125,
+                  317.9845886230469
+                ],
+                "reliable": false,
+                "error_px": null
+              }
+            ]
+          },
+          "composited_camera": {
+            "mean_error_px": 6.80371469772783e-05,
+            "tracked_landmarks": 9,
+            "status": "measured",
+            "landmarks": [
+              {
+                "name": "feature.00",
+                "projected": [
+                  359.7570495605469,
+                  237.50440979003906
+                ],
+                "tracked": [
+                  359.7569885253906,
+                  237.50425720214844
+                ],
+                "reliable": true,
+                "error_px": 0.0001643421855987981
+              },
+              {
+                "name": "feature.01",
+                "projected": [
+                  331.0510559082031,
+                  213.11436462402344
+                ],
+                "tracked": [
+                  331.0511474609375,
+                  213.1144561767578
+                ],
+                "reliable": true,
+                "error_px": 0.00012947511277161539
+              },
+              {
+                "name": "feature.02",
+                "projected": [
+                  386.4884338378906,
+                  212.9623260498047
+                ],
+                "tracked": [
+                  386.4884338378906,
+                  212.9623260498047
+                ],
+                "reliable": true,
+                "error_px": 0.0
+              },
+              {
+                "name": "feature.03",
+                "projected": [
+                  362.0213928222656,
+                  188.5473175048828
+                ],
+                "tracked": [
+                  362.0213928222656,
+                  188.54733276367188
+                ],
+                "reliable": true,
+                "error_px": 1.52587890625e-05
+              },
+              {
+                "name": "feature.04",
+                "projected": [
+                  398.3047790527344,
+                  177.80245971679688
+                ],
+                "tracked": [
+                  398.3047790527344,
+                  177.80245971679688
+                ],
+                "reliable": true,
+                "error_px": 0.0
+              },
+              {
+                "name": "feature.05",
+                "projected": [
+                  394.8844299316406,
+                  247.01602172851562
+                ],
+                "tracked": [
+                  394.8844299316406,
+                  247.01602172851562
+                ],
+                "reliable": true,
+                "error_px": 0.0
+              },
+              {
+                "name": "feature.06",
+                "projected": [
+                  324.55780029296875,
+                  247.1691131591797
+                ],
+                "tracked": [
+                  324.55767822265625,
+                  247.1692352294922
+                ],
+                "reliable": true,
+                "error_px": 0.0001726334885461256
+              },
+              {
+                "name": "feature.07",
+                "projected": [
+                  327.9106140136719,
+                  179.09912109375
+                ],
+                "tracked": [
+                  327.9106750488281,
+                  179.09902954101562
+                ],
+                "reliable": false,
+                "error_px": null
+              },
+              {
+                "name": "feature.08",
+                "projected": [
+                  266.8283386230469,
+                  363.9323425292969
+                ],
+                "tracked": [
+                  266.82843017578125,
+                  363.93231201171875
+                ],
+                "reliable": true,
+                "error_px": 9.650505671743304e-05
+              },
+              {
+                "name": "feature.09",
+                "projected": [
+                  363.0013427734375,
+                  209.8553009033203
+                ],
+                "tracked": [
+                  363.0013732910156,
+                  209.85528564453125
+                ],
+                "reliable": true,
+                "error_px": 3.4119690099032596e-05
+              },
+              {
+                "name": "feature.10",
+                "projected": [
+                  272.91693115234375,
+                  96.82653045654297
+                ],
+                "tracked": [
+                  271.8887634277344,
+                  142.04876708984375
+                ],
+                "reliable": false,
+                "error_px": null
+              },
+              {
+                "name": "feature.11",
+                "projected": [
+                  95.6019058227539,
+                  104.96089935302734
+                ],
+                "tracked": [
+                  198.42274475097656,
+                  317.9836730957031
+                ],
+                "reliable": false,
+                "error_px": null
+              }
+            ]
+          }
+        }
+      ],
+      "lossless_outside_mask_equal_all_frames": true,
+      "mean_masked_ssim_raw": 0.868284034729004,
+      "mean_masked_ssim_composite": 1.0
+    },
+    "wan_fun_control": {
+      "status": "measured",
+      "native_fps": 16.0,
+      "frames": 49,
+      "identity": [
+        {
+          "frame": 1,
+          "faces": 1,
+          "similarity": 0.735,
+          "passed": true
+        },
+        {
+          "frame": 2,
+          "faces": 1,
+          "similarity": 0.727,
+          "passed": true
+        },
+        {
+          "frame": 3,
+          "faces": 1,
+          "similarity": 0.718,
+          "passed": true
+        },
+        {
+          "frame": 4,
+          "faces": 1,
+          "similarity": 0.724,
+          "passed": true
+        },
+        {
+          "frame": 5,
+          "faces": 1,
+          "similarity": 0.725,
+          "passed": true
+        },
+        {
+          "frame": 6,
+          "faces": 1,
+          "similarity": 0.725,
+          "passed": true
+        },
+        {
+          "frame": 7,
+          "faces": 1,
+          "similarity": 0.755,
+          "passed": true
+        },
+        {
+          "frame": 8,
+          "faces": 1,
+          "similarity": 0.749,
+          "passed": true
+        },
+        {
+          "frame": 9,
+          "faces": 1,
+          "similarity": 0.749,
+          "passed": true
+        },
+        {
+          "frame": 10,
+          "faces": 1,
+          "similarity": 0.726,
+          "passed": true
+        },
+        {
+          "frame": 11,
+          "faces": 1,
+          "similarity": 0.721,
+          "passed": true
+        },
+        {
+          "frame": 12,
+          "faces": 1,
+          "similarity": 0.717,
+          "passed": true
+        },
+        {
+          "frame": 13,
+          "faces": 1,
+          "similarity": 0.733,
+          "passed": true
+        },
+        {
+          "frame": 14,
+          "faces": 1,
+          "similarity": 0.727,
+          "passed": true
+        },
+        {
+          "frame": 15,
+          "faces": 1,
+          "similarity": 0.689,
+          "passed": true
+        },
+        {
+          "frame": 16,
+          "faces": 1,
+          "similarity": 0.68,
+          "passed": true
+        },
+        {
+          "frame": 17,
+          "faces": 1,
+          "similarity": 0.693,
+          "passed": true
+        },
+        {
+          "frame": 18,
+          "faces": 1,
+          "similarity": 0.675,
+          "passed": true
+        },
+        {
+          "frame": 19,
+          "faces": 1,
+          "similarity": 0.699,
+          "passed": true
+        },
+        {
+          "frame": 20,
+          "faces": 1,
+          "similarity": 0.747,
+          "passed": true
+        },
+        {
+          "frame": 21,
+          "faces": 1,
+          "similarity": 0.747,
+          "passed": true
+        },
+        {
+          "frame": 22,
+          "faces": 1,
+          "similarity": 0.747,
+          "passed": true
+        },
+        {
+          "frame": 23,
+          "faces": 1,
+          "similarity": 0.731,
+          "passed": true
+        },
+        {
+          "frame": 24,
+          "faces": 1,
+          "similarity": 0.74,
+          "passed": true
+        },
+        {
+          "frame": 25,
+          "faces": 1,
+          "similarity": 0.743,
+          "passed": true
+        },
+        {
+          "frame": 26,
+          "faces": 1,
+          "similarity": 0.726,
+          "passed": true
+        },
+        {
+          "frame": 27,
+          "faces": 1,
+          "similarity": 0.716,
+          "passed": true
+        },
+        {
+          "frame": 28,
+          "faces": 1,
+          "similarity": 0.718,
+          "passed": true
+        },
+        {
+          "frame": 29,
+          "faces": 1,
+          "similarity": 0.697,
+          "passed": true
+        },
+        {
+          "frame": 30,
+          "faces": 1,
+          "similarity": 0.686,
+          "passed": true
+        },
+        {
+          "frame": 31,
+          "faces": 1,
+          "similarity": 0.642,
+          "passed": true
+        },
+        {
+          "frame": 32,
+          "faces": 1,
+          "similarity": 0.66,
+          "passed": true
+        },
+        {
+          "frame": 33,
+          "faces": 1,
+          "similarity": 0.658,
+          "passed": true
+        },
+        {
+          "frame": 34,
+          "faces": 1,
+          "similarity": 0.666,
+          "passed": true
+        },
+        {
+          "frame": 35,
+          "faces": 1,
+          "similarity": 0.676,
+          "passed": true
+        },
+        {
+          "frame": 36,
+          "faces": 1,
+          "similarity": 0.679,
+          "passed": true
+        },
+        {
+          "frame": 37,
+          "faces": 1,
+          "similarity": 0.681,
+          "passed": true
+        },
+        {
+          "frame": 38,
+          "faces": 1,
+          "similarity": 0.664,
+          "passed": true
+        },
+        {
+          "frame": 39,
+          "faces": 1,
+          "similarity": 0.654,
+          "passed": true
+        },
+        {
+          "frame": 40,
+          "faces": 1,
+          "similarity": 0.655,
+          "passed": true
+        },
+        {
+          "frame": 41,
+          "faces": 1,
+          "similarity": 0.666,
+          "passed": true
+        },
+        {
+          "frame": 42,
+          "faces": 1,
+          "similarity": 0.659,
+          "passed": true
+        },
+        {
+          "frame": 43,
+          "faces": 1,
+          "similarity": 0.664,
+          "passed": true
+        },
+        {
+          "frame": 44,
+          "faces": 1,
+          "similarity": 0.66,
+          "passed": true
+        },
+        {
+          "frame": 45,
+          "faces": 1,
+          "similarity": 0.663,
+          "passed": true
+        },
+        {
+          "frame": 46,
+          "faces": 1,
+          "similarity": 0.636,
+          "passed": true
+        },
+        {
+          "frame": 47,
+          "faces": 1,
+          "similarity": 0.642,
+          "passed": true
+        },
+        {
+          "frame": 48,
+          "faces": 1,
+          "similarity": 0.64,
+          "passed": true
+        },
+        {
+          "frame": 49,
+          "faces": 1,
+          "similarity": 0.635,
+          "passed": true
+        }
+      ],
+      "all_identity_passed": true,
+      "samples": [
+        {
+          "frame": 1,
+          "raw_background": {
+            "masked_ssim": 0.8391760587692261,
+            "masked_mae_8bit": 6.027168273925781,
+            "background_fraction": 0.7175986207561729,
+            "outside_mask_equal": false
+          },
+          "composited_background": {
+            "masked_ssim": 1.0,
+            "masked_mae_8bit": 0.0,
+            "background_fraction": 0.7175986207561729,
+            "outside_mask_equal": true
+          },
+          "raw_camera": {
+            "mean_error_px": 0.7291848659515381,
+            "tracked_landmarks": 12,
+            "status": "measured",
+            "landmarks": [
+              {
+                "name": "feature.00",
+                "projected": [
+                  346.0,
+                  246.0
+                ],
+                "tracked": [
+                  345.42938232421875,
+                  246.1131591796875
+                ],
+                "reliable": true,
+                "error_px": 0.5817297697067261
+              },
+              {
+                "name": "feature.01",
+                "projected": [
+                  319.0,
+                  223.0
+                ],
+                "tracked": [
+                  318.6962585449219,
+                  223.2620391845703
+                ],
+                "reliable": true,
+                "error_px": 0.4011526107788086
+              },
+              {
+                "name": "feature.02",
+                "projected": [
+                  371.0,
+                  223.0
+                ],
+                "tracked": [
+                  370.3155212402344,
+                  223.2519073486328
+                ],
+                "reliable": true,
+                "error_px": 0.7293617129325867
+              },
+              {
+                "name": "feature.03",
+                "projected": [
+                  348.0,
+                  200.0
+                ],
+                "tracked": [
+                  347.4266052246094,
+                  200.49839782714844
+                ],
+                "reliable": true,
+                "error_px": 0.7597249150276184
+              },
+              {
+                "name": "feature.04",
+                "projected": [
+                  382.0,
+                  190.0
+                ],
+                "tracked": [
+                  381.2322082519531,
+                  190.52818298339844
+                ],
+                "reliable": true,
+                "error_px": 0.931923508644104
+              },
+              {
+                "name": "feature.05",
+                "projected": [
+                  379.0,
+                  255.0
+                ],
+                "tracked": [
+                  378.3406677246094,
+                  255.17466735839844
+                ],
+                "reliable": true,
+                "error_px": 0.6820760369300842
+              },
+              {
+                "name": "feature.06",
+                "projected": [
+                  313.0,
+                  255.0
+                ],
+                "tracked": [
+                  312.7115783691406,
+                  255.05682373046875
+                ],
+                "reliable": true,
+                "error_px": 0.2939659357070923
+              },
+              {
+                "name": "feature.07",
+                "projected": [
+                  316.0,
+                  191.0
+                ],
+                "tracked": [
+                  315.6254577636719,
+                  191.59121704101562
+                ],
+                "reliable": true,
+                "error_px": 0.6998710632324219
+              },
+              {
+                "name": "feature.08",
+                "projected": [
+                  259.0,
+                  365.0
+                ],
+                "tracked": [
+                  258.6505126953125,
+                  364.5966491699219
+                ],
+                "reliable": true,
+                "error_px": 0.5336977243423462
+              },
+              {
+                "name": "feature.09",
+                "projected": [
+                  349.0,
+                  220.0
+                ],
+                "tracked": [
+                  348.4772033691406,
+                  220.27212524414062
+                ],
+                "reliable": true,
+                "error_px": 0.5893797278404236
+              },
+              {
+                "name": "feature.10",
+                "projected": [
+                  265.0,
+                  112.0
+                ],
+                "tracked": [
+                  264.52569580078125,
+                  113.19373321533203
+                ],
+                "reliable": true,
+                "error_px": 1.2845090627670288
+              },
+              {
+                "name": "feature.11",
+                "projected": [
+                  97.0,
+                  119.0
+                ],
+                "tracked": [
+                  97.30518341064453,
+                  120.22539520263672
+                ],
+                "reliable": true,
+                "error_px": 1.2628263235092163
+              }
+            ]
+          },
+          "composited_camera": {
+            "mean_error_px": 4.3136874713430494e-05,
+            "tracked_landmarks": 12,
+            "status": "measured",
+            "landmarks": [
+              {
+                "name": "feature.00",
+                "projected": [
+                  346.0,
+                  246.0
+                ],
+                "tracked": [
+                  346.0,
+                  246.0
+                ],
+                "reliable": true,
+                "error_px": 0.0
+              },
+              {
+                "name": "feature.01",
+                "projected": [
+                  319.0,
+                  223.0
+                ],
+                "tracked": [
+                  318.9999694824219,
+                  223.00006103515625
+                ],
+                "reliable": true,
+                "error_px": 6.823938019806519e-05
+              },
+              {
+                "name": "feature.02",
+                "projected": [
+                  371.0,
+                  223.0
+                ],
+                "tracked": [
+                  371.0,
+                  223.0
+                ],
+                "reliable": true,
+                "error_px": 0.0
+              },
+              {
+                "name": "feature.03",
+                "projected": [
+                  348.0,
+                  200.0
+                ],
+                "tracked": [
+                  348.0,
+                  200.0
+                ],
+                "reliable": true,
+                "error_px": 0.0
+              },
+              {
+                "name": "feature.04",
+                "projected": [
+                  382.0,
+                  190.0
+                ],
+                "tracked": [
+                  382.0,
+                  190.0
+                ],
+                "reliable": true,
+                "error_px": 0.0
+              },
+              {
+                "name": "feature.05",
+                "projected": [
+                  379.0,
+                  255.0
+                ],
+                "tracked": [
+                  379.0,
+                  255.0
+                ],
+                "reliable": true,
+                "error_px": 0.0
+              },
+              {
+                "name": "feature.06",
+                "projected": [
+                  313.0,
+                  255.0
+                ],
+                "tracked": [
+                  313.0,
+                  254.99996948242188
+                ],
+                "reliable": true,
+                "error_px": 3.0517578125e-05
+              },
+              {
+                "name": "feature.07",
+                "projected": [
+                  316.0,
+                  191.0
+                ],
+                "tracked": [
+                  316.00006103515625,
+                  190.99996948242188
+                ],
+                "reliable": true,
+                "error_px": 6.823938019806519e-05
+              },
+              {
+                "name": "feature.08",
+                "projected": [
+                  259.0,
+                  365.0
+                ],
+                "tracked": [
+                  258.99993896484375,
+                  364.9999694824219
+                ],
+                "reliable": true,
+                "error_px": 6.823938019806519e-05
+              },
+              {
+                "name": "feature.09",
+                "projected": [
+                  349.0,
+                  220.0
+                ],
+                "tracked": [
+                  349.0,
+                  220.0
+                ],
+                "reliable": true,
+                "error_px": 0.0
+              },
+              {
+                "name": "feature.10",
+                "projected": [
+                  265.0,
+                  112.0
+                ],
+                "tracked": [
+                  264.99993896484375,
+                  111.99976348876953
+                ],
+                "reliable": true,
+                "error_px": 0.0002442598051857203
+              },
+              {
+                "name": "feature.11",
+                "projected": [
+                  97.0,
+                  119.0
+                ],
+                "tracked": [
+                  96.99996948242188,
+                  119.0000228881836
+                ],
+                "reliable": true,
+                "error_px": 3.814697265625e-05
+              }
+            ]
+          }
+        },
+        {
+          "frame": 13,
+          "raw_background": {
+            "masked_ssim": 0.8624840974807739,
+            "masked_mae_8bit": 5.801167964935303,
+            "background_fraction": 0.7075285734953703,
+            "outside_mask_equal": false
+          },
+          "composited_background": {
+            "masked_ssim": 1.0,
+            "masked_mae_8bit": 0.0,
+            "background_fraction": 0.7075285734953703,
+            "outside_mask_equal": true
+          },
+          "raw_camera": {
+            "mean_error_px": 0.4027503864331679,
+            "tracked_landmarks": 11,
+            "status": "measured",
+            "landmarks": [
+              {
+                "name": "feature.00",
+                "projected": [
+                  348.0430603027344,
+                  244.73851013183594
+                ],
+                "tracked": [
+                  347.699951171875,
+                  244.75209045410156
+                ],
+                "reliable": true,
+                "error_px": 0.3433777689933777
+              },
+              {
+                "name": "feature.01",
+                "projected": [
+                  320.78997802734375,
+                  221.5318603515625
+                ],
+                "tracked": [
+                  320.641357421875,
+                  221.5924072265625
+                ],
+                "reliable": true,
+                "error_px": 0.1604805588722229
+              },
+              {
+                "name": "feature.02",
+                "projected": [
+                  373.2987976074219,
+                  221.51040649414062
+                ],
+                "tracked": [
+                  372.8453063964844,
+                  221.5719451904297
+                ],
+                "reliable": true,
+                "error_px": 0.45764756202697754
+              },
+              {
+                "name": "feature.03",
+                "projected": [
+                  350.0812683105469,
+                  198.3002166748047
+                ],
+                "tracked": [
+                  349.7517395019531,
+                  198.57211303710938
+                ],
+                "reliable": true,
+                "error_px": 0.4272199273109436
+              },
+              {
+                "name": "feature.04",
+                "projected": [
+                  384.4189758300781,
+                  188.19056701660156
+                ],
+                "tracked": [
+                  384.0345153808594,
+                  188.4046630859375
+                ],
+                "reliable": true,
+                "error_px": 0.44005337357521057
+              },
+              {
+                "name": "feature.05",
+                "projected": [
+                  381.35833740234375,
+                  253.8148193359375
+                ],
+                "tracked": [
+                  380.8036804199219,
+                  253.89796447753906
+                ],
+                "reliable": true,
+                "error_px": 0.5608542561531067
+              },
+              {
+                "name": "feature.06",
+                "projected": [
+                  314.7176208496094,
+                  253.83644104003906
+                ],
+                "tracked": [
+                  314.50604248046875,
+                  253.81492614746094
+                ],
+                "reliable": true,
+                "error_px": 0.21266944706439972
+              },
+              {
+                "name": "feature.07",
+                "projected": [
+                  317.768798828125,
+                  189.2328643798828
+                ],
+                "tracked": [
+                  317.5955505371094,
+                  189.40191650390625
+                ],
+                "reliable": true,
+                "error_px": 0.24206112325191498
+              },
+              {
+                "name": "feature.08",
+                "projected": [
+                  260.1664123535156,
+                  364.8410949707031
+                ],
+                "tracked": [
+                  259.921875,
+                  364.45916748046875
+                ],
+                "reliable": true,
+                "error_px": 0.45350539684295654
+              },
+              {
+                "name": "feature.09",
+                "projected": [
+                  351.0788879394531,
+                  218.49392700195312
+                ],
+                "tracked": [
+                  350.77587890625,
+                  218.69850158691406
+                ],
+                "reliable": true,
+                "error_px": 0.3656025528907776
+              },
+              {
+                "name": "feature.10",
+                "projected": [
+                  266.18133544921875,
+                  109.7361068725586
+                ],
+                "tracked": [
+                  265.62835693359375,
+                  110.26730346679688
+                ],
+                "reliable": true,
+                "error_px": 0.766782283782959
+              },
+              {
+                "name": "feature.11",
+                "projected": [
+                  96.79095458984375,
+                  116.9006118774414
+                ],
+                "tracked": [
+                  96.62808227539062,
+                  117.5350341796875
+                ],
+                "reliable": false,
+                "error_px": null
+              }
+            ]
+          },
+          "composited_camera": {
+            "mean_error_px": 9.924915039763701e-05,
+            "tracked_landmarks": 11,
+            "status": "measured",
+            "landmarks": [
+              {
+                "name": "feature.00",
+                "projected": [
+                  348.0430603027344,
+                  244.73851013183594
+                ],
+                "tracked": [
+                  348.0430603027344,
+                  244.73851013183594
+                ],
+                "reliable": true,
+                "error_px": 0.0
+              },
+              {
+                "name": "feature.01",
+                "projected": [
+                  320.78997802734375,
+                  221.5318603515625
+                ],
+                "tracked": [
+                  320.7898864746094,
+                  221.53228759765625
+                ],
+                "reliable": true,
+                "error_px": 0.0004369452362880111
+              },
+              {
+                "name": "feature.02",
+                "projected": [
+                  373.2987976074219,
+                  221.51040649414062
+                ],
+                "tracked": [
+                  373.2987976074219,
+                  221.51040649414062
+                ],
+                "reliable": true,
+                "error_px": 0.0
+              },
+              {
+                "name": "feature.03",
+                "projected": [
+                  350.0812683105469,
+                  198.3002166748047
+                ],
+                "tracked": [
+                  350.0812683105469,
+                  198.3002166748047
+                ],
+                "reliable": true,
+                "error_px": 0.0
+              },
+              {
+                "name": "feature.04",
+                "projected": [
+                  384.4189758300781,
+                  188.19056701660156
+                ],
+                "tracked": [
+                  384.4189758300781,
+                  188.19056701660156
+                ],
+                "reliable": true,
+                "error_px": 0.0
+              },
+              {
+                "name": "feature.05",
+                "projected": [
+                  381.35833740234375,
+                  253.8148193359375
+                ],
+                "tracked": [
+                  381.35833740234375,
+                  253.8148193359375
+                ],
+                "reliable": true,
+                "error_px": 0.0
+              },
+              {
+                "name": "feature.06",
+                "projected": [
+                  314.7176208496094,
+                  253.83644104003906
+                ],
+                "tracked": [
+                  314.71759033203125,
+                  253.83631896972656
+                ],
+                "reliable": true,
+                "error_px": 0.0001258271950064227
+              },
+              {
+                "name": "feature.07",
+                "projected": [
+                  317.768798828125,
+                  189.2328643798828
+                ],
+                "tracked": [
+                  317.7686462402344,
+                  189.23306274414062
+                ],
+                "reliable": true,
+                "error_px": 0.0002502627612557262
+              },
+              {
+                "name": "feature.08",
+                "projected": [
+                  260.1664123535156,
+                  364.8410949707031
+                ],
+                "tracked": [
+                  260.1663818359375,
+                  364.84130859375
+                ],
+                "reliable": true,
+                "error_px": 0.0002157918643206358
+              },
+              {
+                "name": "feature.09",
+                "projected": [
+                  351.0788879394531,
+                  218.49392700195312
+                ],
+                "tracked": [
+                  351.0788879394531,
+                  218.49392700195312
+                ],
+                "reliable": true,
+                "error_px": 0.0
+              },
+              {
+                "name": "feature.10",
+                "projected": [
+                  266.18133544921875,
+                  109.7361068725586
+                ],
+                "tracked": [
+                  266.181396484375,
+                  109.73609161376953
+                ],
+                "reliable": true,
+                "error_px": 6.291359750321135e-05
+              },
+              {
+                "name": "feature.11",
+                "projected": [
+                  96.79095458984375,
+                  116.9006118774414
+                ],
+                "tracked": [
+                  96.79080963134766,
+                  116.90080261230469
+                ],
+                "reliable": false,
+                "error_px": null
+              }
+            ]
+          }
+        },
+        {
+          "frame": 25,
+          "raw_background": {
+            "masked_ssim": 0.8102120757102966,
+            "masked_mae_8bit": 7.186424255371094,
+            "background_fraction": 0.6927445023148148,
+            "outside_mask_equal": false
+          },
+          "composited_background": {
+            "masked_ssim": 1.0,
+            "masked_mae_8bit": 0.0,
+            "background_fraction": 0.6927445023148148,
+            "outside_mask_equal": true
+          },
+          "raw_camera": {
+            "mean_error_px": 0.8956817198883403,
+            "tracked_landmarks": 11,
+            "status": "measured",
+            "landmarks": [
+              {
+                "name": "feature.00",
+                "projected": [
+                  352.67236328125,
+                  241.87945556640625
+                ],
+                "tracked": [
+                  352.1254577636719,
+                  241.9607696533203
+                ],
+                "reliable": true,
+                "error_px": 0.5529173612594604
+              },
+              {
+                "name": "feature.01",
+                "projected": [
+                  324.8454895019531,
+                  218.20480346679688
+                ],
+                "tracked": [
+                  324.429931640625,
+                  218.654052734375
+                ],
+                "reliable": true,
+                "error_px": 0.6119748950004578
+              },
+              {
+                "name": "feature.02",
+                "projected": [
+                  378.5093688964844,
+                  218.13330078125
+                ],
+                "tracked": [
+                  377.5968322753906,
+                  218.43272399902344
+                ],
+                "reliable": true,
+                "error_px": 0.9604047536849976
+              },
+              {
+                "name": "feature.03",
+                "projected": [
+                  354.7984924316406,
+                  194.4468994140625
+                ],
+                "tracked": [
+                  354.0193176269531,
+                  195.1925811767578
+                ],
+                "reliable": true,
+                "error_px": 1.0784964561462402
+              },
+              {
+                "name": "feature.04",
+                "projected": [
+                  389.90325927734375,
+                  184.0875244140625
+                ],
+                "tracked": [
+                  388.81060791015625,
+                  184.6991424560547
+                ],
+                "reliable": true,
+                "error_px": 1.2521835565567017
+              },
+              {
+                "name": "feature.05",
+                "projected": [
+                  386.702880859375,
+                  251.12823486328125
+                ],
+                "tracked": [
+                  385.80780029296875,
+                  251.32852172851562
+                ],
+                "reliable": true,
+                "error_px": 0.9172153472900391
+              },
+              {
+                "name": "feature.06",
+                "projected": [
+                  318.6080017089844,
+                  251.20028686523438
+                ],
+                "tracked": [
+                  318.3411560058594,
+                  251.27243041992188
+                ],
+                "reliable": true,
+                "error_px": 0.2764259874820709
+              },
+              {
+                "name": "feature.07",
+                "projected": [
+                  321.7767028808594,
+                  185.22793579101562
+                ],
+                "tracked": [
+                  321.38250732421875,
+                  185.9021453857422
+                ],
+                "reliable": true,
+                "error_px": 0.7809921503067017
+              },
+              {
+                "name": "feature.08",
+                "projected": [
+                  262.80438232421875,
+                  364.4810791015625
+                ],
+                "tracked": [
+                  262.323486328125,
+                  363.5538635253906
+                ],
+                "reliable": true,
+                "error_px": 1.0445045232772827
+              },
+              {
+                "name": "feature.09",
+                "projected": [
+                  355.78997802734375,
+                  215.08023071289062
+                ],
+                "tracked": [
+                  355.0014343261719,
+                  215.5053253173828
+                ],
+                "reliable": true,
+                "error_px": 0.8958273530006409
+              },
+              {
+                "name": "feature.10",
+                "projected": [
+                  268.850830078125,
+                  104.61944580078125
+                ],
+                "tracked": [
+                  267.9635009765625,
+                  105.80589294433594
+                ],
+                "reliable": true,
+                "error_px": 1.4815565347671509
+              },
+              {
+                "name": "feature.11",
+                "projected": [
+                  96.31900024414062,
+                  112.161865234375
+                ],
+                "tracked": [
+                  96.27741241455078,
+                  113.36359405517578
+                ],
+                "reliable": false,
+                "error_px": null
+              }
+            ]
+          },
+          "composited_camera": {
+            "mean_error_px": 6.200356570347635e-05,
+            "tracked_landmarks": 11,
+            "status": "measured",
+            "landmarks": [
+              {
+                "name": "feature.00",
+                "projected": [
+                  352.67236328125,
+                  241.87945556640625
+                ],
+                "tracked": [
+                  352.67236328125,
+                  241.87945556640625
+                ],
+                "reliable": true,
+                "error_px": 0.0
+              },
+              {
+                "name": "feature.01",
+                "projected": [
+                  324.8454895019531,
+                  218.20480346679688
+                ],
+                "tracked": [
+                  324.8454284667969,
+                  218.2050018310547
+                ],
+                "reliable": true,
+                "error_px": 0.00020754197612404823
+              },
+              {
+                "name": "feature.02",
+                "projected": [
+                  378.5093688964844,
+                  218.13330078125
+                ],
+                "tracked": [
+                  378.5093688964844,
+                  218.13330078125
+                ],
+                "reliable": true,
+                "error_px": 0.0
+              },
+              {
+                "name": "feature.03",
+                "projected": [
+                  354.7984924316406,
+                  194.4468994140625
+                ],
+                "tracked": [
+                  354.7984924316406,
+                  194.4468994140625
+                ],
+                "reliable": true,
+                "error_px": 0.0
+              },
+              {
+                "name": "feature.04",
+                "projected": [
+                  389.90325927734375,
+                  184.0875244140625
+                ],
+                "tracked": [
+                  389.90325927734375,
+                  184.0875244140625
+                ],
+                "reliable": true,
+                "error_px": 0.0
+              },
+              {
+                "name": "feature.05",
+                "projected": [
+                  386.702880859375,
+                  251.12823486328125
+                ],
+                "tracked": [
+                  386.702880859375,
+                  251.12823486328125
+                ],
+                "reliable": true,
+                "error_px": 0.0
+              },
+              {
+                "name": "feature.06",
+                "projected": [
+                  318.6080017089844,
+                  251.20028686523438
+                ],
+                "tracked": [
+                  318.60809326171875,
+                  251.20040893554688
+                ],
+                "reliable": true,
+                "error_px": 0.000152587890625
+              },
+              {
+                "name": "feature.07",
+                "projected": [
+                  321.7767028808594,
+                  185.22793579101562
+                ],
+                "tracked": [
+                  321.7767333984375,
+                  185.22787475585938
+                ],
+                "reliable": true,
+                "error_px": 6.823938019806519e-05
+              },
+              {
+                "name": "feature.08",
+                "projected": [
+                  262.80438232421875,
+                  364.4810791015625
+                ],
+                "tracked": [
+                  262.80450439453125,
+                  364.4812927246094
+                ],
+                "reliable": true,
+                "error_px": 0.0002460405812598765
+              },
+              {
+                "name": "feature.09",
+                "projected": [
+                  355.78997802734375,
+                  215.08023071289062
+                ],
+                "tracked": [
+                  355.78997802734375,
+                  215.08023071289062
+                ],
+                "reliable": true,
+                "error_px": 0.0
+              },
+              {
+                "name": "feature.10",
+                "projected": [
+                  268.850830078125,
+                  104.61944580078125
+                ],
+                "tracked": [
+                  268.850830078125,
+                  104.61945343017578
+                ],
+                "reliable": true,
+                "error_px": 7.62939453125e-06
+              },
+              {
+                "name": "feature.11",
+                "projected": [
+                  96.31900024414062,
+                  112.161865234375
+                ],
+                "tracked": [
+                  96.31906127929688,
+                  112.16191864013672
+                ],
+                "reliable": false,
+                "error_px": null
+              }
+            ]
+          }
+        },
+        {
+          "frame": 37,
+          "raw_background": {
+            "masked_ssim": 0.8095989227294922,
+            "masked_mae_8bit": 7.52665376663208,
+            "background_fraction": 0.6715042679398148,
+            "outside_mask_equal": false
+          },
+          "composited_background": {
+            "masked_ssim": 1.0,
+            "masked_mae_8bit": 0.0,
+            "background_fraction": 0.6715042679398148,
+            "outside_mask_equal": true
+          },
+          "raw_camera": {
+            "mean_error_px": 0.9901847026564858,
+            "tracked_landmarks": 11,
+            "status": "measured",
+            "landmarks": [
+              {
+                "name": "feature.00",
+                "projected": [
+                  357.49658203125,
+                  238.90045166015625
+                ],
+                "tracked": [
+                  358.524658203125,
+                  238.7794189453125
+                ],
+                "reliable": true,
+                "error_px": 1.0351760387420654
+              },
+              {
+                "name": "feature.01",
+                "projected": [
+                  329.0711975097656,
+                  214.7385711669922
+                ],
+                "tracked": [
+                  330.090576171875,
+                  215.22544860839844
+                ],
+                "reliable": true,
+                "error_px": 1.1296824216842651
+              },
+              {
+                "name": "feature.02",
+                "projected": [
+                  383.9419250488281,
+                  214.6127471923828
+                ],
+                "tracked": [
+                  384.54595947265625,
+                  214.92840576171875
+                ],
+                "reliable": true,
+                "error_px": 0.681540846824646
+              },
+              {
+                "name": "feature.03",
+                "projected": [
+                  359.7163391113281,
+                  190.43020629882812
+                ],
+                "tracked": [
+                  360.4326171875,
+                  191.2362823486328
+                ],
+                "reliable": true,
+                "error_px": 1.0783380270004272
+              },
+              {
+                "name": "feature.04",
+                "projected": [
+                  395.6230163574219,
+                  179.80877685546875
+                ],
+                "tracked": [
+                  396.0797119140625,
+                  180.69613647460938
+                ],
+                "reliable": true,
+                "error_px": 0.9979869723320007
+              },
+              {
+                "name": "feature.05",
+                "projected": [
+                  392.273681640625,
+                  248.32835388183594
+                ],
+                "tracked": [
+                  392.8968200683594,
+                  248.37835693359375
+                ],
+                "reliable": true,
+                "error_px": 0.625141441822052
+              },
+              {
+                "name": "feature.06",
+                "projected": [
+                  322.6599426269531,
+                  248.455078125
+                ],
+                "tracked": [
+                  323.7189025878906,
+                  248.3212890625
+                ],
+                "reliable": true,
+                "error_px": 1.0673779249191284
+              },
+              {
+                "name": "feature.07",
+                "projected": [
+                  325.9534606933594,
+                  181.05477905273438
+                ],
+                "tracked": [
+                  326.810302734375,
+                  181.71510314941406
+                ],
+                "reliable": true,
+                "error_px": 1.0817606449127197
+              },
+              {
+                "name": "feature.08",
+                "projected": [
+                  265.54620361328125,
+                  364.1072692871094
+                ],
+                "tracked": [
+                  266.6448974609375,
+                  363.0924377441406
+                ],
+                "reliable": true,
+                "error_px": 1.495664119720459
+              },
+              {
+                "name": "feature.09",
+                "projected": [
+                  360.70025634765625,
+                  211.5226593017578
+                ],
+                "tracked": [
+                  361.3940124511719,
+                  212.03977966308594
+                ],
+                "reliable": true,
+                "error_px": 0.8652808666229248
+              },
+              {
+                "name": "feature.10",
+                "projected": [
+                  271.6221008300781,
+                  99.30830383300781
+                ],
+                "tracked": [
+                  272.15667724609375,
+                  99.94855499267578
+                ],
+                "reliable": true,
+                "error_px": 0.8340824246406555
+              },
+              {
+                "name": "feature.11",
+                "projected": [
+                  95.83009338378906,
+                  107.25202941894531
+                ],
+                "tracked": [
+                  97.1278076171875,
+                  107.80448913574219
+                ],
+                "reliable": false,
+                "error_px": null
+              }
+            ]
+          },
+          "composited_camera": {
+            "mean_error_px": 2.5347205585355617e-05,
+            "tracked_landmarks": 11,
+            "status": "measured",
+            "landmarks": [
+              {
+                "name": "feature.00",
+                "projected": [
+                  357.49658203125,
+                  238.90045166015625
+                ],
+                "tracked": [
+                  357.49658203125,
+                  238.90045166015625
+                ],
+                "reliable": true,
+                "error_px": 0.0
+              },
+              {
+                "name": "feature.01",
+                "projected": [
+                  329.0711975097656,
+                  214.7385711669922
+                ],
+                "tracked": [
+                  329.07122802734375,
+                  214.73851013183594
+                ],
+                "reliable": true,
+                "error_px": 6.823938019806519e-05
+              },
+              {
+                "name": "feature.02",
+                "projected": [
+                  383.9419250488281,
+                  214.6127471923828
+                ],
+                "tracked": [
+                  383.9419250488281,
+                  214.6127471923828
+                ],
+                "reliable": true,
+                "error_px": 0.0
+              },
+              {
+                "name": "feature.03",
+                "projected": [
+                  359.7163391113281,
+                  190.43020629882812
+                ],
+                "tracked": [
+                  359.7163391113281,
+                  190.43020629882812
+                ],
+                "reliable": true,
+                "error_px": 0.0
+              },
+              {
+                "name": "feature.04",
+                "projected": [
+                  395.6230163574219,
+                  179.80877685546875
+                ],
+                "tracked": [
+                  395.6230163574219,
+                  179.80877685546875
+                ],
+                "reliable": true,
+                "error_px": 0.0
+              },
+              {
+                "name": "feature.05",
+                "projected": [
+                  392.273681640625,
+                  248.32835388183594
+                ],
+                "tracked": [
+                  392.273681640625,
+                  248.32835388183594
+                ],
+                "reliable": true,
+                "error_px": 0.0
+              },
+              {
+                "name": "feature.06",
+                "projected": [
+                  322.6599426269531,
+                  248.455078125
+                ],
+                "tracked": [
+                  322.6599426269531,
+                  248.45504760742188
+                ],
+                "reliable": true,
+                "error_px": 3.0517578125e-05
+              },
+              {
+                "name": "feature.07",
+                "projected": [
+                  325.9534606933594,
+                  181.05477905273438
+                ],
+                "tracked": [
+                  325.95343017578125,
+                  181.05474853515625
+                ],
+                "reliable": true,
+                "error_px": 4.31583721365314e-05
+              },
+              {
+                "name": "feature.08",
+                "projected": [
+                  265.54620361328125,
+                  364.1072692871094
+                ],
+                "tracked": [
+                  265.546142578125,
+                  364.1072998046875
+                ],
+                "reliable": true,
+                "error_px": 6.823938019806519e-05
+              },
+              {
+                "name": "feature.09",
+                "projected": [
+                  360.70025634765625,
+                  211.5226593017578
+                ],
+                "tracked": [
+                  360.70025634765625,
+                  211.5226593017578
+                ],
+                "reliable": true,
+                "error_px": 0.0
+              },
+              {
+                "name": "feature.10",
+                "projected": [
+                  271.6221008300781,
+                  99.30830383300781
+                ],
+                "tracked": [
+                  271.6221008300781,
+                  99.3083724975586
+                ],
+                "reliable": true,
+                "error_px": 6.866455078125e-05
+              },
+              {
+                "name": "feature.11",
+                "projected": [
+                  95.83009338378906,
+                  107.25202941894531
+                ],
+                "tracked": [
+                  95.83004760742188,
+                  107.25216674804688
+                ],
+                "reliable": false,
+                "error_px": null
+              }
+            ]
+          }
+        },
+        {
+          "frame": 49,
+          "raw_background": {
+            "masked_ssim": 0.8126112818717957,
+            "masked_mae_8bit": 7.1225996017456055,
+            "background_fraction": 0.6545681423611112,
+            "outside_mask_equal": false
+          },
+          "composited_background": {
+            "masked_ssim": 1.0,
+            "masked_mae_8bit": 0.0,
+            "background_fraction": 0.6545681423611112,
+            "outside_mask_equal": true
+          },
+          "raw_camera": {
+            "mean_error_px": 1.2876774072647095,
+            "tracked_landmarks": 11,
+            "status": "measured",
+            "landmarks": [
+              {
+                "name": "feature.00",
+                "projected": [
+                  359.7570495605469,
+                  237.50440979003906
+                ],
+                "tracked": [
+                  360.98577880859375,
+                  237.28433227539062
+                ],
+                "reliable": true,
+                "error_px": 1.2482826709747314
+              },
+              {
+                "name": "feature.01",
+                "projected": [
+                  331.0510559082031,
+                  213.11436462402344
+                ],
+                "tracked": [
+                  332.37420654296875,
+                  213.3557891845703
+                ],
+                "reliable": true,
+                "error_px": 1.3449957370758057
+              },
+              {
+                "name": "feature.02",
+                "projected": [
+                  386.4884338378906,
+                  212.9623260498047
+                ],
+                "tracked": [
+                  387.5271301269531,
+                  213.19651794433594
+                ],
+                "reliable": true,
+                "error_px": 1.0647703409194946
+              },
+              {
+                "name": "feature.03",
+                "projected": [
+                  362.0213928222656,
+                  188.5473175048828
+                ],
+                "tracked": [
+                  363.1979675292969,
+                  189.03721618652344
+                ],
+                "reliable": true,
+                "error_px": 1.274491548538208
+              },
+              {
+                "name": "feature.04",
+                "projected": [
+                  398.3047790527344,
+                  177.80245971679688
+                ],
+                "tracked": [
+                  399.32965087890625,
+                  178.34967041015625
+                ],
+                "reliable": true,
+                "error_px": 1.1618096828460693
+              },
+              {
+                "name": "feature.05",
+                "projected": [
+                  394.8844299316406,
+                  247.01602172851562
+                ],
+                "tracked": [
+                  396.05072021484375,
+                  246.836181640625
+                ],
+                "reliable": true,
+                "error_px": 1.1800743341445923
+              },
+              {
+                "name": "feature.06",
+                "projected": [
+                  324.55780029296875,
+                  247.1691131591797
+                ],
+                "tracked": [
+                  325.9915771484375,
+                  246.81491088867188
+                ],
+                "reliable": true,
+                "error_px": 1.4768801927566528
+              },
+              {
+                "name": "feature.07",
+                "projected": [
+                  327.9106140136719,
+                  179.09912109375
+                ],
+                "tracked": [
+                  329.2069396972656,
+                  179.48118591308594
+                ],
+                "reliable": true,
+                "error_px": 1.3514561653137207
+              },
+              {
+                "name": "feature.08",
+                "projected": [
+                  266.8283386230469,
+                  363.9323425292969
+                ],
+                "tracked": [
+                  268.1881103515625,
+                  362.65911865234375
+                ],
+                "reliable": true,
+                "error_px": 1.8628145456314087
+              },
+              {
+                "name": "feature.09",
+                "projected": [
+                  363.0013427734375,
+                  209.8553009033203
+                ],
+                "tracked": [
+                  364.3261413574219,
+                  210.20025634765625
+                ],
+                "reliable": true,
+                "error_px": 1.3689724206924438
+              },
+              {
+                "name": "feature.10",
+                "projected": [
+                  272.91693115234375,
+                  96.82653045654297
+                ],
+                "tracked": [
+                  273.7242431640625,
+                  97.01885223388672
+                ],
+                "reliable": true,
+                "error_px": 0.8299038410186768
+              },
+              {
+                "name": "feature.11",
+                "projected": [
+                  95.6019058227539,
+                  104.96089935302734
+                ],
+                "tracked": [
+                  97.02559661865234,
+                  104.86201477050781
+                ],
+                "reliable": false,
+                "error_px": null
+              }
+            ]
+          },
+          "composited_camera": {
+            "mean_error_px": 2.0221683371346444e-05,
+            "tracked_landmarks": 11,
+            "status": "measured",
+            "landmarks": [
+              {
+                "name": "feature.00",
+                "projected": [
+                  359.7570495605469,
+                  237.50440979003906
+                ],
+                "tracked": [
+                  359.7570495605469,
+                  237.50440979003906
+                ],
+                "reliable": true,
+                "error_px": 0.0
+              },
+              {
+                "name": "feature.01",
+                "projected": [
+                  331.0510559082031,
+                  213.11436462402344
+                ],
+                "tracked": [
+                  331.0510559082031,
+                  213.11431884765625
+                ],
+                "reliable": true,
+                "error_px": 4.57763671875e-05
+              },
+              {
+                "name": "feature.02",
+                "projected": [
+                  386.4884338378906,
+                  212.9623260498047
+                ],
+                "tracked": [
+                  386.4884338378906,
+                  212.9623260498047
+                ],
+                "reliable": true,
+                "error_px": 0.0
+              },
+              {
+                "name": "feature.03",
+                "projected": [
+                  362.0213928222656,
+                  188.5473175048828
+                ],
+                "tracked": [
+                  362.0213928222656,
+                  188.5473175048828
+                ],
+                "reliable": true,
+                "error_px": 0.0
+              },
+              {
+                "name": "feature.04",
+                "projected": [
+                  398.3047790527344,
+                  177.80245971679688
+                ],
+                "tracked": [
+                  398.3047790527344,
+                  177.80245971679688
+                ],
+                "reliable": true,
+                "error_px": 0.0
+              },
+              {
+                "name": "feature.05",
+                "projected": [
+                  394.8844299316406,
+                  247.01602172851562
+                ],
+                "tracked": [
+                  394.8844299316406,
+                  247.01602172851562
+                ],
+                "reliable": true,
+                "error_px": 0.0
+              },
+              {
+                "name": "feature.06",
+                "projected": [
+                  324.55780029296875,
+                  247.1691131591797
+                ],
+                "tracked": [
+                  324.5578308105469,
+                  247.16921997070312
+                ],
+                "reliable": true,
+                "error_px": 0.00011108566104667261
+              },
+              {
+                "name": "feature.07",
+                "projected": [
+                  327.9106140136719,
+                  179.09912109375
+                ],
+                "tracked": [
+                  327.91064453125,
+                  179.09910583496094
+                ],
+                "reliable": true,
+                "error_px": 3.4119690099032596e-05
+              },
+              {
+                "name": "feature.08",
+                "projected": [
+                  266.8283386230469,
+                  363.9323425292969
+                ],
+                "tracked": [
+                  266.8283386230469,
+                  363.9323425292969
+                ],
+                "reliable": true,
+                "error_px": 0.0
+              },
+              {
+                "name": "feature.09",
+                "projected": [
+                  363.0013427734375,
+                  209.8553009033203
+                ],
+                "tracked": [
+                  363.0013427734375,
+                  209.8553009033203
+                ],
+                "reliable": true,
+                "error_px": 0.0
+              },
+              {
+                "name": "feature.10",
+                "projected": [
+                  272.91693115234375,
+                  96.82653045654297
+                ],
+                "tracked": [
+                  272.9169616699219,
+                  96.82652282714844
+                ],
+                "reliable": true,
+                "error_px": 3.1456798751605675e-05
+              },
+              {
+                "name": "feature.11",
+                "projected": [
+                  95.6019058227539,
+                  104.96089935302734
+                ],
+                "tracked": [
+                  95.60179138183594,
+                  104.96089172363281
+                ],
+                "reliable": false,
+                "error_px": null
+              }
+            ]
+          }
+        }
+      ],
+      "lossless_outside_mask_equal_all_frames": true,
+      "mean_masked_ssim_raw": 0.8268164873123169,
+      "mean_masked_ssim_composite": 1.0
+    }
+  },
+  "source": "proof_compare_retarget",
+  "app_gate": {
+    "passed": false,
+    "reason": "Review camera landmark coverage, actor placement, audiovisual quality and locked dialogue proof."
+  }
+}

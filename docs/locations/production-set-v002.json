@@ -1,0 +1,51 @@
+{
+  "location_id": "blue_training_room",
+  "version": "v002",
+  "reviewer": "Codex acting under full plan approval on 2026-12-08",
+  "scope": "Production-set artifact approval only; video/app gate remains closed.",
+  "checks": {
+    "packed_assets": true,
+    "reference_match": true,
+    "reverse_angle": true,
+    "walkthrough": true,
+    "prop_edit": true,
+    "clean_reload": true
+  },
+  "reference_mean_px": 1.9356046166150318,
+  "reference_mean_diagonal_fraction": 0.0010983239800696639,
+  "reproducibility_scene_sha256": "d95104746f847dcc04bc7649926e0fca251afb60d8b90f897b3fa174995297c7",
+  "artifacts": [
+    {
+      "path": "blue_training_room_v002.blend",
+      "sha256": "689047457c850d2599967e59993a6f0a867b5afac8e808349771cda272f142c5"
+    },
+    {
+      "path": "build_report.json",
+      "sha256": "4a3504a5471e4eb2ffcbfe2e2f8c0d9e155f5005aebf3106b148937cb51386fb"
+    },
+    {
+      "path": "production_review.json",
+      "sha256": "3297747f4209fad50d457da41ea48848aa8b4d3bfab2b4d0b37dd2fb39d93d6e"
+    },
+    {
+      "path": "reload_and_walkaround.json",
+      "sha256": "fce371d4677844c8bc9a12811d3f17cc757ee54f6bc0cb800c3661b6f30d0c16"
+    },
+    {
+      "path": "previews/ref_overlay.png",
+      "sha256": "4ff413346b2bec917fac2d6cd8f5e3662a3ea327c0db50f7b572d2f515166f99"
+    },
+    {
+      "path": "previews/REVERSE_TEST.png",
+      "sha256": "04e3f6a670ca8c67b3f5c22a799a0924dbc0b243a2d0fb3eac342e9e1a93a3aa"
+    },
+    {
+      "path": "previews/overview.png",
+      "sha256": "0728c2a9ef0c29d73b8f162ffdd6bd1a16ef70985a25481c8e882e4fed13f3e2"
+    },
+    {
+      "path": "previews/walkaround.mp4",
+      "sha256": "00896e96affd9093d1fd09fe60f383e82560a54f2afc4204dbfed98b0fbbd655"
+    }
+  ]
+}

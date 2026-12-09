@@ -1,0 +1,30 @@
+{
+  "blender_version": "4.5.17 LTS",
+  "checks": {
+    "eevee": {
+      "passed": true,
+      "image": "eevee.png"
+    },
+    "cycles_optix": {
+      "passed": true,
+      "image": "cycles_optix.png"
+    }
+  },
+  "devices": [
+    {
+      "name": "NVIDIA GeForce RTX 3090",
+      "type": "CUDA",
+      "use": false
+    },
+    {
+      "name": "11th Gen Intel Core i9-11900KF @ 3.50GHz",
+      "type": "CPU",
+      "use": false
+    },
+    {
+      "name": "NVIDIA GeForce RTX 3090",
+      "type": "OPTIX",
+      "use": true
+    }
+  ]
+}

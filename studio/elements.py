@@ -113,16 +113,31 @@ def _character_row(c: dict, used: dict) -> dict:
 def _location_row(loc: dict, used: dict) -> dict:
     plates = {k: v for k, v in (loc.get("plates") or {}).items() if _exists(v)}
     times = sorted(t for t in used["times"] if t)
-    missing = [t for t in times if t not in plates] if plates else times or ["any time"]
     issues = []
-    if not plates:
+    native = {}
+    thumbnail = ""
+    if loc.get("set3d"):
+        from . import locations3d
+        binding = loc["set3d"]
+        try:
+            saved = locations3d.load_version(binding["location_id"], binding["version"])
+            native = {time: light for time, light in (binding.get("light_by_time") or {}).items()
+                      if light in saved["spec"].get("light_presets", [])}
+            preview = saved["folder"] / "previews/REF_MATCH.png"
+            if preview.is_file():
+                thumbnail = store.rel(str(preview))
+        except (OSError, ValueError, KeyError):
+            issues.append("saved 3D set is missing or changed: select an approved version")
+    missing = [t for t in times if t not in plates and t not in native]
+    if not plates and not native:
         issues.append("no approved plate: every shot redraws the place")
     elif missing:
         issues.append("no plate for " + ", ".join(missing) + " (another time's plate is used)")
     if loc.get("draft"):
         issues.append("still a draft from the planner: review the description")
     return {"kind": "location", "id": loc["id"], "name": loc.get("name") or loc["id"], "locked": bool(loc.get("locked")),
-            "plates": len(plates), "thumb": next(iter(plates.values()), ""), "times": times,
+            "plates": len(set(plates) | set(native)), "thumb": next(iter(plates.values()), thumbnail), "times": times,
+            "set3d": loc.get("set3d") if native else None,
             "shots": len(used["shots"]), "issues": issues, "ready": not issues}
 
 

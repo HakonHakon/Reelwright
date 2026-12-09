@@ -1,0 +1,60 @@
+{
+  "location_id": "warm_reading_room",
+  "version": "v003",
+  "aspect": "9:16",
+  "reviewer": "OpenCode (Qwen4 Max) under explicit resume authorization",
+  "reviewed_at": "2026-12-09T10:28:14.883189+00:00",
+  "method": "Direct visual inspection of portrait native plates rendered through locations3d.render_plates (production path), plus solver framing check.",
+  "plates": {
+    "B1": {
+      "camera": "cam.reading.MASTER",
+      "first": "studio_data/locations/_shots/3d_reading_room_plate_demo_portrait/reading_room_native_plates_portrait/SC1/B1/c6f4bd12d4f80541-e7d26929/first.png",
+      "first_sha256": "cc91282bee93de4ea2a306be49377825443724ea4c23833552ffb30ab66ddba0",
+      "image": {
+        "width": 432,
+        "height": 768
+      },
+      "frames": 49,
+      "fps": 16
+    },
+    "B2": {
+      "camera": "cam.reading.hakon.MCU",
+      "first": "studio_data/locations/_shots/3d_reading_room_plate_demo_portrait/reading_room_native_plates_portrait/SC1/B2/6552dc6f12955cd7-406d82ba/first.png",
+      "first_sha256": "a1ce81a77996cc07d2d1d7b5ddf7f13f3c1995992e3da82a728f27e57d3d2b14",
+      "image": {
+        "width": 432,
+        "height": 768
+      },
+      "frames": 49,
+      "fps": 16
+    },
+    "B3": {
+      "camera": "cam.reading.maryam.OTS",
+      "first": "studio_data/locations/_shots/3d_reading_room_plate_demo_portrait/reading_room_native_plates_portrait/SC1/B3/49273b2839daacb1-c9377db2/first.png",
+      "first_sha256": "6a455998d296be2d1868d6bb658aace96d8109cec9947bfae614e51ab82f9e64",
+      "image": {
+        "width": 432,
+        "height": 768
+      },
+      "frames": 49,
+      "fps": 16
+    }
+  },
+  "findings": {
+    "B1_master": "Portrait wide frames the acting area (marks center): armchair/side table left, rear four-pane window, oak floor. Bookcase/right doors fall outside the portrait frame as expected for 9:16.",
+    "B2_hakon_MCU": "Tight chest-up region at hakon mark (vertical framing 0.725m): wall + window edge + armchair top as background. Correct MCU, confirming the earlier landscape render was only a wrong-aspect artifact.",
+    "B3_maryam_OTS": "MS/OTS background (vertical 1.157m) on the right doorways behind maryam mark; hakon is the intended foreground occluder (added by actor pipeline, not in geometry plate)."
+  },
+  "framing_check": {
+    "B1_vertical_m": 3.483,
+    "B2_vertical_m": 0.725,
+    "B3_vertical_m": 1.157
+  },
+  "passed": true,
+  "timing": {
+    "source_selected_at": "2026-12-09T07:32:43.294704+00:00",
+    "plates_rendered_at": "2026-12-09T10:28:14.883189+00:00",
+    "note": "Source-to-first-native-plates achieved same day (<1-day Phase 8 target). Elapsed includes the user pause; active build/validation/approval/plate work was a few hours. Not a stopwatch measure of uninterrupted operator labour."
+  },
+  "note": "Geometry-native plates only; no actor/video-model inference. Actor integration, contact shadows and full app/Director/cut audit remain separate required work."
+}

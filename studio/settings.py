@@ -333,10 +333,10 @@ def sizes_for_aspect(aspect: str, s: dict | None = None) -> dict | None:
     s = s or DEFAULTS
     aw, ah = ASPECTS[aspect]
     out = {}
-    for key, step in (("video", 16), ("image", 64)):
+    for key, step in (("video", 16), ("image", 32)):
         area = int(s[key]["width"]) * int(s[key]["height"])
-        out[key] = {"width": max(256, round(math.sqrt(area * aw / ah) / step) * step),
-                    "height": max(256, round(math.sqrt(area * ah / aw) / step) * step)}
+        scale = max(math.ceil(256 / min(aw, ah) / step), round(math.sqrt(area / (aw * ah)) / step)) * step
+        out[key] = {"width": aw * scale, "height": ah * scale}
     return out
 
 

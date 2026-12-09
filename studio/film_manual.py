@@ -6,7 +6,7 @@ import time
 from . import agnes, beatfilm, film_cut, film_word_sync, jobs, lipsync_engine, media, openart, openart_mcp, providers, settings, store, workflows
 
 
-LOCAL_VIDEO = {"ltx", "wan", "infinitetalk", "minimax_local", "ltx_lipsync", "wan_animate"}
+LOCAL_VIDEO = {"ltx", "wan", "wan_fun_control", "infinitetalk", "minimax_local", "ltx_lipsync", "wan_animate"}
 OPENART_VIDEO = {"openart", "openart_mcp"}
 LIP_SYNC_VIDEO = {"infinitetalk", "ltx_lipsync"}
 
@@ -77,6 +77,8 @@ def video_request(s, ep, bible, beat_id, ref, audio_source="", audio_start=None)
             raise ValueError(problem)
     scene, beat, end, plan, first, last = _video_inputs(beatfilm.normalize(ep.get("film")), beat_id,
                                                       first_only=engine in LIP_SYNC_VIDEO)
+    if engine == 'wan_fun_control' and not scene.get('set3d'):
+        raise ValueError('Choose a saved 3D location and render this beat camera before using Fun Control.')
     song = None
     if engine in LIP_SYNC_VIDEO:
         if audio_source not in ("", "dialogue", "soundtrack"):
@@ -109,7 +111,7 @@ def video_request(s, ep, bible, beat_id, ref, audio_source="", audio_start=None)
             mode = "element2video"
         kwargs = openart_mcp.quote_params(model, seconds, aspect, mode)
         seconds = int(kwargs.get("duration") or seconds)
-    if engine in {"openart", "openart_mcp", "ltx_lipsync", "infinitetalk", "wan_animate"} and last and not (
+    if engine in {"openart", "openart_mcp", "ltx_lipsync", "infinitetalk", "wan_animate", "wan_fun_control"} and last and not (
             engine == "openart_mcp" and mode == "image2video" and openart_mcp.supports_end_frame(model)):
         raise ValueError("This model cannot use an ending picture. Choose “Use first picture only” in Shot controls, or select a model that supports both pictures.")
     return {"engine": engine, "model": model, "mode": mode, "seconds": seconds, "aspect": aspect,
@@ -139,7 +141,7 @@ def video_lines(request, beat_id):
 def _local_video(cx, engine, scene, beat, end, plan, first, last, dest):
     if engine in {"ltx", "infinitetalk", "ltx_lipsync"}:
         beatfilm.make_voices(cx, beat_id=beat["id"])
-    if engine in {"ltx", "infinitetalk", "wan"}:
+    if engine in {"ltx", "infinitetalk", "wan", "wan_fun_control"}:
         return beatfilm._render_beat_clip(cx, engine, scene, beat, end, plan, first, last, dest, 1, 0, 0, 0)["voice"]
     c = beatfilm._comfy(cx.s)
     prefix = os.path.splitext(os.path.basename(dest))[0]
@@ -229,6 +231,8 @@ def job_video(job, sid, eid, beat_id, request, openart_approval=None):
     item = {"file": store.rel(path), "mode": plan["mode"], "to": plan["to"], "seconds": seconds,
             "from": beatfilm._clip_key(beat, end, engine), "engine": engine, "model": model,
             "lipsync": bool(voice), "checks": [], "status": "manual"}
+    if getattr(cx, 'video3d', {}).get(beat_id):
+        item['composite3d'] = cx.video3d[beat_id]
     if song:
         item["song"] = {**song, "preview_audio": True}
         item["trim_in_manual"] = 0

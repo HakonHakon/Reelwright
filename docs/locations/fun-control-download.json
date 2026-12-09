@@ -1,0 +1,18 @@
+{
+  "repo": "Comfy-Org/Wan-2.2",
+  "revision": "5df3a4a3ed0628002308022198249dbbbd045d09",
+  "downloaded": [
+    {
+      "file": "/home/hakon/ComfyUI/models/diffusion_models/wan2.2_fun_control_high_noise_14B_fp8_scaled.safetensors",
+      "sha256": "aa2f6b6f4cfc8a75a273a075db31730530f93320a996b153b8825205c3a3c498",
+      "bytes": 14296064656
+    },
+    {
+      "file": "/home/hakon/ComfyUI/models/diffusion_models/wan2.2_fun_control_low_noise_14B_fp8_scaled.safetensors",
+      "sha256": "0f83c7b1cd6d509ff3504a8f604ca9d9876a8b1ed04f6e05095c4a7ccb9009cd",
+      "bytes": 14296064656
+    }
+  ],
+  "model_card_license": "apache-2.0",
+  "runtime_test": "not_run"
+}

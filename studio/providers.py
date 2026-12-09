@@ -16,6 +16,7 @@ VIDEO_MODELS = [
     {"engine": "ltx_lipsync", "id": "ltx_lipsync", "name": "LTX-2.3 lip-sync · local, mouths follow the voiced lines"},
     {"engine": "infinitetalk", "id": "infinitetalk", "name": "InfiniteTalk · local, the speaker's mouth follows the voiced lines"},
     {"engine": "wan", "id": "wan", "name": "Wan 2.2 · local, silent"},
+    {"engine": "wan_fun_control", "id": "wan_fun_control", "name": "Wan Fun Control · local, 3D camera depth"},
     {"engine": "wan_animate", "id": "wan_animate", "name": "Wan 2.2 Animate · local, copies a reference video's movement (dance)"},
     {"engine": "minimax", "id": "MiniMax-Hailuo-2.3", "name": "MiniMax Hailuo 2.3 · cloud"},
     {"engine": "minimax", "id": "MiniMax-Hailuo-2.3-Fast", "name": "MiniMax Hailuo 2.3 Fast · cloud"},
@@ -80,6 +81,18 @@ def choose_engine(shot: dict, chosen: str, model: str = "", lip_sync_to_song: bo
 
 def engine_problem(s, engine):
     """Why an engine cannot run on this install (a readable sentence), or "" when it can."""
+    if engine == 'wan_fun_control':
+        from .comfy import Comfy
+        try:
+            c = Comfy(s['comfy_host'], timeout=5)
+            required = ['Wan22FunControlToVideo', 'DepthAnythingV2Preprocessor']
+            missing = [node for node in required if not c.has_node(node)]
+            models = c.options('UNETLoader', 'unet_name')
+            missing += [name for name in ('wan2.2_fun_control_high_noise_14B_fp8_scaled.safetensors',
+                                          'wan2.2_fun_control_low_noise_14B_fp8_scaled.safetensors') if name not in models]
+            return 'Wan Fun Control is missing: ' + ', '.join(missing) if missing else ''
+        except (requests.RequestException, ValueError):
+            return 'Connect local ComfyUI to check the installed Wan Fun Control models.'
     if engine == "higgsfield":
         from . import higgsfield
         if not higgsfield.status()["connected"]:

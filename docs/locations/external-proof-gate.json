@@ -1,0 +1,96 @@
+{
+  "passed": true,
+  "phase": "End of Phase6 external proof",
+  "approved_at": "2026-12-09T02:06:49.385317+00:00",
+  "reviewer": "Codex under full execution approval",
+  "scope": "Permits Phase7 app/Director implementation; does not claim app integration or the full plan is complete.",
+  "checks": {
+    "frozen_set_unchanged": true,
+    "frozen_camera_look_unchanged": true,
+    "route_selected_with_actual_evidence": true,
+    "moving_native_passes": true,
+    "wide_native_passes": true,
+    "fair_model_comparison_complete": true,
+    "moving_control_identity_all_frames": true,
+    "moving_camera_sufficient": true,
+    "moving_exact_background_all_frames": true,
+    "moving_gaze_wardrobe_samples": true,
+    "lpips_actually_measured": true,
+    "wide_two_actor_identity_all_frames": true,
+    "wide_sole_contacts_all_frames": true,
+    "wide_exact_background_all_frames": true,
+    "wide_vision_samples": true,
+    "wide_native_timing": true,
+    "audio_text_and_mux": true,
+    "wide_background_camera_measured": true,
+    "sampled_visual_review": true
+  },
+  "defaults": {
+    "moving_3d": "Wan Fun Control with clean-room calibrated depth; actor-only locked composite over exact native plate",
+    "locked_dialogue_3d": "Two-speaker InfiniteTalk with cast masks and exact plate/contact-shadow composite; reviewed source during verified silent startup preroll",
+    "raw_flf": "Compared, rejected as default for this scene due invented prop/gaze",
+    "standin_depth": "Compared, rejected as default for this scene due gaze change"
+  },
+  "visual_review": {
+    "reviewer": "Codex under full execution approval",
+    "frames_reviewed": [
+      1,
+      5,
+      6,
+      19,
+      38,
+      75
+    ],
+    "actual_artifacts": [
+      ".runtime/locations/wide-final-review.jpg",
+      ".runtime/locations/wide-final-mouth-review.jpg",
+      ".runtime/locations/retarget-fair-contact.jpg",
+      ".runtime/locations/standin-review.jpg"
+    ],
+    "findings": "Revised wide starts naturally with a closed mouth during verified200ms silence, transitions to model frame6 without visible double outlines, Maryam articulates during voiced interval and closes mouth after; Hakon listens with closed mouth. Bodies/shoes grounded, opposite eyelines preserved. FLF phone/raised-arm and stand-in-depth frontal gaze explicitly rejected.",
+    "audio_source_verified": "bench_dialogue/the_envelope episode.json SC1_B5 identifies Maryam as speaker of the exact existing recorded line.",
+    "limitations": "No direct audio listening or fine phoneme-level perceptual assessment. Audio words/waveform timing verified objectively; actual speech/rest image samples reviewed. No claim all75frames were played back as video."
+  },
+  "evidence": [
+    {
+      "file": "retarget-fair-comparison.json",
+      "sha256": "e6c5cc8c924f54bb894bf0d67d978cc6ec1deca1a5e95317c3a5312e6926b0a7"
+    },
+    {
+      "file": "standin-depth-comparison.json",
+      "sha256": "fb85ff6f13bded291fd05a94b704acff11a968294b74e86d56f07f5e611ea58d"
+    },
+    {
+      "file": "temporal-performance-checks.json",
+      "sha256": "8ec8a95b6d4d185f1d70edf9b29e7d9ea52ff422bb3bf273b02c991cace921a7"
+    },
+    {
+      "file": "S020-lpips.json",
+      "sha256": "b2fb56b0e433976fc702d770e13227deb4e13716df918619eb711c66ec3854d6"
+    },
+    {
+      "file": "wide-dialogue-proof.json",
+      "sha256": "47c268d0c95d2880ebf8d6ce59637697814abf4fd13c7be6824dbaf50d6f9b96"
+    },
+    {
+      "file": "wide-dialogue-audio-review.json",
+      "sha256": "ed41e089486f83459242846d245bb775f2725494c71581df80701266e24fe68d"
+    },
+    {
+      "file": "wide-background-metrics.json",
+      "sha256": "db1f03f9bf949a0ecacbe56ee0f1fec01558749215e10e2f9d85c998f9126b93"
+    },
+    {
+      "file": "route-scorecard.json",
+      "sha256": "3ec53f1f8717e9c9d2c0c6618891ed2de851daf38a79cf79686a5865cc64563d"
+    },
+    {
+      "file": "restyle-look-review.json",
+      "sha256": "1669be59344cd80674273476ef839e5fa4a73bdbaa384e2ff6eee15610c04b13"
+    }
+  ],
+  "final_wide_video": "/home/hakon/RealAI/Reelwright/studio_data/locations/_shots/demo/e4/S010_LOCKED/wide_dialogue01_start_hold/locked_dialogue.mp4",
+  "final_wide_video_sha256": "8e4676325c0660643afa2fbf843354035e76ccb322d6b93667c25ae3ed4879b5",
+  "startup_repair_report_sha256": "53cf2a5b0d875ab329f6c3efe4a61b0e9c75fa5e744f1efc7294507dadb2f474",
+  "remaining_goal": "Phase7 app/Director, Phase8 second location/kit/light/prop reuse, Phase9 multi-room, full completion audit"
+}

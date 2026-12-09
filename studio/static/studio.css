@@ -1454,3 +1454,10 @@ body.activity-open { --activity-width: min(360px, 32vw); --activity-top: 0px; }
 .film-sync-audio > button { justify-self: start; }
 .film-visible-cast { flex-wrap: wrap; }
 .film-visible-cast > label { display: inline-flex; align-items: center; gap: 5px; }
+/* Saved rooms and physical camera choices in the existing Film workspace. */
+.film-location3d, .film-camera3d { display: grid; gap: 10px; margin-block: 12px; padding: 12px; border: 1px solid var(--rule); border-radius: 8px; min-width: 0; }
+.film-location3d label, .film-camera3d label { display: grid; gap: 4px; min-width: 0; flex: 1 1 180px; }
+.film-location3d .row, .film-camera3d .row { flex-wrap: wrap; align-items: end; }
+.film-location3d select, .film-camera3d select { max-width: 100%; width: 100%; }
+.film-camera3d-preview { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.film-camera3d-preview img { width: auto; max-width: min(180px, 100%); max-height: 180px; object-fit: contain; border: 1px solid var(--rule); border-radius: 6px; }

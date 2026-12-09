@@ -1,0 +1,36 @@
+{
+  "method": "Existing studio.detect/SFace; five native frames",
+  "frames": [
+    {
+      "frame": 1,
+      "faces": 1,
+      "best_similarity": 0.839,
+      "passed": true
+    },
+    {
+      "frame": 13,
+      "faces": 1,
+      "best_similarity": 0.813,
+      "passed": true
+    },
+    {
+      "frame": 25,
+      "faces": 1,
+      "best_similarity": 0.851,
+      "passed": true
+    },
+    {
+      "frame": 37,
+      "faces": 1,
+      "best_similarity": 0.777,
+      "passed": true
+    },
+    {
+      "frame": 49,
+      "faces": 1,
+      "best_similarity": 0.834,
+      "passed": true
+    }
+  ],
+  "passed": true
+}

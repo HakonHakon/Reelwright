@@ -1,5 +1,13 @@
 # Reelwright progress notes
 
+## Full 3D-location plan completed and audited (2026-12-09)
+
+- Finished the original numbered requirement audit in `docs/locations/ACCEPTANCE-AUDIT.md`; phases0–9 and the specified external moving/dialogue proof, Film/Director integration, reuse and multi-room gates are satisfied. Optional/licence-excluded models and unsupported generalizations remain explicit limits, not claimed runs.
+- Implementation commit `bff9b0e0feaffeb1e7910560050d2ecb5953b1d9` pushed to `origin/codex/3d-locations-checkpoint`, remote ref verified. Exact selected tree tests122passed/1optional Blender test skipped; actual native Blender and model proofs remain separately recorded. Unrelated partial-settings test failure is documented, no whole-suite green claim.
+- Current API exposes bluev002, warm_reading_roomv003 and housev003; exact approval/Film/cut jobsbd13f08f0f/7669107fe9/43821a45d6 are terminalDONE. Approved152/137/23/68-file trees,9source candidates and9gate evidence hashes freshly verified. `completion-verification.json` records this final state.
+- Final normal Film cut preserves576×1024detail, original source SHA and audio timing; MP4/SRT/EDL and desktop/phone playback verified. Room previews/results/logs remain inside the app at `#/location-renders`. Final cut in `#/s/3d_dialogue_cut_verification/e/reviewed_dialogue_export/film/cut`.
+- Stop automatic20-minute follow-up after completion; no new development or generation is queued. App8020 stays running. All unrelated pre-existing dirty files/edits remain intact and outside the commits. Earlier entries below are historical checkpoints.
+
 ## Multi-room Film native passes/UI verified; real dialogue cut queued (2026-12-09)
 
 - Actual two-scene app Film job7669107fe9 passed all49native frames per scene. Study floor coverage now43.15% with real contact-shadow data; reading42.55%. Correct marks/axes/cameras/lights and frozen house verified. Desktop/phone live Film UI checks passed.

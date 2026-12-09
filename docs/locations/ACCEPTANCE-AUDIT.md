@@ -1,7 +1,7 @@
 # 3D location acceptance audit
 
-2026-12-09. The full objective is **not complete**. This audit separates verified invariants,
-recorded experiment evidence and remaining integration work. An artifact's presence alone is not acceptance.
+2026-12-09. The planned implementation and specified proof/integration gates are **complete**. This audit separates verified invariants,
+recorded experiment evidence and explicit capability limits. An artifact's presence alone is not acceptance.
 
 | Plan requirement | Evidence inspected | Assessment |
 | --- | --- | --- |
@@ -32,28 +32,38 @@ recorded experiment evidence and remaining integration work. An artifact's prese
 | 8. Light presets and story prop states without version rebuild | Real reading variants/reload/walkthrough plus prop-state tests | Single-room day/night and grouped door/chair states covered. House mixed room-light state is exposed in Film/Director and actually rendered as study_night; reading stays day. |
 | 9. Connected modular house, real doors, plan and walkthrough | Approved house-v003, source/portable/rebuild and readiness/visual/native reports | Housev003 approved by normal app jobbd13f08f0f after actual180frame walkthrough, reverse through both doors, reference, prop, native and portable checks. Old failed drafts retained.23-file frozen tree freshly verifies. |
 | 9. Useful multi-room production behavior | `house-film-native-plates.json`, `house-film-live-ui.json`, approved house spec | Actual two-scene Film render passes reading/day and study/study_night, each49native16fps frames at432×768. Correct selected proxies, nonempty floor/contact data, cameras and saved marks verified; desktop/phone controls checked. This is background integration, not new house character/video inference. |
-| 16. Immutable sources, truthful logs, no duplicate jobs, background work | Fresh approval tree hashes; app job IDs; scheduled handoff | Approved artifacts unchanged.20-minute follow-up active; long-job outputs are checked on schedule. Full objective remains active/incomplete. |
+| 16. Immutable sources, truthful logs, no duplicate jobs, background work | Fresh approval tree hashes; app job IDs; scheduled handoff | Approved artifacts and all recorded source candidates unchanged. Long jobs were monitored by exact handles on20-minute scheduled follow-ups. Monitor is stopped after completion. |
 
-## Current completion audit and remaining work
+## Final requirement reconciliation
 
-- Actual final dialogue cut delivered:576×1024,72frames24fps,3s, audio present, MP4/SRT/EDL exported.
-  Source75frame25fps performance is explicitly resampled for the final edit. Source SHA unchanged.
-  Desktop and phone playback advance with readyState4, no page errors or horizontal overflow.
-  Audio correlation0.998771, lag0 at16kHz, peak0.824619, no clipped samples. No direct listening claimed.
-  Actual decoded title-on/title-off frames reviewed. Evidence: `dialogue-cut-export.json`.
-- Fresh full-tree integrity: blue152files, reading137files, house23files and approved camera look68files all pass
-  (`final-artifact-integrity.json`). An initial wrong reading alias was corrected to actual `warm_reading_room`;
-  a missing guessed path was not treated as a damaged approved set.
-- Current expanded regression:92passed,1optional slow skipped,1failure in existing image-only `frame_size`/
-  `sizes_for_aspect` path (`test_location_plates.py::test_punch_in_frames_the_face_at_the_project_aspect`).
-  Failure is missing `video` in the test's partial settings dictionary. This is outside the new room/cut path;
-  it is recorded rather than presenting a whole-suite green claim.
-- Finish a requirement-by-requirement source/runtime audit of the full plan, including the exact scope of
-  restyle controls, route exclusions, source candidate/landmark deliverables, camera crossing and continuous
-  inheritance, readiness handling and generated-actor masking. Passing proxy tests do not prove arbitrary
-  generated OTS/back-facing performance. The plan requires a specific external moving/dialogue proof,
-  already recorded; do not silently expand that requirement into every shot/model permutation.
-- Isolate this work from pre-existing dirty changes and commit/push the requested branch checkpoint.
-  Earlier commitce842fb is pushed; later implementation is not yet committed. Do not blanket-stage the worktree.
+The table above maps every phase to actual evidence. Additional numbered requirements were checked against these implementation points and their focused tests:
 
-This remains an audit in progress, not a full completion certificate.
+| Requirement | Implementation and evidence | Result / scope |
+| --- | --- | --- |
+| 0.1 install/official binary/GPU engines;0.2 actual model availability/24GB;0.3 paths | `blender-smoke.json`, `inventory.json`, download ledgers; actual local Qwen/Wan/Fun/InfiniteTalk reports | Implemented; used paths ran locally. Optional unavailable models are reported, never silently assumed. |
+| 1A8–12landscape candidates≥1536; source ownership; extra views | Eight1536×864blue candidates and immutable JSON/SHA ledgers, LICENSE, notes; generated-walkthrough input | Eight originals freshly rehashed. Actual local extra-view route tested. Panorama and supplied photos are input alternatives; neither is claimed produced. |
+| 1 deliverable5–8landmarks/light/provenance/scale | Eight blue reference landmarks, source notes, frozen spec and `reference-match.json`; reading reference report | Fit and held-out scoring recorded; metric scale is explicitly assumed. |
+| 2A geometry/CC0/editability;2B/2C same-source scored alternatives;2E cost decision | `route-scorecard.json`, actual MoGe and generated-Wan/COLMAP three-camera outputs | Cheapest passing assembled route selected. Licence-excluded complete-world models remain unrun. Failed mandatory off-axis gates justify stopping rejected routes before unnecessary prop tests.17.81s is generator/preview runtime; source-to-approved first set was within57min using recorded source and approval timestamps, including intermediate work. |
+| 3.1 collections/names/mark metadata;3.2 beauty/restyle/colour/light | `build_location.py`, saved build specs, `restyle_location.py`, `controlled_image.py`, `look_projection.py`, immutable approved look | Fixed depth+edge controls, source material reference, fixed seed/settings and geometry projection. Camera-specific look approval rejects changed camera/light/range. No universal look is claimed. |
+| 3.3 reproducibility/packing/no duplicate or approved overwrite;3.4 metadata | Clean source/portable/saved-generator reports; version-guard tests, approval trees | Passed. Clean headless reload and rendered walkaround/reverse review provide navigability evidence; no claim of manually pressing F3 in Blender. |
+| 4.1 size/lens/eye±height/portrait/axis/clearance;4.2 every preset | `camera_solver.py`, actual Blender coverage reports and framing tests | All requested preset implementations exist. Actual per-pose projections/rays checked; physically infeasible moves reject with reason. No guarantee that any move fits any room. |
+| 4.3 native cadence/edit resampling;4.4 six-camera kit;4.5 evaluated poses | `timing`, `camera_kit`, native manifests and `camera_track.json`; production three-shot reports | Wan49/16fps and dialogue75/25fps native proofs. Final edit72/24fps is explicitly resampled. |
+| 4.6 ranked model choices | Actual FLF/Fun/stand-in-depth/locked-composite/InfiniteTalk experiments and `external-proof-gate.json` | Specified comparison complete. Camera-conditioned/LTX controls remain optional inventory-dependent alternatives. |
+| 5 all render passes/near-far/polarity/manifest/checks | `render_shot`, `passes`, `metrics`; original three native shots plus reading/house production plates | Counts/canvas/depth/hash/contiguity checks pass. Model depth calibrated in actual model experiments. Foreground-mask PNG agrees with metric EXRs, and multi-room floor/contact data is nonempty. |
+| 6.1 existing cast/costume/likeness/gaze/contact pipeline and paste-back | `beatfilm._beat_inputs`, `locations3d.paste_keyframe/paste_video`, real external and app-wide reports | Actual likeness/contact/gaze checks retained. All protected lossless pixels exact. Foreground proxy tests stay separate from generated performance proof. |
+| 6.2 same-keyframe/seed/prompt bake-off;6.3 measured gate | Retarget fair comparison, stand-in comparison, LPIPS, camera landmarks, temporal checks and bake-off document | Specified moving shot plus locked wide dialogue tested; successes and rejected behavior retained. All9gate evidence hashes freshly match. Gate predates app work. |
+| 7 data/backend/job/UI/readiness/Director/tests | `studio/locations3d.py`, Film controls, `elements._location_row`, Director check/apply, integration/browser tests | Live on8020, preserves2D fallback. Missing native beat plate fails instead of redrawing room. Stale/cancelled jobs cannot overwrite newer selection. Director rejects unapproved axis crossing; explicit user camera choice required. Continuous shots inherit prior endpoint. |
+| 7 extra user requirement: in-app renders/logs | `location_reviews.py`, `#/location-renders`, Activity links, `live-room-review.json` | Actual previews, playback and full logs available; normal persistent app queue, duplicate guard, CPU/GPU choice. |
+| 8 second location/kit/light/story props/<1day | Approved warm_reading_room/v003, shared `_kit`, prop-state source/tests, `reading-plate-review.json` | Source selected07:32UTC; native plates10:28UTC, same day including pause. Named chair/door variants reuse frozen geometry. |
+| 9 rooms/doorway thickness/both sides/plan/walkthrough/room lights | Approved house/v003, plan, portable/native/readiness/reverse/room-light reviews | Actual180pose walkthrough and reverse through two real doors; reading/study kits/marks work in normal Film job7669107fe9. Study-only night rendered. No new house performance is claimed or required to prove room infrastructure. |
+| User: actual edit/export, preserve originals, commit/push | Director-added title + normal Film cut job43821a45d6; `dialogue-cut-export.json`; pushedbff9b0e | Actual576×1024MP4/audio/SRT/EDL, desktop/phone playback. Source bytes unchanged. Unrelated dirty changes remain outside commit. |
+
+## Final verification and limitations
+
+- Exact proposed commit contents passed122tests and1optional skip in a separate checkout, including real FFmpeg output and mobile browser flow. JavaScript syntax and whitespace checks passed. Earlier actual Blender tests and the complete native/rebuild/foreground/house renders supply runtime renderer evidence.
+- Expanded tests also exposed a separate existing image-only partial-settings failure; this audit does not claim the entire repository is green. No unrelated edits were discarded or swept into the checkpoint.
+- Fresh integrity passes: blue152files, reading137files, house23files, approved camera look68files. All9original source candidates and9proof-gate evidence reports match recorded hashes. Live API offers all three approved sets.
+- Dialogue export:3s/576×1024/72frames24fps, explicit resampling from75native25fps slots; waveform correlation0.998771, zero measured lag, no clipping. Actual title-on/off frames and desktop/phone playback reviewed; no direct listening or fine phoneme assessment claimed.
+- Optional unrun models, photo capture, arbitrary generated OTS/back-facing performance, universal anatomy-aware occlusion and arbitrary-camera restyles are not represented as verified capabilities. The original plan calls for one moving-shot comparison and one locked dialogue proof, which have passed; it does not require every model/shot permutation.
+
+No required implementation or specified proof gate remains open. `completion-verification.json` records the current library, terminal job handles, source/gate hashes, tests and limitations. Large local media/models are intentionally outside Git.

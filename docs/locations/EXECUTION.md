@@ -1,7 +1,13 @@
 # Approved 3D-location execution state
 
-Updated 2026-12-09. **Development RESUMED at the user's explicit request.** The resume checkpoint below is authoritative; the earlier pause and subsequent sections are historical snapshots.
+Updated 2026-12-09. **Full plan completed and audited.** The completion checkpoint below is authoritative; the subsequent sections are historical snapshots.
 
+
+## Completion checkpoint (2026-12-09)
+
+Phases0–9 and all specified proof/integration gates are complete. `ACCEPTANCE-AUDIT.md` now reconciles the original numbered requirements, evidence and optional/unrun limits. `completion-verification.json` captures fresh source/gate hashes, live approved library, exact terminal jobs and isolated candidate tests122pass/1optional skip. No whole-repository green claim.
+
+Implementation commitbff9b0e is pushed toorigin/codex/3d-locations-checkpoint; unrelated pre-existing work remains uncommitted. Final documentary audit is the following checkpoint. App remains on8020; room renders/logs at `#/location-renders`; delivered edit at `#/s/3d_dialogue_cut_verification/e/reviewed_dialogue_export/film/cut`. Approved trees/source takes unchanged. No ongoing render from this work requires monitoring. Stop the20-minute follow-up after completion; do not queue new generation.
 
 ## Current handoff — actual dialogue export PASS (2026-12-09)
 

@@ -1,0 +1,124 @@
+{
+  "audited_at": "2026-12-09T13:27:51.990391+00:00",
+  "implementation_commit": "bff9b0e0feaffeb1e7910560050d2ecb5953b1d9",
+  "branch": "codex/3d-locations-checkpoint",
+  "port": 8020,
+  "library": {
+    "blue_training_room": [
+      "v002"
+    ],
+    "house": [
+      "v003"
+    ],
+    "warm_reading_room": [
+      "v003"
+    ]
+  },
+  "terminal_jobs": [
+    {
+      "id": "43821a45d6",
+      "status": "done",
+      "title": "Render Film cut reviewed_dialogue_export"
+    },
+    {
+      "id": "7669107fe9",
+      "status": "done",
+      "title": "Render camera plates reading_room_to_study"
+    },
+    {
+      "id": "bd13f08f0f",
+      "status": "done",
+      "title": "Production readiness \u00b7 house v003"
+    }
+  ],
+  "source_and_gate_hash_checks": [
+    {
+      "file": "docs/locations/retarget-fair-comparison.json",
+      "passed": true
+    },
+    {
+      "file": "docs/locations/standin-depth-comparison.json",
+      "passed": true
+    },
+    {
+      "file": "docs/locations/temporal-performance-checks.json",
+      "passed": true
+    },
+    {
+      "file": "docs/locations/S020-lpips.json",
+      "passed": true
+    },
+    {
+      "file": "docs/locations/wide-dialogue-proof.json",
+      "passed": true
+    },
+    {
+      "file": "docs/locations/wide-dialogue-audio-review.json",
+      "passed": true
+    },
+    {
+      "file": "docs/locations/wide-background-metrics.json",
+      "passed": true
+    },
+    {
+      "file": "docs/locations/route-scorecard.json",
+      "passed": true
+    },
+    {
+      "file": "docs/locations/restyle-look-review.json",
+      "passed": true
+    },
+    {
+      "file": "studio_data/locations/blue_training_room/source/candidate_00_0.png",
+      "passed": true
+    },
+    {
+      "file": "studio_data/locations/blue_training_room/source/candidate_01_0.png",
+      "passed": true
+    },
+    {
+      "file": "studio_data/locations/blue_training_room/source/candidate_02_0.png",
+      "passed": true
+    },
+    {
+      "file": "studio_data/locations/blue_training_room/source/candidate_03_0.png",
+      "passed": true
+    },
+    {
+      "file": "studio_data/locations/blue_training_room/source/candidate_04_0.png",
+      "passed": true
+    },
+    {
+      "file": "studio_data/locations/blue_training_room/source/candidate_05_0.png",
+      "passed": true
+    },
+    {
+      "file": "studio_data/locations/blue_training_room/source/candidate_06_0.png",
+      "passed": true
+    },
+    {
+      "file": "studio_data/locations/blue_training_room/source/candidate_07_0.png",
+      "passed": true
+    },
+    {
+      "file": "studio_data/locations/warm_reading_room/source/candidate_00_0.png",
+      "passed": true
+    }
+  ],
+  "candidate_checkout_tests": {
+    "passed": 122,
+    "skipped": 1,
+    "seconds": 5.1,
+    "skip": "Optional tiny Blender/OPTIX test; actual Blender production rendering has separate recorded evidence"
+  },
+  "not_whole_repository_green": true,
+  "recorded_unrelated_failure": "test_location_plates.py::test_punch_in_frames_the_face_at_the_project_aspect: partial settings lacks video",
+  "limits": [
+    "HunyuanWorld/WorldMirror excluded for recorded licence conditions; no cloud paid route used",
+    "No user photo walk supplied; local generated multiview was actually tested instead",
+    "No direct audio listening or fine perceptual phoneme grading",
+    "Proxy foreground support approximates body geometry; does not guarantee arbitrary generated anatomy or every shot/model combination",
+    "Approved restyle is specific to its evaluated camera/light/native range",
+    "Final24fps export explicitly resamples25fps source; native model proofs remain at their original cadence"
+  ]
+}

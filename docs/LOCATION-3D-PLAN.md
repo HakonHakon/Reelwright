@@ -1,6 +1,6 @@
 # 3D Locations and Real Cameras — plan
 
-Status: **RESUMED at the user's explicit request (2026-12-09).** Reading room v003 is approved/frozen; work continues on native app plates, Phase 9 and the full requirement audit. The app on port 8020 remains running.
+Status: **COMPLETE (2026-12-09).** Phases0–9 and the specified external/app proof gates passed. The app on port8020 remains running. See the [final requirement audit](locations/ACCEPTANCE-AUDIT.md) for evidence and explicit capability limits.
 
 Implementation target: `/home/hakon/RealAI/Reelwright`, not `realWrightV2`. Verified checkpoint: [execution state](locations/EXECUTION.md); completed/pending work: [progress notes](PROGRESS.md).
 Hardware this targets: one RTX 3090 (24 GB), local ComfyUI, no paid/cloud services unless you approve them.
@@ -13,14 +13,14 @@ Hardware this targets: one RTX 3090 (24 GB), local ComfyUI, no paid/cloud servic
 | 1 — Source image | Blue-room source generated locally, selected and preserved. Second reading-room source also generated and selected. |
 | 2 — Construction routes | Actual route comparisons and exclusions documented; assembled geometry selected. Unrun or licence-excluded models are not claimed as tested. |
 | 3 — Production set | Blue room v002 and one camera-specific surface look approved, frozen and hash-verified. |
-| 4 — Cameras | Named cameras, physical move presets, actor marks, axis/clearance checks and continuous-camera inheritance implemented. Actual Blender camera/pose audit passes 198 combinations across three sets; foreground layering coverage remains. |
-| 5 — Passes | Native colour/depth/blocking/mattes/manifests, maps and floor contact shadows implemented and tested. Broader foreground-occlusion cases remain to be audited. |
+| 4 — Cameras | Named cameras, physical move presets, actor marks, axis/clearance checks and continuous-camera inheritance implemented. Actual Blender camera/pose audit passes 198 combinations across three sets; foreground layering proofs also pass. |
+| 5 — Passes | Native colour/depth/blocking/mattes/manifests, maps and floor contact shadows implemented and tested. Static, moving and two-depth-proxy foreground cases pass; proxy/anatomy scope is explicit. |
 | 6 — External proof | Measured external proof gate passed. Successful and rejected model takes retained with evidence. |
-| 7 — App integration | Core Film/API/Director integration is live on 8020; actual mobile UI/job flow verified. Final locked dialogue passes all 75 native frames for identity, sole contacts and protected background, with objective audio checks. Room previews, final dialogue video, live worker logs and app-queued review renders are now visible at `#/location-renders`. Actual Director/title/cut export and desktop/phone playback pass; final full-scope audit remains. |
+| 7 — App integration | Core Film/API/Director integration is live on 8020; actual mobile UI/job flow verified. Final locked dialogue passes all 75 native frames for identity, sole contacts and protected background, with objective audio checks. Room previews, final dialogue video, live worker logs and app-queued review renders are now visible at `#/location-renders`. Actual Director/title/cut export and desktop/phone playback pass; final requirement audit is complete. |
 | 8 — Reuse | DONE: shared prop/material kit + named prop states; reading-room v003 APPROVED/FROZEN (137 files); portrait native plates (wide/MCU/OTS) verified through the production path; source-to-plates same day (one-day target met). |
-| 9 — House | Housev003 APPROVED/FROZEN and available in Film/Director, with reading/study marks and cameras, connected hall/doorways and independent room-light states. Portable/native/reverse/prop checks pass. Actual two-scene Film integration passes; final full-scope audit remains. |
+| 9 — House | Housev003 APPROVED/FROZEN and available in Film/Director, with reading/study marks and cameras, connected hall/doorways and independent room-light states. Portable/native/reverse/prop checks pass. Actual two-scene Film integration passes; final requirement audit is complete. |
 
-Latest targeted tests: **116 passed, 1 slow test skipped**. An earlier combined run including actual Blender passed 71 tests; this is not a whole-repository test claim. Checkpoint `ce842fb` is pushed on `codex/3d-locations-checkpoint`; subsequent work and unrelated edits remain uncommitted. The complete objective is unfinished.
+Latest targeted tests on the exact candidate checkout: **122 passed, 1 optional Blender test skipped**. An earlier combined run including actual Blender passed 71 tests; this is not a whole-repository test claim. Implementation checkpoint `bff9b0e` is pushed on `codex/3d-locations-checkpoint`. Unrelated pre-existing edits remain uncommitted. The final requirement audit records completion and limitations.
 
 Evidence: [live UI/job check](locations/live-integration-smoke.json), [production restyle](locations/app-restyle-proof.json), [final dialogue proof](locations/app-wide-final.json). The original plan below remains the active full scope.
 

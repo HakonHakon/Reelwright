@@ -54,7 +54,7 @@ function bulkSelect(root, selector, remove, refresh = route, label = "items", an
   if (head) head.after(bar); else root.prepend(bar);
   root.classList.add("bulk-off");
   const all = $(".bulk-tools input", bar), button = $(".bulk-tools button", bar), count = $(".bulk-tools span", bar);
-  const boxes = () => $$(".bulk-check", root).filter((b) => b._target?.isConnected && b._target.matches(selector));
+  const boxes = () => $$(".bulk-check", root).filter((b) => b._target?.isConnected && b._target.matches(selector) && !b._target.closest("[hidden]"));
   // Ticks survive a card repaint: remember them by the target's data attributes.
   const keyOf = (t) => JSON.stringify(t.dataset);
   let picked = new Set();
@@ -189,14 +189,22 @@ function toast(msg, bad) {
 
 // ── modal + lightbox gallery ─────────────────────────────────────────────
 let modalCleanup = null;
-function modal(html) { closeModal(); $("#lightbox").classList.remove("on"); document.body.classList.add("modal-open"); $("#modal-body").innerHTML = html; $("#modal").classList.remove("hidden"); syncActivityControls(); }
+function modal(html) {
+  const opener = $("#modal").contains(document.activeElement) ? App.modalOpener : document.activeElement;
+  closeModal(); App.modalOpener = opener;
+  $("#lightbox").classList.remove("on"); document.body.classList.add("modal-open");
+  $("#modal-body").innerHTML = html; $("#modal").classList.remove("hidden"); syncActivityControls();
+  $("#modal-body").querySelector('input:not([type=hidden]),textarea,select,button')?.focus();
+}
 let askDone = null;
 function closeModal() {
+  const restoreFocus = $("#modal").contains(document.activeElement);
   document.body.classList.remove("modal-open");
   const cleanup = modalCleanup; modalCleanup = null;
   if (cleanup) cleanup();
   $("#modal-body").classList.remove("crop-dialog");
   $("#modal").classList.add("hidden"); $("#modal-body").innerHTML = "";
+  if (restoreFocus && App.modalOpener?.isConnected && !App.modalOpener.closest("[inert]")) App.modalOpener.focus({preventScroll:true});
   if (askDone) { const f = askDone; askDone = null; f(false); }
 }
 function ask(msg, okLabel = "Confirm", danger = false) {
@@ -398,19 +406,111 @@ function syncActivityControls() {
   }
 }
 
+const activityMobile = matchMedia("(max-width: 800px)");
+function syncActivityLayout() {
+  const open = $("#jobs").classList.contains("on"), modal = open && activityMobile.matches;
+  $("#activity-backdrop").hidden = !modal;
+  $("#jobs").setAttribute("role", modal ? "dialog" : "complementary");
+  if (modal) $("#jobs").setAttribute("aria-modal", "true");
+  else $("#jobs").removeAttribute("aria-modal");
+  if (modal && !App.activityInert) {
+    App.activityInert = { element: $("#app"), previous: $("#app").inert };
+    $("#app").inert = true;
+  } else if (!modal && App.activityInert) {
+    App.activityInert.element.inert = App.activityInert.previous;
+    App.activityInert = null;
+  }
+}
+activityMobile.addEventListener("change", syncActivityLayout);
 function openJobs(on = true) {
-  const panel = $("#jobs");
-  const restoreFocus = !on && panel.contains(document.activeElement);
+  const panel = $("#jobs"), wasOpen = panel.classList.contains("on");
+  if (on && !wasOpen) App.activityOpener = document.activeElement;
   panel.classList.toggle("on", on);
   panel.inert = !on;
   document.body.classList.toggle("activity-open", on);
   syncActivityControls();
-  if (restoreFocus) {
-    const launcher = $("#modal:not(.hidden) #ask-yes") || $("#modal:not(.hidden) button") ||
-      $("[data-film-editor]:not([hidden]) [data-film-activity]") || $("#jobs-btn");
-    launcher.focus();
+  syncActivityLayout();
+  if (on && !wasOpen) $("#jobs-close").focus({preventScroll:true});
+  if (!on && wasOpen) {
+    const opener = App.activityOpener;
+    const fallback = activityMobile.matches ? $("#mobile-jobs") : $("#jobs-btn");
+    (opener?.isConnected && !opener.closest('[inert]') ? opener : fallback).focus({preventScroll:true});
   }
 }
+$("#activity-backdrop").onclick = () => openJobs(false);
+$("#jobs").addEventListener("keydown", event => {
+  if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); openJobs(false); }
+  if (event.key === "Tab" && activityMobile.matches) {
+    const items = [...$("#jobs").querySelectorAll('button:not([disabled]), a[href], summary, [tabindex="0"]')].filter(el => el.getClientRects().length && !(el.closest('details:not([open])') && !el.matches('summary')));
+    const first = items[0], last = items.at(-1);
+    if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
+    else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
+  }
+});
+function renderActivityJobs(jobs) {
+  App.activityJobs = jobs;
+  const active = jobs.filter(j => ["running", "queued"].includes(j.status));
+  const history = jobs.filter(j => !["running", "queued"].includes(j.status));
+  App.activityFilter ??= active.length ? "active" : "history";
+  $("#jobs-title").textContent = "Activity";
+  const status = active.length ? `${active.filter(j => j.status === 'running').length} running · ${active.filter(j => j.status === 'queued').length} queued` : "No jobs running";
+  if ($("#jobs-status").textContent !== status) $("#jobs-status").textContent = status;
+  $$('[data-job-filter]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.jobFilter === App.activityFilter)));
+  $$('[data-job-count]').forEach(el => { el.textContent = el.dataset.jobCount === 'active' ? active.length : history.length; });
+  const visible = App.activityFilter === 'active' ? active : App.activityFilter === 'history' ? history : [...active, ...history];
+  const list = $("#jobs-list"), listTop = list.scrollTop, logs = {};
+  list.querySelectorAll('.job[data-job]').forEach(el => {
+    const pre = el.querySelector('pre');
+    if (pre) logs[el.dataset.job] = {top:pre.scrollTop, end:pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 4};
+  });
+  const focused = list.contains(document.activeElement) ? document.activeElement : null;
+  const focusJob = focused?.closest('[data-job]')?.dataset.job;
+  const focusControl = focused?.matches('pre') ? 'pre' : focused?.matches('summary') ? 'summary' : focused?.hasAttribute('data-cancel') ? '[data-cancel]' : focused?.hasAttribute('data-copy-log') ? '[data-copy-log]' : null;
+  const limit = App.activityLimit || 20;
+  const shown = App.activityFilter === 'active' ? visible : visible.slice(0, Math.max(limit, active.length));
+  const html = shown.map(j => {
+    const progress = Array.isArray(j.progress) ? j.progress : [0,0];
+    const measurable = progress[1] > 0 && (progress[0] > 0 || typeof j.phase_progress === 'number');
+    const pct = Math.max(0, Math.min(100, progress[1] ? Math.round(100 * (progress[0] + (j.phase_progress || 0)) / progress[1]) : 0));
+    const running = j.status === 'running', live = running || j.status === 'queued';
+    const labels = {done:'Completed', error:'Failed', running:'Running', queued:'Queued', cancelled:'Cancelled', interrupted:'Interrupted'};
+    const cls = {done:'good',error:'bad',running:'accent',cancelled:'warn',interrupted:'warn'}[j.status] || '';
+    const lines = Array.isArray(j.log) ? j.log : [];
+    const summary = j.phase || lines.at(-1) || (running ? 'Starting…' : j.status === 'queued' ? 'Waiting for a worker' : '');
+    const params = j.params || {};
+    const href = j.review_url || (params.sid && params.eid ? `#/s/${encodeURIComponent(params.sid)}/e/${encodeURIComponent(params.eid)}/film/beats` : '');
+    const stamp = j.finished || j.started || j.created;
+    const time = stamp ? new Date(stamp * 1000).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'}) : '';
+    return `<article class="job ${esc(j.status)}" data-job="${esc(j.id)}">
+      <div class="job-heading"><b>${esc(j.title.replace(/_/g,' '))}</b><span class="chip ${cls}">${esc(labels[j.status] || j.status)}</span></div>
+      ${live ? `<div class="job-progress-label"><span>${esc(j.status === 'queued' ? 'In queue' : measurable ? `${pct}% complete` : 'Working…')}</span>${progress[1] ? `<span>${progress[0]} of ${progress[1]} completed</span>` : ''}</div><div class="bar ${running && !measurable ? 'indeterminate' : ''}" ${measurable ? `role="progressbar" aria-label="Job progress" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100"` : ''}><div style="width:${pct}%"></div>${running && !measurable ? '<i class="activity"></i>' : ''}</div>` : ''}
+      ${j.error ? `<p class="job-error">${esc(j.error)}</p>` : summary ? `<p class="job-summary" title="${esc(summary)}">${esc(summary)}</p>` : ''}
+      <div class="job-meta">${time ? `<time>${esc(time)}</time>` : ''}${href ? `<a href="${esc(href)}">${j.review_url ? 'View renders' : 'Open film'}</a>` : ''}${!j.external && live ? `<button type="button" class="link" data-cancel="${esc(j.id)}">Cancel job</button>` : ''}</div>
+      <details ${App.jobLogOpen[j.id] ? 'open' : ''}><summary>View log <span>${lines.length} ${lines.length === 1 ? 'line' : 'lines'}</span></summary><div class="job-log-tools"><button type="button" class="link" data-copy-log="${esc(j.id)}">Copy log</button></div><pre tabindex="0" aria-label="Job log">${esc(lines.join('\n')) || 'No log messages yet.'}</pre></details>
+    </article>`;
+  }).join('') || `<div class="activity-empty">${ic('activity')}<b>${App.activityFilter === 'active' ? 'All quiet for now' : 'No activity yet'}</b><p>${App.activityFilter === 'active' ? 'Your renders will appear here while they run. Finished jobs are in History.' : 'Your render results and logs will appear here.'}</p>${App.activityFilter === 'active' && history.length ? '<button type="button" data-job-filter="history">View history</button>' : ''}</div>`;
+  const rendered = html + (shown.length < visible.length ? `<button type="button" class="activity-more" data-job-more>Show more · ${visible.length - shown.length} remaining</button>` : '');
+  if (rendered !== App.jobsHtml) {
+    App.jobsHtml = rendered; list.innerHTML = rendered;
+    list.querySelectorAll('.job[data-job]').forEach(el => {
+      const pre = el.querySelector('pre'), was = logs[el.dataset.job];
+      if (pre) pre.scrollTop = !was || was.end ? pre.scrollHeight : was.top;
+    });
+    list.scrollTop = listTop;
+    if (focusJob && focusControl) list.querySelector(`[data-job="${CSS.escape(focusJob)}"] ${focusControl}`)?.focus({preventScroll:true});
+  }
+}
+$("#jobs").addEventListener('click', event => {
+  if (event.target.closest('a[href^="#"]') && activityMobile.matches) openJobs(false);
+  if (event.target.closest('[data-job-more]')) { App.activityLimit = (App.activityLimit || 20) + 20; renderActivityJobs(App.activityJobs || []); }
+  const filter = event.target.closest('[data-job-filter]');
+  if (filter) { App.activityFilter = filter.dataset.jobFilter; renderActivityJobs(App.activityJobs || []); }
+  const copy = event.target.closest('[data-copy-log]');
+  if (copy) {
+    const job = (App.activityJobs || []).find(j => j.id === copy.dataset.copyLog);
+    navigator.clipboard.writeText((job?.log || []).join('\n')).then(() => toast('Log copied.')).catch(() => toast('Could not copy. Select the log text to copy it.', true));
+  }
+});
 function toggleJobs() { openJobs(!$("#jobs").classList.contains("on")); }
 $("#jobs-btn").onclick = toggleJobs;
 $("#jobs-close").onclick = () => openJobs(false);
@@ -421,41 +521,9 @@ async function pollJobs() {
     const jobs = await GET("/api/jobs");
     if (typeof updateFilmEditorProgress === "function") updateFilmEditorProgress(jobs);
     const active = jobs.filter((j) => j.status === "running" || j.status === "queued");
-    $("#jobs-title").textContent = active.length ? `Activity · ${active.length} running` : "Activity";
     $("#jobs-badge").hidden = !active.length; $("#jobs-badge").textContent = active.length;
     $("#jobs-btn").classList.toggle("busy", active.length > 0);
-    const list = $("#jobs-list");
-    // The list is rebuilt every poll; keep where the reader is. Remember the panel's scroll, each log's scroll
-    // (a log scrolled to its end keeps following new lines) and any log the reader opened or closed.
-    const listTop = list.scrollTop, logs = {};
-    list.querySelectorAll(".job[data-job]").forEach((el) => {
-      const pre = el.querySelector("pre");
-      if (pre) logs[el.dataset.job] = { top: pre.scrollTop, end: pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 4 };
-    });
-    const html = jobs.slice(0, 14).map((j) => {
-      const progress = Array.isArray(j.progress) ? j.progress : [0, 0];
-      const subprogress = typeof j.phase_progress === "number" ? j.phase_progress : 0;
-      const pct = progress[1] ? Math.round((100 * (progress[0] + subprogress)) / progress[1]) : (j.status === "done" ? 100 : 0);
-      const indeterminate = j.status === "running" && !!j.phase && j.phase_progress == null;
-      const cls = { done: "good", error: "bad", running: "accent", cancelled: "warn", interrupted: "warn" }[j.status] || "";
-      const open = App.jobLogOpen[j.id] ?? (j.status === "running" || j.status === "error" || j.status === "interrupted");
-      return `<div class="job ${j.status}" data-job="${esc(j.id)}"><div class="row"><b class="grow">${esc(j.title)}</b><span class="chip ${cls}">${j.status}${j.status === "running" && progress[1] ? " " + pct + "%" : ""}</span>
-        ${!j.external && (j.status === "running" || j.status === "queued") ? `<button class="link" data-cancel="${j.id}">cancel</button>` : ""}</div>
-        <div class="bar ${indeterminate ? "indeterminate" : ""}"><div style="width:${pct}%"></div>${indeterminate ? `<i class="activity"></i>` : ""}</div>
-        ${j.phase ? `<div class="job-phase">${esc(j.phase)}</div>` : ""}
-        ${j.review_url ? `<a href="${esc(j.review_url)}">View room renders</a>` : ""}
-        ${j.error ? `<div style="color:var(--bad)">${esc(j.error)}</div>` : ""}
-        <details ${open ? "open" : ""}><summary>log</summary><pre>${esc(j.log.join("\n"))}</pre></details></div>`;
-    }).join("") || `<div class="empty"><b>No activity yet</b>Renders and planning jobs show up here.</div>`;
-    if (html !== App.jobsHtml) {
-      App.jobsHtml = html;
-      list.innerHTML = html;
-      list.querySelectorAll(".job[data-job]").forEach((el) => {
-        const pre = el.querySelector("pre"), was = logs[el.dataset.job];
-        if (pre) pre.scrollTop = !was || was.end ? pre.scrollHeight : was.top;
-      });
-      list.scrollTop = listTop;
-    }
+    renderActivityJobs(jobs);
     let finished = false;
     for (const j of jobs) {
       const prev = App.lastJobs[j.id];
@@ -588,6 +656,7 @@ async function route() {
   const directorToggle = $("#director-toggle");
   if (directorToggle) directorToggle.hidden = true;     // the episode page shows it again
   const view = $("#view");
+  view.setAttribute("aria-busy", "true");
   // Moving to another page keeps the current one on screen while the next one loads, so a click does not look like a
   // full reload. The placeholder appears only when loading takes long enough to notice.
   const shown = view.firstElementChild;
@@ -620,7 +689,8 @@ async function route() {
   };
   try { await dispatch(); }
   catch (err) { view.innerHTML = `<div class="notice">${ic("alert")}<span>${esc(err.message)}</span></div>`; }
-  finally { clearTimeout(placeholder); }
+  finally { clearTimeout(placeholder); if (App.route === parts) view.setAttribute("aria-busy", "false"); }
+  if (App.route === parts && typeof enhanceWorkspace === "function") enhanceWorkspace(view, parts);
   if (first && App.route === parts) window.scrollTo({ top: 0, behavior: "instant" });
   if (keep) {
     $$("details", view).forEach((d, i) => { if (i < keep.open.length) d.open = keep.open[i]; });
@@ -1299,7 +1369,7 @@ async function viewSettings(view) {
       el.removeAttribute("aria-invalid");
       if (v !== getPath(d.effective, path) && !(v === "" && getPath(d.effective, path) == null)) setPath(obj, path, v);
     }
-    if (bad.length) return toast(bad.join("\n"), true);
+    if (bad.length) { const invalid = view.querySelector('[aria-invalid="true"]'); invalid?.scrollIntoView({block:"center"}); invalid?.focus({preventScroll:true}); return toast(bad.join("\n"), true); }
     await PUT("/api/settings", obj); App.dirty = false; toast("Settings saved."); refreshStatus(); route();
   };
 }

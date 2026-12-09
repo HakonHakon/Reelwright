@@ -13,8 +13,9 @@
 <link rel="apple-touch-icon" href="/static/icons/apple-touch-icon.png">
 <meta name="color-scheme" content="dark light">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23181a19'/%3E%3Crect x='14' y='4' width='4' height='24' fill='%23d8341f'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="/static/studio.css?v=location-render-review-1">
+<link rel="stylesheet" href="/static/studio.css?v=workspace-3">
 <script>try { var t = localStorage.getItem("rw-theme") || (matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark"); document.documentElement.dataset.theme = t; } catch (e) {}</script>
+<link rel="stylesheet" href="/static/workspace.css?v=workspace-3">
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -45,6 +46,7 @@
   </defs>
 </svg>
 
+<button type="button" class="skip-link">Skip to content</button>
 <div class="app" id="app">
   <aside class="sidebar" id="sidebar">
     <a href="#/" class="logo"><span class="logo-mark"></span><span class="name" id="app-name">Reelwright</span></a>
@@ -77,9 +79,16 @@
 <div class="network-status" id="network-status" role="status" hidden>Connection lost. Reconnect to your home network to save or render.</div>
 <div class="toasts" id="toasts"></div>
 <div class="scrim" id="scrim"></div>
-<aside class="drawer" id="jobs" aria-labelledby="jobs-title" inert>
+<button id="activity-backdrop" aria-label="Close activity" hidden tabindex="-1"></button>
+<aside class="drawer" id="jobs" aria-labelledby="jobs-title" role="complementary" inert>
   <div class="drawer-head"><span class="grow" id="jobs-title">Activity</span><button class="icon-btn" id="jobs-close" aria-label="Close activity" title="Close"><svg class="i"><use href="#i-x"/></svg></button></div>
-  <div id="jobs-list"></div>
+  <p id="jobs-status" class="activity-status" role="status" aria-live="polite">Loading activity…</p>
+  <div class="activity-filters" role="group" aria-label="Filter activity">
+    <button type="button" data-job-filter="active" aria-pressed="true">Active <span data-job-count="active">0</span></button>
+    <button type="button" data-job-filter="history" aria-pressed="false">History <span data-job-count="history">0</span></button>
+    <button type="button" data-job-filter="all" aria-pressed="false">All</button>
+  </div>
+  <div id="jobs-list" aria-label="Jobs"></div>
 </aside>
 <div class="palette" id="palette" role="dialog" aria-label="Search">
   <input id="pal-input" placeholder="Search projects, episodes, characters, locations…" autocomplete="off" spellcheck="false">
@@ -94,10 +103,11 @@
   <div class="lb-bar"><span id="lb-count"></span><span class="kbd">← →</span><span class="kbd">Esc</span></div>
 </div>
 <div id="modal" class="modal hidden" role="dialog" aria-modal="true" aria-label="Reelwright dialog"><div class="modal-body" id="modal-body"></div></div>
-<script src="/static/studio.js?v=location-render-review-4"></script>
+<script src="/static/studio.js?v=workspace-3"></script>
 <script src="/static/timeline.js?v=film-lipsync-source-1"></script>
 <script src="/static/episode.js?v=director-wait-20261207-1"></script>
-<script src="/static/film.js?v=location-render-review-1"></script>
+<script src="/static/film.js?v=workspace-3"></script>
+<script src="/static/workspace.js?v=workspace-3"></script>
 <script src="/static/app-install.js?v=film-lipsync-source-1"></script>
 </body>
 </html>

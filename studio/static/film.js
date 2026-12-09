@@ -144,8 +144,8 @@ function updateFilmEditorProgress(jobs) {
   const job = jobs.find(item => item.kind === "film" && ["queued", "running"].includes(item.status)
     && item.params?.sid === ctx.sid && item.params?.eid === ctx.eid);
   const progress = job?.progress;
-  const percent = progress?.[1] && job.status === "running" ? ` · ${Math.round(progress[0] / progress[1] * 100)}%` : "";
-  const value = job ? `${job.phase || job.title}${job.status === "queued" ? " · Queued" : percent}` : "";
+  const percent = progress?.[0] > 0 && progress?.[1] && job.status === "running" ? ` · ${Math.round(progress[0] / progress[1] * 100)}%` : "";
+  const value = job ? `${(job.phase || job.title).replace(/_/g, " ")}${job.status === "queued" ? " · Queued" : percent || " · Working"}` : "";
   if (output.textContent !== value) output.textContent = value;
   output.hidden = !value;
 }
@@ -555,6 +555,7 @@ async function tabFilm(el, ctx) {
       : beatCard(ctx, row.sc, row.beat, row.index, pictureSources.filter(item => item.file !== row.beat.keyframe?.selected), section === "shots", busy);
     for (const child of el.children) if (child !== editor) child.inert = true;
     editor.hidden = false;
+    if (typeof enhanceBeatNavigation === "function") enhanceBeatNavigation(editor);
     syncActivityControls();
     updateFilmEditorProgress(running);
     if (focus) editor.querySelector("[data-film-close]").focus();
@@ -585,7 +586,7 @@ async function tabFilm(el, ctx) {
     }
     if (event.key === "Tab" && !document.body.classList.contains("activity-open")) {
       const controls = [...editor.querySelectorAll("button, input, textarea, select, a[href], summary, video[controls]")]
-        .filter(node => !node.disabled && node.getClientRects().length);
+        .filter(node => !node.disabled && node.getClientRects().length && !(node.closest("details:not([open])") && !node.matches("summary")));
       if (event.shiftKey && document.activeElement === controls[0]) { event.preventDefault(); controls.at(-1)?.focus(); }
       else if (!event.shiftKey && document.activeElement === controls.at(-1)) { event.preventDefault(); controls[0]?.focus(); }
     }

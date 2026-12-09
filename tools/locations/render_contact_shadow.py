@@ -42,6 +42,8 @@ def main():
     cam.matrix_world = Matrix(pose['matrix_world'])
     scene.camera = cam
     standins = collection('STANDINS')
+    from tools.locations.blocking_geometry import activate
+    activate(shot['marks'], bpy.data.objects, standins.objects)
     standins.hide_render = True
     scene.render.filepath = str(args.out / 'without_standins.png')
     bpy.ops.render.render(write_still=True)

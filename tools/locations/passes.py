@@ -11,6 +11,8 @@ def configure(out, depth, actors):
     if depth['polarity'] not in ('near_white', 'near_black'):
         raise ValueError('Unknown depth polarity')
     scene = bpy.context.scene
+    from tools.locations.pass_semantics import floor_indices
+    floor_indices(bpy.data.objects)
     scene.use_nodes = True
     layer = scene.view_layers[0]
     layer.use_pass_z = layer.use_pass_object_index = layer.use_pass_normal = True

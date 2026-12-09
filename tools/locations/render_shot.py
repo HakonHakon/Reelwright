@@ -25,6 +25,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--shot', type=Path, required=True)
     ap.add_argument('--samples', type=int, default=16)
+    ap.add_argument('--device', choices=['gpu','cpu'], default='gpu')
     ap.add_argument('--static-hold', action='store_true', help='Render one genuinely static pose and hold it at native rate')
     args = ap.parse_args(sys.argv[sys.argv.index('--') + 1:])
     shot_path = args.shot.resolve()
@@ -54,10 +55,13 @@ def main():
         poses = [{k: v for k, v in frame.items() if k not in ('frame', 'time')} for frame in cam['frames']]
         if cam['preset'] != 'locked' or any(pose != poses[0] for pose in poses):
             raise ValueError('Static hold requires an actually identical locked camera at every native frame')
-        if any(obj.animation_data and (obj.animation_data.action or obj.animation_data.drivers)
-               for obj in bpy.data.objects):
-            raise ValueError('Static hold cannot freeze an animated source scene')
+        from tools.locations.static_scene import require_static_scene
+        require_static_scene(scene, bpy.data)
     configure(scene)
+    if args.device == 'cpu':
+        scene.cycles.device = 'CPU'
+        scene.render.threads_mode = 'FIXED'
+        scene.render.threads = 4
     scene.cycles.samples = args.samples
     scene.render.resolution_x, scene.render.resolution_y = image['width'], image['height']
     scene.render.fps, scene.render.fps_base = int(rng['fps']), 1
@@ -76,26 +80,18 @@ def main():
         obj.keyframe_insert('location', frame=frame['frame'])
         obj.keyframe_insert('rotation_euler', frame=frame['frame'])
         obj.data.keyframe_insert('lens', frame=frame['frame'])
-    actors = {}
-    active_standins = set()
-    for actor, mark_name in shot['marks'].items():
-        mark_object = bpy.data.objects.get(mark_name)
-        if not mark_object or not mark_object.get('actor'):
-            raise ValueError(f'Unknown actor mark: {mark_name}')
-        source_actor = mark_object['actor']
-        active_standins.add(source_actor)
-        standin = bpy.data.objects.get(f'standin.{source_actor}.head')
-        if standin:
-            actors[actor] = standin.pass_index
-        else:
-            raise ValueError(f'Mark has no blocking geometry: {mark_name}')
-    for member in collection('STANDINS').objects:
-        member.hide_render = not any(member.name.startswith(f'standin.{actor}.') for actor in active_standins)
+    from tools.locations.blocking_geometry import activate
+    actors = activate(shot['marks'], bpy.data.objects, collection('STANDINS').objects)
     for folder in ['rgb_clean', 'blocking', 'actor_masks']:
         (out / folder).mkdir(exist_ok=True)
     if shot.get('contact_shadows'):
         (out / 'rgb_shadow').mkdir(exist_ok=True)
     output_nodes = passes.configure(out, shot['depth'], actors)
+    automatic_occlusion = shot.get('occlusion', {}).get('method') == 'blocking_depth_v1' and bool(actors)
+    extra_sequences = ['blocking_unoccluded', 'actor_depth_raw', 'mattes/foreground_geometry'] if automatic_occlusion else []
+    for name in extra_sequences:
+        (out / name).mkdir(parents=True, exist_ok=True)
+    occlusion_evidence = []
     # During clean renders stand-ins are excluded. During blocking, only actor masks are written again.
     track = []
     for frame in expected:
@@ -130,8 +126,8 @@ def main():
     for frame in expected:
         scene.frame_set(frame)
         if args.static_hold and frame != expected[0]:
-            for sequence in ['rgb_clean', 'blocking', *(['rgb_shadow'] if shot.get('contact_shadows') else []), *output_nodes]:
-                ext = '.exr' if sequence == 'depth_raw' else '.png'
+            for sequence in ['rgb_clean', 'blocking', *(['rgb_shadow'] if shot.get('contact_shadows') else []), *output_nodes, *extra_sequences]:
+                ext = '.exr' if sequence in ('depth_raw', 'actor_depth_raw') else '.png'
                 shutil.copy2(out / sequence / f'{expected[0]:04d}{ext}', out / sequence / f'{frame:04d}{ext}')
         else:
             collection('STANDINS').hide_render = True
@@ -158,6 +154,34 @@ def main():
                 for member, values in previous:
                     for key, value in values.items():
                         setattr(member, key, value)
+            if automatic_occlusion:
+                # Extra proxy-only depth pass; room geometry is hidden in memory and restored.
+                visibility = [(member, member.hide_render) for member in bpy.data.objects if member.type == 'MESH']
+                standins = collection('STANDINS')
+                for member, hidden in visibility:
+                    if member.name not in standins.objects:
+                        member.hide_render = True
+                standins.hide_render = False
+                for node in output_nodes.values():
+                    node.mute = True
+                depth_node = output_nodes['depth_raw']
+                previous_path = depth_node.base_path
+                depth_node.base_path = str(out / 'actor_depth_raw')
+                depth_node.mute = False
+                try:
+                    scene.render.filepath = str(out / 'blocking_unoccluded' / f'{frame:04d}.png')
+                    bpy.ops.render.render(write_still=True)
+                finally:
+                    depth_node.base_path = previous_path
+                    for member, hidden in visibility:
+                        member.hide_render = hidden
+                    standins.hide_render = True
+                from tools.locations.occlusion import render_mask
+                evidence = render_mask(out / 'depth_raw' / f'{frame:04d}.exr',
+                                       out / 'actor_depth_raw' / f'{frame:04d}.exr',
+                                       out / 'mattes/foreground_geometry' / f'{frame:04d}.png',
+                                       min(32, max(2, round(image['width']*.015))))
+                occlusion_evidence.append({'frame': frame, **evidence})
         print(f'Frame {frame}/{rng["last"]} done', flush=True)
     (out / 'camera_track.json').write_text(json.dumps(track, indent=2) + '\n')
     for label, frame in [('first', expected[0]), ('last', expected[-1])]:
@@ -169,15 +193,18 @@ def main():
                         str(out / 'preview.mp4')], check=True)
     entries = []
     for path in sorted(out.rglob('*')):
-        if path.is_file() and path != manifest_path:
+        if path.is_file() and path != manifest_path and path.suffix != ".log":
             entries.append({'path': str(path.relative_to(out)), 'bytes': path.stat().st_size,
                             'sha256': hashlib.sha256(path.read_bytes()).hexdigest()})
     manifest = {'schema_version': 1, 'shot_id': shot['shot_id'], 'location': shot['location'],
                 'blend_sha256': hashlib.sha256(Path(bpy.data.filepath).read_bytes()).hexdigest(),
                 'blender_version': bpy.app.version_string, 'range': rng, 'image': image, 'depth': shot['depth'],
-                'render': {'engine': scene.render.engine, 'device': 'OPTIX', 'samples': args.samples,
+                'render': {'engine': scene.render.engine, 'device': 'CPU' if scene.cycles.device == 'CPU' else 'OPTIX', 'samples': args.samples,
                            'view_transform': scene.view_settings.view_transform, 'exposure': scene.view_settings.exposure},
-                'actors': actors, 'created_at': dt.datetime.now(dt.timezone.utc).isoformat(), 'files': entries}
+                'actors': actors, 'floor_scope': 'Union of named struct and room floor meshes', 'created_at': dt.datetime.now(dt.timezone.utc).isoformat(), 'files': entries}
+    if automatic_occlusion:
+        manifest['occlusion'] = {'method': 'blocking_depth_v1', 'proxy_body_approximation': True,
+                                 'rendered_frame_checks': occlusion_evidence}
     if args.static_hold:
         manifest['render'].update(mode='static_frame_hold', unique_rendered_frames=1,
                                   note='Identical locked camera and static scene; native-rate hold, no moving frames resampled')

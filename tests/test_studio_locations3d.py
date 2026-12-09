@@ -758,3 +758,12 @@ def test_reusable_prop_kit_preserves_definitions_and_rejects_overwriting_a_versi
     (tmp_path / 'door_v001.json').write_text('changed')
     with pytest.raises(ValueError, match='new kit version'):
         save_kit(tmp_path)
+
+
+def test_cpu_native_plate_worker_bypasses_gpu_waiter(tmp_path,monkeypatch):
+    shot=tmp_path/'shot.json';shot.write_text('{"camera":{"preset":"locked"}}')
+    commands=[];monkeypatch.setattr(loc,'_run_process',lambda job,command,log:commands.append(command))
+    job=Job();job.render_device='cpu'
+    loc._run_blender(job,{'blend':tmp_path/'set.blend'},shot)
+    assert not any('blender_job.py' in arg for arg in commands[0])
+    assert commands[0][-3:]==['--device','cpu','--static-hold']

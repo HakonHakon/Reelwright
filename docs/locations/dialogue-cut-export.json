@@ -1,0 +1,71 @@
+{
+  "status": "passed",
+  "job": "43821a45d6",
+  "sid": "3d_dialogue_cut_verification",
+  "eid": "reviewed_dialogue_export",
+  "url": "http://127.0.0.1:8020/#/s/3d_dialogue_cut_verification/e/reviewed_dialogue_export/film/cut",
+  "output": {
+    "file": "series/3d_dialogue_cut_verification/episodes/reviewed_dialogue_export/out/timeline_cd01e5440d394498aee332767dfbc0c6/timeline.mp4",
+    "srt": "series/3d_dialogue_cut_verification/episodes/reviewed_dialogue_export/film/out/captions_1c8bf26410.srt",
+    "edl": "series/3d_dialogue_cut_verification/episodes/reviewed_dialogue_export/out/timeline_cd01e5440d394498aee332767dfbc0c6/timeline.edl",
+    "seconds": 3.0,
+    "made": 1796822153.2891564,
+    "revision": 1
+  },
+  "output_sha256": "8081337212c886132f2896e85bfc701b2c9eec605c3be302dabd2512647a07b2",
+  "source_sha256": "a3ba32dd27895bc61f945dadfcb7d4d3711cd22a7a982c536b4f4868df9ba360",
+  "source_unchanged": true,
+  "video": {
+    "width": 576,
+    "height": 1024,
+    "r_frame_rate": "24/1",
+    "nb_frames": "72",
+    "duration": "3.000000"
+  },
+  "audio": {
+    "correlation": 0.9987714290618896,
+    "lag_samples_16khz": 0,
+    "peak": 0.8246188759803772,
+    "clipped_samples": 0,
+    "method": "Decoded mono16k float waveform compared with checked source; no new ASR or direct listening"
+  },
+  "srt": "1\n00:00:00,000 --> 00:00:01,700\nYou got the tickets?\n",
+  "edl": "TITLE: Reviewed dialogue export\nFCM: NON-DROP FRAME\n\n001  AX       B     C        00:00:00:00 00:00:03:00 00:00:00:00 00:00:03:00\n* FROM CLIP NAME: locked_dialogue.mp4\n",
+  "ui": [
+    {
+      "device": "desktop",
+      "video": {
+        "src": "http://127.0.0.1:8020/media/series/3d_dialogue_cut_verification/episodes/reviewed_dialogue_export/out/timeline_cd01e5440d394498aee332767dfbc0c6/timeline.mp4",
+        "width": 576,
+        "height": 1024
+      },
+      "playback": [
+        {
+          "src": "http://127.0.0.1:8020/media/series/3d_dialogue_cut_verification/episodes/reviewed_dialogue_export/out/timeline_cd01e5440d394498aee332767dfbc0c6/timeline.mp4",
+          "time": 1.266391,
+          "ready": 4
+        }
+      ],
+      "page_errors": [],
+      "horizontal_overflow": false
+    },
+    {
+      "device": "phone",
+      "video": {
+        "src": "http://127.0.0.1:8020/media/series/3d_dialogue_cut_verification/episodes/reviewed_dialogue_export/out/timeline_cd01e5440d394498aee332767dfbc0c6/timeline.mp4",
+        "width": 576,
+        "height": 1024
+      },
+      "playback": [
+        {
+          "src": "http://127.0.0.1:8020/media/series/3d_dialogue_cut_verification/episodes/reviewed_dialogue_export/out/timeline_cd01e5440d394498aee332767dfbc0c6/timeline.mp4",
+          "time": 1.254354,
+          "ready": 4
+        }
+      ],
+      "page_errors": [],
+      "horizontal_overflow": false
+    }
+  ],
+  "scope": "Actual Director title and normal Film cut export reusing checked real dialogue; 25fps source explicitly resampled to24fps final edit. Not new house actor inference."
+}

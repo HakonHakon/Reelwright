@@ -39,6 +39,8 @@ def main():
                  sensor_height=c['sensor_height_mm'], sensor_fit=c['sensor_fit'])
     cam.data.shift_x, cam.data.shift_y = c.get('shift', [0, 0])
     scene.camera = cam
+    from tools.locations.blocking_geometry import activate
+    activate(shot['marks'], bpy.data.objects, collection('STANDINS').objects)
     collection('STANDINS').hide_render = False
     nodes = passes.configure(args.out, shot['depth'], {})
     for key, node in nodes.items():

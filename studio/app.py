@@ -856,9 +856,87 @@ def ai_test(conn_id: str, request: Request, body: dict = Body(default={})):
         return {"ok": False, "message": str(exc)}
 
 
+@app.get("/api/locations3d/reviews")
+def location_render_reviews():
+    from . import location_reviews
+    return location_reviews.overview()
+
+
+@app.get("/api/locations3d/reviews/jobs/{job_id}/log")
+def location_review_log(job_id: str):
+    from . import location_reviews
+    try:
+        record = location_reviews.get_record(job_id)
+        path = location_reviews.log_path(record)
+        if not path:
+            raise ValueError("Review log not available yet")
+        return FileResponse(path, media_type="text/plain", filename=f"room-review-{job_id}.log")
+    except ValueError as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+
+@app.post("/api/locations3d/reviews/occlusion-proof")
+def render_occlusion_proof(body: dict = Body(default={})):
+    from . import location_reviews
+    mode = body.get('mode', 'static')
+    if mode not in ('static', 'moving', 'two_actor'):
+        raise HTTPException(400, 'Choose a supported foreground proof mode')
+    title = f'Foreground layering proof · {mode} · CPU'
+    with location_reviews.SUBMIT_LOCK:
+        active = [j for j in jobs.QUEUE.list() if j['kind'] == 'location_review'
+                  and j['status'] in ('running', 'queued') and j['title'] == title]
+        if active:
+            raise HTTPException(409, "Foreground proof is already queued or running")
+        return _submit("location_review", title, location_reviews.render_occlusion_probe, mode=mode)
+
+
+@app.post("/api/locations3d/reviews/{location_id}/{version}/render")
+def render_location_review(location_id: str, version: str, body: dict = Body(default={})):
+    from . import location_reviews
+    try:
+        device = body.get('device', 'gpu')
+        if device not in ('gpu', 'cpu'):
+            raise ValueError('Choose CPU or GPU rendering')
+        with location_reviews.SUBMIT_LOCK:
+            location_reviews.validate_request(location_id, version)
+            options = {'device': device} if device != 'gpu' else {}
+            return _submit("location_review", f"Room walkthrough · {location_id} {version} · {device.upper()}",
+                           location_reviews.render_review, location_id=location_id, version=version, **options)
+    except (OSError, ValueError) as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
+@app.post("/api/locations3d/reviews/{location_id}/{version}/verify")
+def verify_location_review(location_id: str, version: str):
+    from . import location_reviews
+    try:
+        with location_reviews.SUBMIT_LOCK:
+            location_reviews.validate_request(location_id, version)
+            return _submit('location_review',f'Verify saved room · {location_id} {version}',
+                           location_reviews.verify_house_review,location_id=location_id,version=version)
+    except (OSError,ValueError) as exc:
+        raise HTTPException(409,str(exc)) from exc
+
+
+@app.post("/api/locations3d/reviews/{location_id}/{version}/approve")
+def approve_location_review(location_id: str, version: str):
+    from . import location_reviews
+    try:
+        with location_reviews.SUBMIT_LOCK:
+            location_reviews.validate_request(location_id, version)
+            return _submit('location_review',f'Production readiness · {location_id} {version}',
+                           location_reviews.approve_house_review,location_id=location_id,version=version)
+    except (OSError,ValueError) as exc:
+        raise HTTPException(409,str(exc)) from exc
+
+
 @app.get("/api/jobs")
 def list_jobs():
     local_jobs = jobs.QUEUE.list()
+    from . import location_reviews
+    room_jobs = location_reviews.review_jobs()
+    native_reviews = {j['id']: j for j in room_jobs if not j['external']}
+    local_jobs = [{**j, **native_reviews[j['id']]} if j['id'] in native_reviews else j for j in local_jobs]
     try:
         response = requests.get(f"{SHOT_PARSER_URL}/api/jobs", timeout=1.5)
         response.raise_for_status()
@@ -885,7 +963,9 @@ def list_jobs():
             external_active.append(mapped)
         elif status in {"done", "error"} and not external_recent:
             external_recent.append(mapped)
-    return external_active + local_jobs + external_recent
+    room_active = [j for j in room_jobs if j['external'] and j['status'] in ('queued', 'running')]
+    room_recent = [j for j in room_jobs if j['external'] and j['status'] not in ('queued', 'running')][:3]
+    return room_active + external_active + local_jobs + room_recent + external_recent
 
 
 @app.post("/api/jobs/{job_id}/cancel")
@@ -1027,6 +1107,8 @@ def series_get(sid: str):
 
 @app.put("/api/s/{sid}/style")
 def style_put(sid: str, body: dict = Body(...)):
+    if 'film_3d_device' in body and body['film_3d_device'] not in ('cpu','gpu'):
+        raise HTTPException(400, 'Choose CPU or GPU room rendering')
     if 'film_3d_resolution' in body and body['film_3d_resolution'] not in ('standard', 'detail'):
         raise HTTPException(400, 'Choose standard or detailed3D camera resolution.')
     if "film_images" in body and not beatfilm.valid_image_model(body["film_images"]):

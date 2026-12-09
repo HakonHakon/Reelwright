@@ -1461,3 +1461,10 @@ body.activity-open { --activity-width: min(360px, 32vw); --activity-top: 0px; }
 .film-location3d select, .film-camera3d select { max-width: 100%; width: 100%; }
 .film-camera3d-preview { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .film-camera3d-preview img { width: auto; max-width: min(180px, 100%); max-height: 180px; object-fit: contain; border: 1px solid var(--rule); border-radius: 6px; }
+
+.room-review-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr)); gap:16px; }
+.room-review-grid figure { margin:0; min-width:0; }
+.room-review-grid img,.room-review-grid video { width:100%; max-height:420px; object-fit:contain; background:#111; border-radius:8px; }
+.room-review-grid figcaption { padding:6px 0; overflow-wrap:anywhere; }
+.room-review-job { padding:12px 0; border-bottom:1px solid var(--rule); }
+.room-review-job pre { max-height:280px; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; }

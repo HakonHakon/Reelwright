@@ -1,0 +1,26 @@
+{
+  "studio_data/locations/blue_training_room/v002": {
+    "passed": true,
+    "approved_at": "2026-12-08T22:21:54.556841+00:00",
+    "expected_files": 152,
+    "actual_files": 152
+  },
+  "studio_data/locations/house/v003": {
+    "passed": true,
+    "approved_at": "2026-12-09T13:00:27.276581+00:00",
+    "expected_files": 23,
+    "actual_files": 23
+  },
+  "studio_data/locations/_looks/blue_training_room/v002/6871115861bcae8490da": {
+    "passed": true,
+    "approved_at": "2026-12-09T01:19:04.595429+00:00",
+    "expected_files": 68,
+    "actual_files": 68
+  },
+  "studio_data/locations/warm_reading_room/v003": {
+    "passed": true,
+    "approved_at": "2026-12-09T09:41:48.622320+00:00",
+    "expected_files": 137,
+    "actual_files": 137
+  }
+}

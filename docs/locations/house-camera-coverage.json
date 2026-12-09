@@ -1,0 +1,1337 @@
+{
+  "location": "house",
+  "version": "v002",
+  "source_blend_sha256": "b3d5c8610680940894247979317283af388d9fec369f50b435d288fb10757566",
+  "source_unchanged": true,
+  "passed": true,
+  "combinations": 66,
+  "native_frames_evaluated": 3234,
+  "method": "Actual Blender projections and evaluated-mesh BVH raycasts for each native pose; no rendering or inference",
+  "not_covered": [
+    "foreground actor/prop layering",
+    "generated actor likeness and performance",
+    "path margins between native frames"
+  ],
+  "results": [
+    {
+      "camera": "cam.house.MASTER",
+      "move": "locked",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.19683371484279633,
+          0.6543638706207275,
+          2.4805994033813477
+        ],
+        "max": [
+          0.8010602593421936,
+          0.6790555119514465,
+          2.4979536533355713
+        ]
+      }
+    },
+    {
+      "camera": "cam.house.MASTER",
+      "move": "push_in",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.14703170955181122,
+          0.6543638706207275,
+          2.1305997371673584
+        ],
+        "max": [
+          0.8501166105270386,
+          0.7084693908691406,
+          2.4979536533355713
+        ]
+      }
+    },
+    {
+      "camera": "cam.house.MASTER",
+      "move": "pull_out",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.19683371484279633,
+          0.6353932619094849,
+          2.4805994033813477
+        ],
+        "max": [
+          0.8010602593421936,
+          0.6790555119514465,
+          2.847954034805298
+        ]
+      }
+    },
+    {
+      "camera": "cam.house.MASTER",
+      "move": "truck_left",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.19315215945243835,
+          0.6532910466194153,
+          2.430206298828125
+        ],
+        "max": [
+          0.8010602593421936,
+          0.6790765523910522,
+          2.5972118377685547
+        ]
+      }
+    },
+    {
+      "camera": "cam.house.MASTER",
+      "move": "truck_right",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.19683371484279633,
+          0.6525670886039734,
+          2.447406768798828
+        ],
+        "max": [
+          0.8046898245811462,
+          0.6790555119514465,
+          2.5800111293792725
+        ]
+      }
+    },
+    {
+      "camera": "cam.house.MASTER",
+      "move": "arc_15",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.19683371484279633,
+          0.653619647026062,
+          2.355449676513672
+        ],
+        "max": [
+          0.80865079164505,
+          0.6790555119514465,
+          2.6231040954589844
+        ]
+      }
+    },
+    {
+      "camera": "cam.house.MASTER",
+      "move": "arc_30",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.19683371484279633,
+          0.6528401374816895,
+          2.2226569652557373
+        ],
+        "max": [
+          0.8086435198783875,
+          0.6790555119514465,
+          2.755897045135498
+        ]
+      }
+    },
+    {
+      "camera": "cam.house.MASTER",
+      "move": "pedestal_up",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.19683091342449188,
+          0.6468296051025391,
+          2.480576992034912
+        ],
+        "max": [
+          0.8010602593421936,
+          0.6790555119514465,
+          2.531592845916748
+        ]
+      }
+    },
+    {
+      "camera": "cam.house.MASTER",
+      "move": "pedestal_down",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.19683371484279633,
+          0.6543638706207275,
+          2.4805994033813477
+        ],
+        "max": [
+          0.8011496067047119,
+          0.6809918880462646,
+          2.514599323272705
+        ]
+      }
+    },
+    {
+      "camera": "cam.house.MASTER",
+      "move": "pan",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.20467506349086761,
+          0.6550630927085876,
+          2.2053024768829346
+        ],
+        "max": [
+          0.9897523522377014,
+          0.6806021928787231,
+          2.773251533508301
+        ]
+      }
+    },
+    {
+      "camera": "cam.house.MASTER",
+      "move": "handheld_lite",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.19583474099636078,
+          0.6539655923843384,
+          2.4724488258361816
+        ],
+        "max": [
+          0.8018110394477844,
+          0.679507315158844,
+          2.503678321838379
+        ]
+      }
+    },
+    {
+      "camera": "cam.house.hakon.MCU",
+      "move": "locked",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.5,
+          0.6666668057441711,
+          1.043209433555603
+        ],
+        "max": [
+          0.5,
+          0.6666668057441711,
+          1.043209433555603
+        ]
+      }
+    },
+    {
+      "camera": "cam.house.hakon.MCU",
+      "move": "push_in",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.4999997317790985,
+          0.6666668057441711,
+          0.6932092308998108
+        ],
+        "max": [
+          0.5000002384185791,
+          0.7508160471916199,
+          1.043209433555603
+        ]
+      }
+    },
+    {
+      "camera": "cam.house.hakon.MCU",
+      "move": "pull_out",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.4999998211860657,
+          0.6247968673706055,
+          1.043209433555603
+        ],
+        "max": [
+          0.5000001788139343,
+          0.6666668057441711,
+          1.393209457397461
+        ]
+      }
+    },
+    {
+      "camera": "cam.house.hakon.MCU",
+      "move": "truck_left",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.4999997615814209,
+          0.6581138968467712,
+          1.043209433555603
+        ],
+        "max": [
+          0.5000003576278687,
+          0.6666668057441711,
+          1.1003485918045044
+        ]
+      }
+    },
+    {
+      "camera": "cam.house.hakon.MCU",
+      "move": "truck_right",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.49999967217445374,
+          0.6581137776374817,
+          1.043209433555603
+        ],
+        "max": [
+          0.5000003576278687,
+          0.6666668653488159,
+          1.100348711013794
+        ]
+      }
+    },
+    {
+      "camera": "cam.house.hakon.MCU",
+      "move": "arc_15",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.49999985098838806,
+          0.6666664481163025,
+          1.0432090759277344
+        ],
+        "max": [
+          0.5000003576278687,
+          0.6666671633720398,
+          1.043209433555603
+        ]
+      }
+    },
+    {
+      "camera": "cam.house.hakon.MCU",
+      "move": "arc_30",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.4999997615814209,
+          0.6666661500930786,
+          1.0432090759277344
+        ],
+        "max": [
+          0.500000536441803,
+          0.6666669845581055,
+          1.043209433555603
+        ]
+      }
+    },
+    {
+      "camera": "cam.house.hakon.MCU",
+      "move": "pedestal_up",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.49999988079071045,
+          0.645027756690979,
+          1.043209433555603
+        ],
+        "max": [
+          0.5000003576278687,
+          0.6666668057441711,
+          1.1013643741607666
+        ]
+      }
+    },
+    {
+      "camera": "cam.house.hakon.MCU",
+      "move": "pedestal_down",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.49999985098838806,
+          0.6553253531455994,
+          1.0432082414627075
+        ],
+        "max": [
+          0.5000002980232239,
+          0.6672114133834839,
+          1.1005723476409912
+        ]
+      }
+    },
+    {
+      "camera": "cam.house.hakon.MCU",
+      "move": "pan",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.5,
+          0.6666662096977234,
+          1.0273605585098267
+        ],
+        "max": [
+          0.9601200819015503,
+          0.6666671633720398,
+          1.043209433555603
+        ]
+      }
+    },
+    {
+      "camera": "cam.house.hakon.MCU",
+      "move": "handheld_lite",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.49999985098838806,
+          0.6656785607337952,
+          1.0361132621765137
+        ],
+        "max": [
+          0.5000003576278687,
+          0.6677263379096985,
+          1.0494781732559204
+        ]
+      }
+    },
+    {
+      "camera": "cam.house.hakon.OTS",
+      "move": "locked",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.5000001192092896,
+          0.6666666269302368,
+          1.6662367582321167
+        ],
+        "max": [
+          0.5000001192092896,
+          0.6666666269302368,
+          1.6662367582321167
+        ]
+      }
+    },
+    {
+      "camera": "cam.house.hakon.OTS",
+      "move": "push_in",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.4999997913837433,
+          0.6666666269302368,
+          1.3162370920181274
+        ],
+        "max": [
+          0.500001072883606,
+          0.710985004901886,
+          1.6662367582321167
+        ]
+      }
+    },
+    {
+      "camera": "cam.house.hakon.OTS",
+      "move": "pull_out",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.4999995231628418,
+          0.6377349495887756,
+          1.6662367582321167
+        ],
+        "max": [
+          0.5000007748603821,
+          0.6666666269302368,
+          2.0162370204925537
+        ]
+      }
+    },
+    {
+      "camera": "cam.house.hakon.OTS",
+      "move": "truck_left",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.49999943375587463,
+          0.6631514430046082,
+          1.6662367582321167
+        ],
+        "max": [
+          0.5000008940696716,
+          0.6666668653488159,
+          1.7025940418243408
+        ]
+      }
+    },
+    {
+      "camera": "cam.house.hakon.OTS",
+      "move": "truck_right",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.4999995529651642,
+          0.6631518006324768,
+          1.6662367582321167
+        ],
+        "max": [
+          0.5000007152557373,
+          0.6666666269302368,
+          1.7025938034057617
+        ]
+      }
+    },
+    {
+      "camera": "cam.house.hakon.OTS",
+      "move": "arc_15",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.4999995529651642,
+          0.6666662096977234,
+          1.6662367582321167
+        ],
+        "max": [
+          0.500000536441803,
+          0.6666668653488159,
+          1.666237235069275
+        ]
+      }
+    },
+    {
+      "camera": "cam.house.hakon.OTS",
+      "move": "arc_30",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.4999995529651642,
+          0.6666661500930786,
+          1.6662366390228271
+        ],
+        "max": [
+          0.5000006556510925,
+          0.6666668653488159,
+          1.6662373542785645
+        ]
+      }
+    },
+    {
+      "camera": "cam.house.hakon.OTS",
+      "move": "pedestal_up",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.4999997019767761,
+          0.6561416387557983,
+          1.6662367582321167
+        ],
+        "max": [
+          0.5000007152557373,
+          0.6666666269302368,
+          1.703479528427124
+        ]
+      }
+    },
+    {
+      "camera": "cam.house.hakon.OTS",
+      "move": "pedestal_down",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.4999994933605194,
+          0.6634460091590881,
+          1.666235327720642
+        ],
+        "max": [
+          0.5000007152557373,
+          0.66721111536026,
+          1.7025560140609741
+        ]
+      }
+    },
+    {
+      "camera": "cam.house.hakon.OTS",
+      "move": "pan",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.5000001192092896,
+          0.6666661500930786,
+          1.640923261642456
+        ],
+        "max": [
+          0.960120439529419,
+          0.6666669249534607,
+          1.6662369966506958
+        ]
+      }
+    },
+    {
+      "camera": "cam.house.hakon.OTS",
+      "move": "handheld_lite",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.4999995529651642,
+          0.666095495223999,
+          1.6599284410476685
+        ],
+        "max": [
+          0.5000007748603821,
+          0.6672505736351013,
+          1.6724522113800049
+        ]
+      }
+    },
+    {
+      "camera": "cam.house.maryam.MCU",
+      "move": "locked",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.4999999701976776,
+          0.6666662693023682,
+          1.0432093143463135
+        ],
+        "max": [
+          0.4999999701976776,
+          0.6666662693023682,
+          1.0432093143463135
+        ]
+      }
+    },
+    {
+      "camera": "cam.house.maryam.MCU",
+      "move": "push_in",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.49999967217445374,
+          0.6666662693023682,
+          0.6932093501091003
+        ],
+        "max": [
+          0.5000002384185791,
+          0.7508162260055542,
+          1.0432093143463135
+        ]
+      }
+    },
+    {
+      "camera": "cam.house.maryam.MCU",
+      "move": "pull_out",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.4999998211860657,
+          0.624796986579895,
+          1.0432093143463135
+        ],
+        "max": [
+          0.5000001192092896,
+          0.6666662693023682,
+          1.3932093381881714
+        ]
+      }
+    },
+    {
+      "camera": "cam.house.maryam.MCU",
+      "move": "truck_left",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.4999997317790985,
+          0.6581140160560608,
+          1.0432093143463135
+        ],
+        "max": [
+          0.5000002384185791,
+          0.6666667461395264,
+          1.1003488302230835
+        ]
+      }
+    },
+    {
+      "camera": "cam.house.maryam.MCU",
+      "move": "truck_right",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.4999997019767761,
+          0.6581141352653503,
+          1.0432093143463135
+        ],
+        "max": [
+          0.5000004768371582,
+          0.6666666269302368,
+          1.100348711013794
+        ]
+      }
+    },
+    {
+      "camera": "cam.house.maryam.MCU",
+      "move": "arc_15",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.49999961256980896,
+          0.6666662096977234,
+          1.0432089567184448
+        ],
+        "max": [
+          0.5000004172325134,
+          0.666667103767395,
+          1.0432095527648926
+        ]
+      }
+    },
+    {
+      "camera": "cam.house.maryam.MCU",
+      "move": "arc_30",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.49999967217445374,
+          0.6666660904884338,
+          1.0432090759277344
+        ],
+        "max": [
+          0.500000536441803,
+          0.6666669249534607,
+          1.0432095527648926
+        ]
+      }
+    },
+    {
+      "camera": "cam.house.maryam.MCU",
+      "move": "pedestal_up",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.4999997317790985,
+          0.645027220249176,
+          1.0432093143463135
+        ],
+        "max": [
+          0.5000002384185791,
+          0.6666662693023682,
+          1.1013643741607666
+        ]
+      }
+    },
+    {
+      "camera": "cam.house.maryam.MCU",
+      "move": "pedestal_down",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.4999997913837433,
+          0.655325174331665,
+          1.043208122253418
+        ],
+        "max": [
+          0.5000002980232239,
+          0.6672111749649048,
+          1.1005719900131226
+        ]
+      }
+    },
+    {
+      "camera": "cam.house.maryam.MCU",
+      "move": "pan",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.4999999701976776,
+          0.6666660308837891,
+          1.027360439300537
+        ],
+        "max": [
+          0.9601201415061951,
+          0.666667103767395,
+          1.0432093143463135
+        ]
+      }
+    },
+    {
+      "camera": "cam.house.maryam.MCU",
+      "move": "handheld_lite",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.49999967217445374,
+          0.6656783223152161,
+          1.0361133813858032
+        ],
+        "max": [
+          0.5000003576278687,
+          0.6677262187004089,
+          1.0494781732559204
+        ]
+      }
+    },
+    {
+      "camera": "cam.house.maryam.OTS",
+      "move": "locked",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.4999997019767761,
+          0.6666666865348816,
+          1.666237235069275
+        ],
+        "max": [
+          0.4999997019767761,
+          0.6666666865348816,
+          1.666237235069275
+        ]
+      }
+    },
+    {
+      "camera": "cam.house.maryam.OTS",
+      "move": "push_in",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.49999919533729553,
+          0.6666666865348816,
+          1.3162370920181274
+        ],
+        "max": [
+          0.5000002384185791,
+          0.710985004901886,
+          1.666237235069275
+        ]
+      }
+    },
+    {
+      "camera": "cam.house.maryam.OTS",
+      "move": "pull_out",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.49999934434890747,
+          0.6377347111701965,
+          1.666237235069275
+        ],
+        "max": [
+          0.5000002384185791,
+          0.6666666865348816,
+          2.0162370204925537
+        ]
+      }
+    },
+    {
+      "camera": "cam.house.maryam.OTS",
+      "move": "truck_left",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.49999919533729553,
+          0.6631513833999634,
+          1.6662368774414062
+        ],
+        "max": [
+          0.500000536441803,
+          0.6666666865348816,
+          1.7025939226150513
+        ]
+      }
+    },
+    {
+      "camera": "cam.house.maryam.OTS",
+      "move": "truck_right",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.49999937415122986,
+          0.6631515026092529,
+          1.6662371158599854
+        ],
+        "max": [
+          0.5000004768371582,
+          0.6666666865348816,
+          1.7025940418243408
+        ]
+      }
+    },
+    {
+      "camera": "cam.house.maryam.OTS",
+      "move": "arc_15",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.4999992549419403,
+          0.6666662693023682,
+          1.6662367582321167
+        ],
+        "max": [
+          0.5000002980232239,
+          0.6666669249534607,
+          1.6662373542785645
+        ]
+      }
+    },
+    {
+      "camera": "cam.house.maryam.OTS",
+      "move": "arc_30",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.49999940395355225,
+          0.6666662096977234,
+          1.6662367582321167
+        ],
+        "max": [
+          0.5000002384185791,
+          0.6666668653488159,
+          1.666237235069275
+        ]
+      }
+    },
+    {
+      "camera": "cam.house.maryam.OTS",
+      "move": "pedestal_up",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.49999913573265076,
+          0.6561414003372192,
+          1.666237235069275
+        ],
+        "max": [
+          0.5000001192092896,
+          0.6666666865348816,
+          1.703479528427124
+        ]
+      }
+    },
+    {
+      "camera": "cam.house.maryam.OTS",
+      "move": "pedestal_down",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.49999919533729553,
+          0.6634460687637329,
+          1.6662354469299316
+        ],
+        "max": [
+          0.4999999403953552,
+          0.6672110557556152,
+          1.7025561332702637
+        ]
+      }
+    },
+    {
+      "camera": "cam.house.maryam.OTS",
+      "move": "pan",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.4999997019767761,
+          0.6666662693023682,
+          1.6409231424331665
+        ],
+        "max": [
+          0.9601195454597473,
+          0.6666668057441711,
+          1.666237235069275
+        ]
+      }
+    },
+    {
+      "camera": "cam.house.maryam.OTS",
+      "move": "handheld_lite",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.49999913573265076,
+          0.6659026145935059,
+          1.6604549884796143
+        ],
+        "max": [
+          0.5000002980232239,
+          0.667252242565155,
+          1.6736446619033813
+        ]
+      }
+    },
+    {
+      "camera": "cam.house.INSERT",
+      "move": "locked",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.5,
+          0.5,
+          0.7561323642730713
+        ],
+        "max": [
+          0.5,
+          0.5,
+          0.7561323642730713
+        ]
+      }
+    },
+    {
+      "camera": "cam.house.INSERT",
+      "move": "push_in",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.4999994933605194,
+          0.499999463558197,
+          0.4061323404312134
+        ],
+        "max": [
+          0.5000012516975403,
+          0.5000002384185791,
+          0.7561323642730713
+        ]
+      }
+    },
+    {
+      "camera": "cam.house.INSERT",
+      "move": "pull_out",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.49999985098838806,
+          0.4999994933605194,
+          0.7561323642730713
+        ],
+        "max": [
+          0.5000007748603821,
+          0.5000001788139343,
+          1.1061322689056396
+        ]
+      }
+    },
+    {
+      "camera": "cam.house.INSERT",
+      "move": "truck_left",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.4999992847442627,
+          0.4999995827674866,
+          0.7561323642730713
+        ],
+        "max": [
+          0.5000005960464478,
+          0.5000003576278687,
+          0.8332083225250244
+        ]
+      }
+    },
+    {
+      "camera": "cam.house.INSERT",
+      "move": "truck_right",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.4999994933605194,
+          0.4999995827674866,
+          0.7561323642730713
+        ],
+        "max": [
+          0.5000009536743164,
+          0.5000002980232239,
+          0.8332082629203796
+        ]
+      }
+    },
+    {
+      "camera": "cam.house.INSERT",
+      "move": "arc_15",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.49999916553497314,
+          0.4999995231628418,
+          0.7561321258544922
+        ],
+        "max": [
+          0.5000006556510925,
+          0.5000002980232239,
+          0.7561324238777161
+        ]
+      }
+    },
+    {
+      "camera": "cam.house.INSERT",
+      "move": "arc_30",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.49999916553497314,
+          0.4999995529651642,
+          0.7561320066452026
+        ],
+        "max": [
+          0.5000009536743164,
+          0.5000002384185791,
+          0.7561324238777161
+        ]
+      }
+    },
+    {
+      "camera": "cam.house.INSERT",
+      "move": "pedestal_up",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.4999992251396179,
+          0.499999463558197,
+          0.7561323642730713
+        ],
+        "max": [
+          0.5000008344650269,
+          0.5000001788139343,
+          0.987034022808075
+        ]
+      }
+    },
+    {
+      "camera": "cam.house.INSERT",
+      "move": "pedestal_down",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.499999463558197,
+          0.4999992847442627,
+          0.6436117887496948
+        ],
+        "max": [
+          0.5000009536743164,
+          0.5000004172325134,
+          0.7561323642730713
+        ]
+      }
+    },
+    {
+      "camera": "cam.house.INSERT",
+      "move": "pan",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.5,
+          0.4899440109729767,
+          0.7478597164154053
+        ],
+        "max": [
+          0.886273205280304,
+          0.5,
+          0.7561324238777161
+        ]
+      }
+    },
+    {
+      "camera": "cam.house.INSERT",
+      "move": "handheld_lite",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.4999993145465851,
+          0.49999940395355225,
+          0.7500424385070801
+        ],
+        "max": [
+          0.5000007748603821,
+          0.5000002384185791,
+          0.7625728845596313
+        ]
+      }
+    }
+  ]
+}

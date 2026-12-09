@@ -1,0 +1,92 @@
+{
+  "passed": true,
+  "scope": "Actual Film/Director two-scene native background/depth/contact/foreground pipeline; no image/video-model inference.",
+  "job_id": "7669107fe9",
+  "scenes": [
+    {
+      "scene": "SC1",
+      "beat": "B1",
+      "light": "day",
+      "marks": {
+        "hakon": "mark.hakon.stand",
+        "maryam": "mark.maryam.stand"
+      },
+      "axis": [
+        "mark.hakon.stand",
+        "mark.maryam.stand"
+      ],
+      "camera": "cam.house.reading.MASTER",
+      "validation": true,
+      "errors": [],
+      "image": {
+        "width": 432,
+        "height": 768
+      },
+      "range": {
+        "first": 1,
+        "last": 49,
+        "fps": 16,
+        "model": "wan",
+        "motion_seconds": 3.0,
+        "encoded_seconds": 3.0625
+      },
+      "device": "CPU",
+      "floor": {
+        "frames": 49,
+        "minimum_nonzero_fraction": 0.42550094039351855,
+        "minimum_range": null
+      },
+      "shadow_pixels": 30020,
+      "shadow_minimum": 34222,
+      "actors": {
+        "hakon": 10000,
+        "maryam": 10001
+      },
+      "first": "/home/hakon/RealAI/Reelwright/studio_data/locations/_shots/3d_multi_room_film_verification/reading_room_to_study/SC1/B1/71a9778cc111ae53-b333c768/first.png",
+      "map": "/home/hakon/RealAI/Reelwright/studio_data/locations/_shots/3d_multi_room_film_verification/reading_room_to_study/SC1/B1/71a9778cc111ae53-b333c768/map.png"
+    },
+    {
+      "scene": "SC2",
+      "beat": "B2",
+      "light": "study_night",
+      "marks": {
+        "hakon": "mark.study.hakon",
+        "maryam": "mark.study.maryam"
+      },
+      "axis": [
+        "mark.study.hakon",
+        "mark.study.maryam"
+      ],
+      "camera": "cam.house.study.MASTER",
+      "validation": true,
+      "errors": [],
+      "image": {
+        "width": 432,
+        "height": 768
+      },
+      "range": {
+        "first": 1,
+        "last": 49,
+        "fps": 16,
+        "model": "wan",
+        "motion_seconds": 3.0,
+        "encoded_seconds": 3.0625
+      },
+      "device": "CPU",
+      "floor": {
+        "frames": 49,
+        "minimum_nonzero_fraction": 0.4315140335648148,
+        "minimum_range": null
+      },
+      "shadow_pixels": 96375,
+      "shadow_minimum": 29661,
+      "actors": {
+        "hakon": 10000,
+        "maryam": 10001
+      },
+      "first": "/home/hakon/RealAI/Reelwright/studio_data/locations/_shots/3d_multi_room_film_verification/reading_room_to_study/SC2/B2/65e448a5bb8a8dd3-49a50828/first.png",
+      "map": "/home/hakon/RealAI/Reelwright/studio_data/locations/_shots/3d_multi_room_film_verification/reading_room_to_study/SC2/B2/65e448a5bb8a8dd3-49a50828/map.png"
+    }
+  ],
+  "frozen_house_verified_unchanged": true
+}

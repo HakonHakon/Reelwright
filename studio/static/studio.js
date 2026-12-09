@@ -319,7 +319,7 @@ function renderNav() {
     const on = location.hash.replace(/\/(story|shots|frames|animatic|takes|cut)$/, "") === href.replace(/\/(story|shots|frames|animatic|takes|cut)$/, "");
     return `<a class="nav-item ${sub || ""} ${on ? "on" : ""}" href="${href}" ${on ? 'aria-current="page"' : ""} data-i="${esc(label.trim().charAt(0).toUpperCase())}" title="${esc(label)}"><span class="lbl">${esc(label)}</span>${extra}</a>`;
   };
-  let html = item("#/", "folder", "Projects", "", "top") + item("#/assistant", "clapper", "AI assistant", "", "top") + item("#/library", "folder", "Character library", "", "top");
+  let html = item("#/", "folder", "Projects", "", "top") + item("#/assistant", "clapper", "AI assistant", "", "top") + item("#/library", "folder", "Character library", "", "top") + item("#/location-renders", "pin", "3D room renders", "", "top");
   if (d) {
     const chars = Object.values(d.bible.characters), locs = Object.values(d.bible.locations);
     html += `<div class="nav-sec">${esc(d.series.name)}</div>` +
@@ -443,6 +443,7 @@ async function pollJobs() {
         ${!j.external && (j.status === "running" || j.status === "queued") ? `<button class="link" data-cancel="${j.id}">cancel</button>` : ""}</div>
         <div class="bar ${indeterminate ? "indeterminate" : ""}"><div style="width:${pct}%"></div>${indeterminate ? `<i class="activity"></i>` : ""}</div>
         ${j.phase ? `<div class="job-phase">${esc(j.phase)}</div>` : ""}
+        ${j.review_url ? `<a href="${esc(j.review_url)}">View room renders</a>` : ""}
         ${j.error ? `<div style="color:var(--bad)">${esc(j.error)}</div>` : ""}
         <details ${open ? "open" : ""}><summary>log</summary><pre>${esc(j.log.join("\n"))}</pre></details></div>`;
     }).join("") || `<div class="empty"><b>No activity yet</b>Renders and planning jobs show up here.</div>`;
@@ -465,7 +466,7 @@ async function pollJobs() {
       if (j.status === "running" && j.progress[0] !== (App.lastJobs[j.id + ":p"] || 0)) { finished = true; App.lastJobs[j.id + ":p"] = j.progress[0]; }
       App.lastJobs[j.id] = j.status;
     }
-    if (finished) App.refreshPending = true;
+    if (finished || App.route[0] === "location-renders") App.refreshPending = true;
     if (App.refreshPending && App.refreshers.length) {
       // Keep the refresh queued while a user interaction is in progress. In the Frames,
       // Takes and Animatic views the soft refresher merges new assets without discarding edits.
@@ -603,6 +604,7 @@ async function route() {
     if (parts[0] === "assistant") return await viewAssistant(view);
     if (parts[0] === "models") return await viewModels(view);
     if (parts[0] === "library") return await viewLibrary(view);
+    if (parts[0] === "location-renders") return await viewLocationRenders(view);
     if (parts[0] === "ai") return await viewAI(view);
     if (parts[0] === "settings") return await viewSettings(view);
     if (parts[0] === "s") {
@@ -1214,6 +1216,7 @@ async function viewStyle(view, sid) {
       <div><label>Default shot video model <select id="f-eng">${modelOptions(videoModelChoices().filter(item => item.value !== "vivix"), st.default_engine + (st.default_video_model ? ":" + st.default_video_model : ""))}</select></label></div>
       <div class="full"><label for="f-film-img">Film image model</label><select id="f-film-img">${modelOptions([...FILM_IMAGE_CHOICES.map(([value,label]) => ({value,label})), ...imageModelChoices()], st.film_images || FILM_IMAGE_CHOICES[0][0])}</select></div>
       <div class="full"><label for="f-film-vid">Film video model</label><select id="f-film-vid">${modelOptions(videoModelChoices(), st.film_video || "ltx")}</select></div>
+      <div class="full"><label for="f-film-3d-device">3D background rendering</label><select id="f-film-3d-device"><option value="gpu" ${st.film_3d_device !== 'cpu' ? 'selected' : ''}>GPU · faster</option><option value="cpu" ${st.film_3d_device === 'cpu' ? 'selected' : ''}>CPU · works while GPU is busy</option></select><p class="muted small">CPU renders room backgrounds. Characters and video still use the GPU.</p></div>
       <div class="full"><label for="f-film-3d-size">3D room detail</label><select id="f-film-3d-size"><option value="standard" ${st.film_3d_resolution !== "detail" ? "selected" : ""}>Standard · faster rendering</option><option value="detail" ${st.film_3d_resolution === "detail" ? "selected" : ""}>Detailed · clearer faces in wide shots, slower rendering</option></select></div>
       <div class="full"><label>Music policy (notes)</label><input id="f-music" value="${esc(st.music_policy)}"></div>
       <div class="full"><label>Props - one per line, "id: description"</label><textarea id="f-props">${esc((d.bible.props || []).map((p) => `${p.id}: ${p.description}`).join("\n"))}</textarea></div>
@@ -1222,9 +1225,13 @@ async function viewStyle(view, sid) {
     <p class="muted small">Shots without any LoRA character use Z-Image automatically when the default is Flux + LoRA.</p>`;
   $("#save").onclick = async () => {
     const video = splitVideoModel($("#f-eng").value);
-    await PUT(`/api/s/${sid}/style`, { look: $("#f-look").value, grade: $("#f-grade").value, negative: $("#f-neg").value, default_frame_source: $("#f-src").value, default_engine: video.engine, default_video_model: video.model, music_policy: $("#f-music").value, film_images: $("#f-film-img").value, film_video: $("#f-film-vid").value, film_3d_resolution: $("#f-film-3d-size").value });
-    await PUT(`/api/s/${sid}/props`, Object.entries(textToKv($("#f-props").value)).map(([id, description]) => ({ id, description })));
-    toast("Saved."); route();
+    try {
+      await PUT(`/api/s/${sid}/style`, { look: $("#f-look").value, grade: $("#f-grade").value, negative: $("#f-neg").value, default_frame_source: $("#f-src").value, default_engine: video.engine, default_video_model: video.model, music_policy: $("#f-music").value, film_images: $("#f-film-img").value, film_video: $("#f-film-vid").value, film_3d_resolution: $("#f-film-3d-size").value, film_3d_device: $("#f-film-3d-device").value });
+      await PUT(`/api/s/${sid}/props`, Object.entries(textToKv($("#f-props").value)).map(([id, description]) => ({ id, description })));
+      toast("Saved."); route();
+    } catch (error) {
+      toast(String(error.message || error), true);
+    }
   };
 }
 
@@ -1914,3 +1921,59 @@ window.addEventListener("load", () => Promise.race([
   $("#crumbs").after(chip);
   setInterval(() => { chip.hidden = !App.dirty; }, 400);
 })();
+
+
+async function viewLocationRenders(view) {
+  const data = await GET('/api/locations3d/reviews');
+  if (App.route[0] !== 'location-renders') return;
+  view.innerHTML = `<div class="page-head"><h1>3D room renders</h1><button id="room-refresh">Refresh</button></div>
+    <p class="muted">Watch finished previews and follow current room renders. Drafts stay separate from approved Film locations.</p>
+    <section class="card"><h2>Render activity</h2><div id="room-review-jobs"></div></section>
+    ${data.featured.map(item => `<section class="card"><h2>${esc(item.title)}</h2><video class="film-video" controls playsinline preload="metadata" src="${media(item.file)}"></video><p><a href="${esc(item.href)}">Open Film takes</a></p></section>`).join('')}
+    ${data.rooms.map(room => `<section class="card" data-room-review="${esc(room.location_id)}@${esc(room.version)}">
+      <div class="row"><h2 class="grow">${esc(room.name)} · ${esc(room.version)}</h2><span class="chip ${room.approved ? 'good' : ''}">${room.approved ? 'Approved' : 'Draft'}</span></div>
+      ${room.review ? `<p>${esc(room.review)}</p>` : ''}
+      ${room.previews.length ? `<div class="room-review-grid">${room.previews.map(asset => `<figure>${asset.kind === 'video' ? `<video controls playsinline preload="metadata" src="${media(asset.file)}"></video>` : `<a href="${media(asset.file)}" target="_blank" rel="noopener"><img loading="lazy" src="${media(asset.file)}" alt="${esc(asset.label)}"></a>`}<figcaption>${esc(asset.label)}</figcaption></figure>`).join('')}</div>` : '<p class="muted">No finished previews yet. Render progress and logs appear above.</p>'}
+      ${room.can_render ? `<div class="row"><label>Render on <select data-room-review-device="${esc(room.location_id)}@${esc(room.version)}"><option value="gpu">GPU · waits for free space</option><option value="cpu">CPU · works while GPU is busy</option></select></label><button data-room-review-render="${esc(room.location_id)}@${esc(room.version)}">Render walkthrough previews</button></div>` : ''}
+      ${room.can_verify ? `<button data-room-review-verify="${esc(room.location_id)}@${esc(room.version)}">Verify saved set (CPU)</button>` : ''}
+    </section>`).join('') || '<p>No saved 3D rooms yet.</p>'}`;
+  const paintJobs = rows => {
+    const target = $('#room-review-jobs', view); if (!target) return;
+    target.innerHTML = rows.map(job => `<article class="room-review-job"><div class="row"><strong class="grow">${esc(job.title)}</strong><span class="chip">${esc(job.status)}</span></div><p role="status">${esc(job.phase || job.error || job.status)}</p>
+      <details><summary>Render log</summary><pre>${esc(job.log.join('\n'))}</pre><a href="/api/locations3d/reviews/jobs/${encodeURIComponent(job.id)}/log" target="_blank" rel="noopener">Open full log</a></details></article>`).join('') || '<p class="muted">No room renders running.</p>';
+    $$('[data-room-review-render], [data-room-review-verify]', view).forEach(button => {
+      const [locationId, version] = (button.dataset.roomReviewRender || button.dataset.roomReviewVerify).split('@');
+      button.disabled = rows.some(job => ['running','queued'].includes(job.status) && job.params.location_id === locationId && job.params.version === version);
+    });
+  };
+  paintJobs(data.jobs);
+  $('#room-refresh', view).onclick = () => route();
+  $$('[data-room-review-render]', view).forEach(button => button.onclick = async () => {
+    const [locationId, version] = button.dataset.roomReviewRender.split('@');
+    button.disabled = true;
+    try {
+      const device = $$('[data-room-review-device]', view).find(select => select.dataset.roomReviewDevice === button.dataset.roomReviewRender)?.value || 'gpu';
+      await startJob(`/api/locations3d/reviews/${encodeURIComponent(locationId)}/${encodeURIComponent(version)}/render`, {device}); await route();
+    }
+    catch { button.disabled = false; }
+  });
+  $$('[data-room-review-verify]', view).forEach(button => button.onclick = async () => {
+    const [locationId, version] = button.dataset.roomReviewVerify.split('@');
+    button.disabled = true;
+    try { await startJob(`/api/locations3d/reviews/${encodeURIComponent(locationId)}/${encodeURIComponent(version)}/verify`); await route(); }
+    catch { button.disabled = false; }
+  });
+  // Refresh log text in place, preserving playback, open logs and the reader's scroll position.
+  App.refreshers.push(async () => {
+    const next = await GET('/api/locations3d/reviews');
+    if (App.route[0] !== 'location-renders') return;
+    const open = $$('#room-review-jobs details', view).map(item => item.open);
+    const scroll = $$('#room-review-jobs pre', view).map(item => item.scrollTop);
+    paintJobs(next.jobs);
+    $$('#room-review-jobs details', view).forEach((item,i) => { item.open = open[i] || false; });
+    $$('#room-review-jobs pre', view).forEach((item,i) => { item.scrollTop = scroll[i] || 0; });
+    const before = data.rooms.flatMap(room => room.previews.map(asset => asset.file)).join('|');
+    const after = next.rooms.flatMap(room => room.previews.map(asset => asset.file)).join('|');
+    if (before !== after && !$$('video', view).some(video => !video.paused)) await route();
+  });
+}

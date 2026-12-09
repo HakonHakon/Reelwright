@@ -59,6 +59,23 @@ def segment_box(start, end, box, padding=0.):
     return True
 
 
+def subject_in_frame(position, target, subject, lens, sensor, image, shift=(0, 0)):
+    """Vertical-fit pinhole projection, matching Blender's shifted camera intrinsics."""
+    forward = unit(sub(target, position))
+    right = unit([forward[1], -forward[0], 0])
+    up = [right[1]*forward[2] - right[2]*forward[1],
+          right[2]*forward[0] - right[0]*forward[2],
+          right[0]*forward[1] - right[1]*forward[0]]
+    delta = sub(subject, position)
+    depth = sum(x*y for x, y in zip(delta, forward))
+    if depth <= .05:
+        return False
+    fx = image['height'] * lens / sensor
+    x = image['width']/2 - shift[0]*image['height'] + fx*sum(a*b for a,b in zip(delta,right))/depth
+    y = image['height']/2 + shift[1]*image['height'] - fx*sum(a*b for a,b in zip(delta,up))/depth
+    return 0 <= x <= image['width'] and 0 <= y <= image['height']
+
+
 def timing(model, seconds, fps=None):
     if model not in ('wan', 'ltx', 'infinitetalk'):
         raise ValueError('Unknown timing model')
@@ -175,16 +192,18 @@ def solve(spec, request, frame_range, image):
                 position = add(position, mul(forward, move * ease * (1 if preset == 'push_in' else -1)))
             elif preset in ('truck_left', 'truck_right'):
                 offset = mul(right, move * ease * (1 if preset == 'truck_right' else -1))
-                position, look = add(position, offset), add(look, offset)
+                position = add(position, offset)
             elif preset.startswith('arc_'):
                 position = add(eye, rotate_z(sub(start, eye), math.radians(int(preset.split('_')[1])) * ease))
             elif preset.startswith('pedestal_'):
                 offset = [0, 0, move * ease * (1 if preset.endswith('up') else -1)]
-                position, look = add(position, offset), add(look, offset)
+                position = add(position, offset)
             elif preset == 'pan':
                 look = add(position, rotate_z(sub(look, position), math.radians(request.get('angle_deg', 10)) * ease))
             elif preset == 'handheld_lite':
                 position = add(position, noise[index])
+            if any(not subject_in_frame(position, look, p, lens, sensor, image, shift) for p in eyes):
+                failure = 'subject leaves requested frame; reduce move or choose a wider camera'
             if not request.get('allow_axis_cross') and sign * axis_side(position, a, b) <= .01:
                 failure = 'axis crossing'
             if bounds and any(not bounds['min'][i] + .15 <= position[i] <= bounds['max'][i] - .15 for i in range(3)):

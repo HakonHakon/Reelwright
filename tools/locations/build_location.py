@@ -156,6 +156,9 @@ def build(spec, base=Path('.')):
         obj['solid'] = item.get('solid', True)
         obj.pass_index = 1 if obj.name == 'struct.floor' else 10 + index
         move(obj, item['collection'])
+        if item.get('room'):
+            collection(item['room']).objects.link(obj)
+            obj['room'] = item['room']
         bevel = obj.modifiers.new('soft manufactured edges', 'BEVEL')
         bevel.width = item.get('bevel_m', 0 if item['name'].startswith('struct.rear.') else .008)
         bevel.segments = 2
@@ -169,6 +172,8 @@ def build(spec, base=Path('.')):
     bpy.context.object.name = spec['origin']
     move(bpy.context.object, 'ACTOR_MARKS')
     actor_mat = material('standin', (.6, .24, .09))
+    actor_counts = {mark['actor']: sum(other['actor'] == mark['actor'] for other in spec['marks'].values())
+                    for mark in spec['marks'].values()}
     for index, (name, mark) in enumerate(spec['marks'].items()):
         bpy.ops.object.empty_add(location=mark['position'])
         obj = bpy.context.object
@@ -176,6 +181,8 @@ def build(spec, base=Path('.')):
         for key, value in mark.items():
             if key != 'position':
                 obj[key] = value
+        prefix = f'standin.{mark["actor"]}' if actor_counts[mark['actor']] == 1 else f'standin.{name}'
+        obj['standin_prefix'] = prefix
         move(obj, 'ACTOR_MARKS')
         eye = mark['eye_height_m']
         angle = math.radians(mark.get('facing_deg', 0))
@@ -193,10 +200,10 @@ def build(spec, base=Path('.')):
             bpy.ops.mesh.primitive_uv_sphere_add(segments=16, ring_count=8,
                                               location=Vector(mark['position']) + Vector(rotated))
             obj = bpy.context.object
-            obj.name = f'standin.{mark["actor"]}.{part}'
+            obj.name = prefix + '.' + part
             obj.scale = scale
             obj.rotation_euler.z = angle
-            obj.pass_index = 100 + index
+            obj.pass_index = 10000 + index
             obj.data.materials.append(actor_mat)
             move(obj, 'STANDINS')
     collection('STANDINS').hide_render = True
@@ -208,10 +215,27 @@ def build(spec, base=Path('.')):
     overview = camera('OVERVIEW', [0, -.5, 8], [0, -.5, 0])
     overview.data.type = 'ORTHO'
     overview.data.ortho_scale = 9
-    for cam in spec.get('cameras', []):
+    for cam in [*spec.get('cameras', []), *spec.get('walkthroughs', [])]:
         frame = cam['frames'][0]
-        camera(cam['name'], frame['position'], frame['target'], frame['lens_mm'],
-               sensor_fit=cam['sensor_fit'], sensor_height=cam['sensor_height_mm'])
+        obj = camera(cam['name'], frame['position'], frame['target'], frame['lens_mm'],
+                     sensor_fit=cam['sensor_fit'], sensor_height=cam['sensor_height_mm'],
+                     sensor_width=cam.get('sensor_width_mm', 36))
+        obj.data.shift_x, obj.data.shift_y = cam.get('shift', [0, 0])
+        if len(cam['frames']) > 1:
+            for frame in cam['frames']:
+                obj.location = frame['position']
+                direction = Vector(frame['target']) - obj.location
+                if direction.length < 1e-6:
+                    raise ValueError('Camera target coincides with camera position')
+                obj.rotation_euler = direction.to_track_quat('-Z', 'Y').to_euler()
+                obj.data.lens = frame['lens_mm']
+                obj.keyframe_insert(data_path='location', frame=frame['frame'])
+                obj.keyframe_insert(data_path='rotation_euler', frame=frame['frame'])
+                obj.data.keyframe_insert(data_path='lens', frame=frame['frame'])
+        if cam.get('fps'):
+            bpy.context.scene.render.fps = cam['fps']
+    bpy.context.scene.frame_set(1)
+    bpy.context.view_layer.update()
     if spec.get('source_image') and (base / spec['source_image']).is_file():
         image = bpy.data.images.load(str((base / spec['source_image']).resolve()))
         obj = bpy.data.objects.new('reference.source', None)
@@ -235,6 +259,8 @@ def build(spec, base=Path('.')):
         obj['day_color'], obj['night_color'] = light.get('day_color', (1., 1., 1.)), light.get('night_color', (1., .55, .25))
         obj.data.color = obj['day_color']
         move(obj, 'SET_LIGHTS')
+        if light.get('room'):
+            obj['room'] = light['room']
     configure(bpy.context.scene)
 
 
@@ -283,6 +309,8 @@ def execute(spec, path, dest, args):
         frozen['source_image'] = freeze(frozen['source_image'])
     snapshot = dest.parent / 'build_spec.json'
     snapshot.write_text(json.dumps(frozen, indent=2) + '\n')
+    if frozen.get('house_plan'):
+        (dest.parent / 'plan.json').write_text(json.dumps(frozen['house_plan'], indent=2) + '\n')
     build(frozen, dest.parent)
     scene = bpy.context.scene
     scene['location_id'], scene['location_version'] = spec['id'], args.version

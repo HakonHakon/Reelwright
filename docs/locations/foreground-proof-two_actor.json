@@ -1,0 +1,144 @@
+{
+  "passed": true,
+  "kind": "actual_cpu_blender_foreground_proof",
+  "job_id": "92d743cffb",
+  "mode": "two_actor",
+  "frames": [
+    {
+      "frame": 1,
+      "front_prop_restored_pixels": 1706,
+      "front_prop_restored_exactly": true,
+      "rear_prop_overlap_pixels": 1008,
+      "rear_prop_stays_behind_actor": true,
+      "composite": {
+        "outside_mask_equal": true,
+        "allowed_fraction": 0.48873465401785715,
+        "bit_depth": 16,
+        "contact_shadow_fraction": 0.0
+      },
+      "passed": true
+    },
+    {
+      "frame": 2,
+      "front_prop_restored_pixels": 1706,
+      "front_prop_restored_exactly": true,
+      "rear_prop_overlap_pixels": 1008,
+      "rear_prop_stays_behind_actor": true,
+      "composite": {
+        "outside_mask_equal": true,
+        "allowed_fraction": 0.48873465401785715,
+        "bit_depth": 16,
+        "contact_shadow_fraction": 0.0
+      },
+      "passed": true
+    },
+    {
+      "frame": 3,
+      "front_prop_restored_pixels": 1706,
+      "front_prop_restored_exactly": true,
+      "rear_prop_overlap_pixels": 1008,
+      "rear_prop_stays_behind_actor": true,
+      "composite": {
+        "outside_mask_equal": true,
+        "allowed_fraction": 0.48873465401785715,
+        "bit_depth": 16,
+        "contact_shadow_fraction": 0.0
+      },
+      "passed": true
+    },
+    {
+      "frame": 4,
+      "front_prop_restored_pixels": 1706,
+      "front_prop_restored_exactly": true,
+      "rear_prop_overlap_pixels": 1008,
+      "rear_prop_stays_behind_actor": true,
+      "composite": {
+        "outside_mask_equal": true,
+        "allowed_fraction": 0.48873465401785715,
+        "bit_depth": 16,
+        "contact_shadow_fraction": 0.0
+      },
+      "passed": true
+    },
+    {
+      "frame": 5,
+      "front_prop_restored_pixels": 1706,
+      "front_prop_restored_exactly": true,
+      "rear_prop_overlap_pixels": 1008,
+      "rear_prop_stays_behind_actor": true,
+      "composite": {
+        "outside_mask_equal": true,
+        "allowed_fraction": 0.48873465401785715,
+        "bit_depth": 16,
+        "contact_shadow_fraction": 0.0
+      },
+      "passed": true
+    }
+  ],
+  "native_frame_count": 5,
+  "manifest": {
+    "passed": true,
+    "errors": [],
+    "sequences": {
+      "rgb_clean": {
+        "frames": 5,
+        "minimum_nonzero_fraction": 1.0,
+        "minimum_range": null
+      },
+      "blocking": {
+        "frames": 5,
+        "minimum_nonzero_fraction": 0.9771089099702381,
+        "minimum_range": null
+      },
+      "depth_raw": {
+        "frames": 5,
+        "minimum_nonzero_fraction": null,
+        "minimum_range": null
+      },
+      "depth_model": {
+        "frames": 5,
+        "minimum_nonzero_fraction": 1.0,
+        "minimum_range": 14731
+      },
+      "normals": {
+        "frames": 5,
+        "minimum_nonzero_fraction": 1.0,
+        "minimum_range": null
+      },
+      "mattes/floor": {
+        "frames": 5,
+        "minimum_nonzero_fraction": 0.3570033482142857,
+        "minimum_range": null
+      },
+      "mattes/actor.actor": {
+        "frames": 5,
+        "minimum_nonzero_fraction": 0.21170479910714285,
+        "minimum_range": null
+      },
+      "mattes/actor.foreground": {
+        "frames": 5,
+        "minimum_nonzero_fraction": 0.22882952008928573,
+        "minimum_range": null
+      },
+      "blocking_unoccluded": {
+        "frames": 5,
+        "minimum_nonzero_fraction": 0.9769345238095238,
+        "minimum_range": null
+      },
+      "actor_depth_raw": {
+        "frames": 5,
+        "minimum_nonzero_fraction": null,
+        "minimum_range": null
+      },
+      "mattes/foreground_geometry": {
+        "frames": 5,
+        "minimum_nonzero_fraction": 0.29849679129464285,
+        "minimum_range": null
+      }
+    },
+    "depth_calibrated": false
+  },
+  "image": "locations/_reviews/occlusion_probe/v001/92d743cffb/foreground_composite.png",
+  "source_manifest_sha256": "abaa1b7e9030cb2bf6511bd12f23fb6ee5d17db870005478a8c1ecd5ebdf2359",
+  "scope": "Real production native renderer and depth-ordered blocking proxies; no model, anatomy or likeness claim."
+}

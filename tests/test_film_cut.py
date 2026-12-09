@@ -178,3 +178,17 @@ def test_soundtrack_offsets_map_word_ranges_and_preserve_export(cut_project, mon
     assert sample(preview, .5) == sample(original, .5)
     assert sample(preview, .875) != sample(original, .875)
     assert sample(preview, 1.2) == sample(original, 1.2)
+
+
+def test_detailed_3d_export_preserves_project_canvas(cut_project):
+    from studio import media
+    sid,eid,_,_=cut_project
+    store.save_style(sid,{'aspect':'9:16','film_3d_resolution':'detail'})
+    def configure(ep):
+        ep['film']['scenes'][0]['set3d']={'location_id':'fixture','version':'v001'}
+        ep['film']['music']={}
+        ep['film']['scenes'][0]['beats'][0]['dialogue']=[]
+    store.update_episode(sid,eid,configure)
+    result=film_cut.render(Job(),sid,eid)
+    probe=media.probe(settings.load()['ffprobe'],store.abs_media(result['file']))
+    assert (probe['width'],probe['height'])==(576,1024)

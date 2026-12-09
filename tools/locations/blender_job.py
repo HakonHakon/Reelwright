@@ -48,8 +48,9 @@ def prepare_gpu(base='http://127.0.0.1:8188', timeout=1800):
                 print('ComfyUI idle; verified GPU headroom before Blender', flush=True)
                 return
             time.sleep(.5)
-        raise RuntimeError('Cached GPU memory did not release sufficient headroom; Blender not started')
-    raise RuntimeError('Timed out waiting for the existing ComfyUI jobs; no job was interrupted or duplicated')
+        print('GPU headroom is still occupied outside ComfyUI; waiting without interrupting other work', flush=True)
+        time.sleep(min(15, max(0, timeout - (time.monotonic() - start))))
+    raise RuntimeError('Timed out waiting for ComfyUI idle and GPU headroom; no job was interrupted or duplicated')
 
 
 def run_blender(arguments):

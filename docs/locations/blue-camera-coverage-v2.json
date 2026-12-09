@@ -1,0 +1,1337 @@
+{
+  "location": "blue_training_room",
+  "version": "v002",
+  "source_blend_sha256": "689047457c850d2599967e59993a6f0a867b5afac8e808349771cda272f142c5",
+  "source_unchanged": true,
+  "passed": true,
+  "combinations": 66,
+  "native_frames_evaluated": 3234,
+  "method": "Actual Blender projections and evaluated-mesh BVH raycasts for each native pose; no rendering or inference",
+  "not_covered": [
+    "foreground actor/prop layering",
+    "generated actor likeness and performance",
+    "path margins between native frames"
+  ],
+  "results": [
+    {
+      "camera": "cam.training.MASTER",
+      "move": "locked",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.14143984019756317,
+          0.6543638110160828,
+          2.4805996417999268
+        ],
+        "max": [
+          0.8560690879821777,
+          0.6790555119514465,
+          2.4979541301727295
+        ]
+      }
+    },
+    {
+      "camera": "cam.training.MASTER",
+      "move": "push_in",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.08253800123929977,
+          0.6543638110160828,
+          2.1305992603302
+        ],
+        "max": [
+          0.9140890836715698,
+          0.708469569683075,
+          2.4979541301727295
+        ]
+      }
+    },
+    {
+      "camera": "cam.training.MASTER",
+      "move": "pull_out",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.14143984019756317,
+          0.6353932023048401,
+          2.4805996417999268
+        ],
+        "max": [
+          0.8560690879821777,
+          0.6790555119514465,
+          2.8479537963867188
+        ]
+      }
+    },
+    {
+      "camera": "cam.training.MASTER",
+      "move": "truck_left",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.13531792163848877,
+          0.653353214263916,
+          2.416520118713379
+        ],
+        "max": [
+          0.8560690879821777,
+          0.6790849566459656,
+          2.6108977794647217
+        ]
+      }
+    },
+    {
+      "camera": "cam.training.MASTER",
+      "move": "truck_right",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.14143984019756317,
+          0.6524965167045593,
+          2.4337213039398193
+        ],
+        "max": [
+          0.8621045351028442,
+          0.6790555119514465,
+          2.5936975479125977
+        ]
+      }
+    },
+    {
+      "camera": "cam.training.MASTER",
+      "move": "arc_15",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.14143984019756317,
+          0.6534737944602966,
+          2.329411745071411
+        ],
+        "max": [
+          0.8688213229179382,
+          0.6790555119514465,
+          2.649142026901245
+        ]
+      }
+    },
+    {
+      "camera": "cam.training.MASTER",
+      "move": "arc_30",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.14143984019756317,
+          0.6525200009346008,
+          2.1723551750183105
+        ],
+        "max": [
+          0.8688213229179382,
+          0.6790555119514465,
+          2.8061985969543457
+        ]
+      }
+    },
+    {
+      "camera": "cam.training.MASTER",
+      "move": "pedestal_up",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.14143648743629456,
+          0.6468295454978943,
+          2.480576515197754
+        ],
+        "max": [
+          0.8560690879821777,
+          0.6790555119514465,
+          2.531593084335327
+        ]
+      }
+    },
+    {
+      "camera": "cam.training.MASTER",
+      "move": "pedestal_down",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.14143984019756317,
+          0.6543638110160828,
+          2.4805996417999268
+        ],
+        "max": [
+          0.8561748266220093,
+          0.6809919476509094,
+          2.514599561691284
+        ]
+      }
+    },
+    {
+      "camera": "cam.training.MASTER",
+      "move": "pan",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.16956959664821625,
+          0.6556347608566284,
+          2.0620179176330566
+        ],
+        "max": [
+          0.9884473085403442,
+          0.6815703511238098,
+          2.916536331176758
+        ]
+      }
+    },
+    {
+      "camera": "cam.training.MASTER",
+      "move": "handheld_lite",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.14023342728614807,
+          0.6539642810821533,
+          2.472278118133545
+        ],
+        "max": [
+          0.8569366335868835,
+          0.6795089244842529,
+          2.503784656524658
+        ]
+      }
+    },
+    {
+      "camera": "cam.training.hakon.MCU",
+      "move": "locked",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.5000000596046448,
+          0.6666660904884338,
+          1.043209195137024
+        ],
+        "max": [
+          0.5000000596046448,
+          0.6666660904884338,
+          1.043209195137024
+        ]
+      }
+    },
+    {
+      "camera": "cam.training.hakon.MCU",
+      "move": "push_in",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.4999999403953552,
+          0.6666660904884338,
+          0.6932092905044556
+        ],
+        "max": [
+          0.5000003576278687,
+          0.7508155107498169,
+          1.043209195137024
+        ]
+      }
+    },
+    {
+      "camera": "cam.training.hakon.MCU",
+      "move": "pull_out",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.4999999701976776,
+          0.6247969269752502,
+          1.043209195137024
+        ],
+        "max": [
+          0.5000002980232239,
+          0.6666660904884338,
+          1.3932092189788818
+        ]
+      }
+    },
+    {
+      "camera": "cam.training.hakon.MCU",
+      "move": "truck_left",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.4999997615814209,
+          0.6581138968467712,
+          1.043209195137024
+        ],
+        "max": [
+          0.5000002980232239,
+          0.6666666269302368,
+          1.1003485918045044
+        ]
+      }
+    },
+    {
+      "camera": "cam.training.hakon.MCU",
+      "move": "truck_right",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.49999967217445374,
+          0.6581135988235474,
+          1.043209195137024
+        ],
+        "max": [
+          0.5000004172325134,
+          0.666666567325592,
+          1.100348711013794
+        ]
+      }
+    },
+    {
+      "camera": "cam.training.hakon.MCU",
+      "move": "arc_15",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.4999997615814209,
+          0.6666659712791443,
+          1.0432090759277344
+        ],
+        "max": [
+          0.5000006556510925,
+          0.6666670441627502,
+          1.043209433555603
+        ]
+      }
+    },
+    {
+      "camera": "cam.training.hakon.MCU",
+      "move": "arc_30",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.4999997317790985,
+          0.6666660904884338,
+          1.0432090759277344
+        ],
+        "max": [
+          0.5000004768371582,
+          0.6666669845581055,
+          1.043209433555603
+        ]
+      }
+    },
+    {
+      "camera": "cam.training.hakon.MCU",
+      "move": "pedestal_up",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.4999997019767761,
+          0.6450273394584656,
+          1.043209195137024
+        ],
+        "max": [
+          0.5000004172325134,
+          0.6666660904884338,
+          1.1013644933700562
+        ]
+      }
+    },
+    {
+      "camera": "cam.training.hakon.MCU",
+      "move": "pedestal_down",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.49999988079071045,
+          0.655325174331665,
+          1.043208122253418
+        ],
+        "max": [
+          0.5000002384185791,
+          0.66721111536026,
+          1.100572109222412
+        ]
+      }
+    },
+    {
+      "camera": "cam.training.hakon.MCU",
+      "move": "pan",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.5000000596046448,
+          0.6666660904884338,
+          1.0273605585098267
+        ],
+        "max": [
+          0.9601200819015503,
+          0.666667103767395,
+          1.0432093143463135
+        ]
+      }
+    },
+    {
+      "camera": "cam.training.hakon.MCU",
+      "move": "handheld_lite",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.4999997615814209,
+          0.6656768918037415,
+          1.0360994338989258
+        ],
+        "max": [
+          0.5000002980232239,
+          0.6677285432815552,
+          1.049490213394165
+        ]
+      }
+    },
+    {
+      "camera": "cam.training.hakon.OTS",
+      "move": "locked",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.5000000596046448,
+          0.6666668057441711,
+          1.6662369966506958
+        ],
+        "max": [
+          0.5000000596046448,
+          0.6666668057441711,
+          1.6662369966506958
+        ]
+      }
+    },
+    {
+      "camera": "cam.training.hakon.OTS",
+      "move": "push_in",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.4999997615814209,
+          0.6666668057441711,
+          1.3162370920181274
+        ],
+        "max": [
+          0.5000007152557373,
+          0.7109846472740173,
+          1.6662369966506958
+        ]
+      }
+    },
+    {
+      "camera": "cam.training.hakon.OTS",
+      "move": "pull_out",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.4999997615814209,
+          0.6377349495887756,
+          1.6662369966506958
+        ],
+        "max": [
+          0.5000004768371582,
+          0.6666668057441711,
+          2.0162370204925537
+        ]
+      }
+    },
+    {
+      "camera": "cam.training.hakon.OTS",
+      "move": "truck_left",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.49999967217445374,
+          0.6631512641906738,
+          1.6662369966506958
+        ],
+        "max": [
+          0.5000007748603821,
+          0.6666668057441711,
+          1.7025940418243408
+        ]
+      }
+    },
+    {
+      "camera": "cam.training.hakon.OTS",
+      "move": "truck_right",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.49999967217445374,
+          0.6631519794464111,
+          1.6662368774414062
+        ],
+        "max": [
+          0.5000006556510925,
+          0.6666668057441711,
+          1.7025940418243408
+        ]
+      }
+    },
+    {
+      "camera": "cam.training.hakon.OTS",
+      "move": "arc_15",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.49999943375587463,
+          0.6666661500930786,
+          1.6662366390228271
+        ],
+        "max": [
+          0.5000003576278687,
+          0.6666668653488159,
+          1.6662373542785645
+        ]
+      }
+    },
+    {
+      "camera": "cam.training.hakon.OTS",
+      "move": "arc_30",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.4999994933605194,
+          0.6666662096977234,
+          1.6662367582321167
+        ],
+        "max": [
+          0.5000005960464478,
+          0.6666669845581055,
+          1.666237235069275
+        ]
+      }
+    },
+    {
+      "camera": "cam.training.hakon.OTS",
+      "move": "pedestal_up",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.4999997019767761,
+          0.656141996383667,
+          1.6662369966506958
+        ],
+        "max": [
+          0.5000007748603821,
+          0.6666668057441711,
+          1.7034797668457031
+        ]
+      }
+    },
+    {
+      "camera": "cam.training.hakon.OTS",
+      "move": "pedestal_down",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.4999997913837433,
+          0.6634461879730225,
+          1.6662355661392212
+        ],
+        "max": [
+          0.5000008344650269,
+          0.6672113537788391,
+          1.7025558948516846
+        ]
+      }
+    },
+    {
+      "camera": "cam.training.hakon.OTS",
+      "move": "pan",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.5000000596046448,
+          0.6666662096977234,
+          1.640923023223877
+        ],
+        "max": [
+          0.9601197838783264,
+          0.6666669249534607,
+          1.6662369966506958
+        ]
+      }
+    },
+    {
+      "camera": "cam.training.hakon.OTS",
+      "move": "handheld_lite",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.4999992847442627,
+          0.6660964488983154,
+          1.659946084022522
+        ],
+        "max": [
+          0.5000007748603821,
+          0.6672489643096924,
+          1.6724400520324707
+        ]
+      }
+    },
+    {
+      "camera": "cam.training.maryam.MCU",
+      "move": "locked",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.5,
+          0.6666662693023682,
+          1.043209433555603
+        ],
+        "max": [
+          0.5,
+          0.6666662693023682,
+          1.043209433555603
+        ]
+      }
+    },
+    {
+      "camera": "cam.training.maryam.MCU",
+      "move": "push_in",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.49999961256980896,
+          0.6666662693023682,
+          0.6932092905044556
+        ],
+        "max": [
+          0.5000002384185791,
+          0.7508163452148438,
+          1.043209433555603
+        ]
+      }
+    },
+    {
+      "camera": "cam.training.maryam.MCU",
+      "move": "pull_out",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.4999997913837433,
+          0.6247970461845398,
+          1.043209433555603
+        ],
+        "max": [
+          0.5000001788139343,
+          0.6666662693023682,
+          1.3932095766067505
+        ]
+      }
+    },
+    {
+      "camera": "cam.training.maryam.MCU",
+      "move": "truck_left",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.4999997615814209,
+          0.6581138372421265,
+          1.0432093143463135
+        ],
+        "max": [
+          0.5000002980232239,
+          0.6666668057441711,
+          1.1003485918045044
+        ]
+      }
+    },
+    {
+      "camera": "cam.training.maryam.MCU",
+      "move": "truck_right",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.4999995529651642,
+          0.6581135392189026,
+          1.043209433555603
+        ],
+        "max": [
+          0.5000002980232239,
+          0.6666665077209473,
+          1.100348711013794
+        ]
+      }
+    },
+    {
+      "camera": "cam.training.maryam.MCU",
+      "move": "arc_15",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.4999997019767761,
+          0.6666659116744995,
+          1.0432090759277344
+        ],
+        "max": [
+          0.5000004172325134,
+          0.6666669249534607,
+          1.043209433555603
+        ]
+      }
+    },
+    {
+      "camera": "cam.training.maryam.MCU",
+      "move": "arc_30",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.4999995827674866,
+          0.6666660904884338,
+          1.0432090759277344
+        ],
+        "max": [
+          0.5000004768371582,
+          0.6666669845581055,
+          1.043209433555603
+        ]
+      }
+    },
+    {
+      "camera": "cam.training.maryam.MCU",
+      "move": "pedestal_up",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.4999997019767761,
+          0.6450276374816895,
+          1.043209433555603
+        ],
+        "max": [
+          0.5000002980232239,
+          0.6666662693023682,
+          1.1013643741607666
+        ]
+      }
+    },
+    {
+      "camera": "cam.training.maryam.MCU",
+      "move": "pedestal_down",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.49999988079071045,
+          0.6553252935409546,
+          1.043208360671997
+        ],
+        "max": [
+          0.5000002980232239,
+          0.6672106385231018,
+          1.1005722284317017
+        ]
+      }
+    },
+    {
+      "camera": "cam.training.maryam.MCU",
+      "move": "pan",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.5,
+          0.6666661500930786,
+          1.0273605585098267
+        ],
+        "max": [
+          0.960119903087616,
+          0.6666668653488159,
+          1.043209433555603
+        ]
+      }
+    },
+    {
+      "camera": "cam.training.maryam.MCU",
+      "move": "handheld_lite",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.4999997019767761,
+          0.6656769514083862,
+          1.0360996723175049
+        ],
+        "max": [
+          0.5000003576278687,
+          0.6677285432815552,
+          1.0494903326034546
+        ]
+      }
+    },
+    {
+      "camera": "cam.training.maryam.OTS",
+      "move": "locked",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.5000000596046448,
+          0.6666668057441711,
+          1.6662369966506958
+        ],
+        "max": [
+          0.5000000596046448,
+          0.6666668057441711,
+          1.6662369966506958
+        ]
+      }
+    },
+    {
+      "camera": "cam.training.maryam.OTS",
+      "move": "push_in",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.499999463558197,
+          0.6666668057441711,
+          1.316236972808838
+        ],
+        "max": [
+          0.5000001788139343,
+          0.7109849452972412,
+          1.6662369966506958
+        ]
+      }
+    },
+    {
+      "camera": "cam.training.maryam.OTS",
+      "move": "pull_out",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.499999463558197,
+          0.637734591960907,
+          1.6662369966506958
+        ],
+        "max": [
+          0.5000002980232239,
+          0.6666668057441711,
+          2.0162370204925537
+        ]
+      }
+    },
+    {
+      "camera": "cam.training.maryam.OTS",
+      "move": "truck_left",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.49999937415122986,
+          0.6631516218185425,
+          1.6662369966506958
+        ],
+        "max": [
+          0.500000536441803,
+          0.6666668057441711,
+          1.7025940418243408
+        ]
+      }
+    },
+    {
+      "camera": "cam.training.maryam.OTS",
+      "move": "truck_right",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.49999940395355225,
+          0.6631516218185425,
+          1.6662369966506958
+        ],
+        "max": [
+          0.5000004172325134,
+          0.6666668057441711,
+          1.7025941610336304
+        ]
+      }
+    },
+    {
+      "camera": "cam.training.maryam.OTS",
+      "move": "arc_15",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.49999937415122986,
+          0.6666662693023682,
+          1.6662368774414062
+        ],
+        "max": [
+          0.5000001788139343,
+          0.6666669249534607,
+          1.6662373542785645
+        ]
+      }
+    },
+    {
+      "camera": "cam.training.maryam.OTS",
+      "move": "arc_30",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.4999992847442627,
+          0.6666662096977234,
+          1.6662367582321167
+        ],
+        "max": [
+          0.5000003576278687,
+          0.6666668057441711,
+          1.666237235069275
+        ]
+      }
+    },
+    {
+      "camera": "cam.training.maryam.OTS",
+      "move": "pedestal_up",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.4999992251396179,
+          0.6561420559883118,
+          1.6662369966506958
+        ],
+        "max": [
+          0.5000002384185791,
+          0.6666668057441711,
+          1.703479528427124
+        ]
+      }
+    },
+    {
+      "camera": "cam.training.maryam.OTS",
+      "move": "pedestal_down",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.4999992251396179,
+          0.663446307182312,
+          1.6662354469299316
+        ],
+        "max": [
+          0.5000002980232239,
+          0.6672112941741943,
+          1.702555775642395
+        ]
+      }
+    },
+    {
+      "camera": "cam.training.maryam.OTS",
+      "move": "pan",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.5000000596046448,
+          0.6666661500930786,
+          1.6409231424331665
+        ],
+        "max": [
+          0.9601196646690369,
+          0.6666668653488159,
+          1.6662369966506958
+        ]
+      }
+    },
+    {
+      "camera": "cam.training.maryam.OTS",
+      "move": "handheld_lite",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.49999919533729553,
+          0.6659024357795715,
+          1.6604564189910889
+        ],
+        "max": [
+          0.500000536441803,
+          0.6672530770301819,
+          1.6736502647399902
+        ]
+      }
+    },
+    {
+      "camera": "cam.training.INSERT",
+      "move": "locked",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.5000004172325134,
+          0.5000000596046448,
+          0.7561323046684265
+        ],
+        "max": [
+          0.5000004172325134,
+          0.5000000596046448,
+          0.7561323046684265
+        ]
+      }
+    },
+    {
+      "camera": "cam.training.INSERT",
+      "move": "push_in",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.4999990165233612,
+          0.4999995231628418,
+          0.40613237023353577
+        ],
+        "max": [
+          0.5000020265579224,
+          0.5000002980232239,
+          0.7561323046684265
+        ]
+      }
+    },
+    {
+      "camera": "cam.training.INSERT",
+      "move": "pull_out",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.49999892711639404,
+          0.4999995827674866,
+          0.7561323046684265
+        ],
+        "max": [
+          0.5000011920928955,
+          0.5000002384185791,
+          1.1061323881149292
+        ]
+      }
+    },
+    {
+      "camera": "cam.training.INSERT",
+      "move": "truck_left",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.4999988377094269,
+          0.4999994933605194,
+          0.7561323046684265
+        ],
+        "max": [
+          0.5000010132789612,
+          0.5000002980232239,
+          0.8332082629203796
+        ]
+      }
+    },
+    {
+      "camera": "cam.training.INSERT",
+      "move": "truck_right",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.499999076128006,
+          0.499999463558197,
+          0.7561323046684265
+        ],
+        "max": [
+          0.5000008940696716,
+          0.5000002980232239,
+          0.8332083821296692
+        ]
+      }
+    },
+    {
+      "camera": "cam.training.INSERT",
+      "move": "arc_15",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.4999992251396179,
+          0.499999463558197,
+          0.756132185459137
+        ],
+        "max": [
+          0.5000010132789612,
+          0.5000002384185791,
+          0.7561324834823608
+        ]
+      }
+    },
+    {
+      "camera": "cam.training.INSERT",
+      "move": "arc_30",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.49999916553497314,
+          0.4999994933605194,
+          0.7561320662498474
+        ],
+        "max": [
+          0.5000013113021851,
+          0.5000004172325134,
+          0.7561324834823608
+        ]
+      }
+    },
+    {
+      "camera": "cam.training.INSERT",
+      "move": "pedestal_up",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.4999995827674866,
+          0.49999964237213135,
+          0.7561323046684265
+        ],
+        "max": [
+          0.5000004768371582,
+          0.5000002980232239,
+          0.9870339035987854
+        ]
+      }
+    },
+    {
+      "camera": "cam.training.INSERT",
+      "move": "pedestal_down",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.49999862909317017,
+          0.499999463558197,
+          0.6436117887496948
+        ],
+        "max": [
+          0.5000013709068298,
+          0.5000004768371582,
+          0.7561323046684265
+        ]
+      }
+    },
+    {
+      "camera": "cam.training.INSERT",
+      "move": "pan",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.5000004172325134,
+          0.4899439811706543,
+          0.7478596568107605
+        ],
+        "max": [
+          0.8862730264663696,
+          0.5000000596046448,
+          0.7561323046684265
+        ]
+      }
+    },
+    {
+      "camera": "cam.training.INSERT",
+      "move": "handheld_lite",
+      "frames": 49,
+      "accepted": true,
+      "passed": true,
+      "failures": [],
+      "subject_projection_bounds": {
+        "min": [
+          0.49999913573265076,
+          0.4999994933605194,
+          0.7500418424606323
+        ],
+        "max": [
+          0.5000008940696716,
+          0.5000002384185791,
+          0.7625818252563477
+        ]
+      }
+    }
+  ]
+}

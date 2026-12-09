@@ -1,5 +1,106 @@
 # Reelwright progress notes
 
+## Multi-room Film native passes/UI verified; real dialogue cut queued (2026-12-09)
+
+- Actual two-scene app Film job7669107fe9 passed all49native frames per scene. Study floor coverage now43.15% with real contact-shadow data; reading42.55%. Correct marks/axes/cameras/lights and frozen house verified. Desktop/phone live Film UI checks passed.
+- New isolated dialogue-cut project reuses the reviewed real take, with Director-added title and cut handoff. Original project/media untouched. Fixed detailed3D export canvas preservation;2real FFmpeg export tests passed.
+- Normal app export43821a45d6 running; scheduled follow-up will check delivered playback/audio/SRT/EDL, explicit final edit timing and source hashes. No new generation or chat waiting. Full plan still under acceptance audit.
+
+## House approved and registered; actual multi-room Film render queued (2026-12-09)
+
+- Resumed goal after pause. Reverse view reviewed; source-bound final checks passed. Housev003 approved/frozen via appjobbd13f08f0f,23-file tree verifies, and Film/Director location choices now include it.
+- Created isolated3Dmulti-room Film verification project through real Director adapters: reading/day and study/study-only-night scenes with their own marks/cameras. Existing projects unchanged.
+- Fixed actual study floor-mask omission in transient render semantics and added project CPU background-render selection. Tests116passed,1optional slow skipped. Actual Film job7669107fe9 is now rendering both49native16fps/432×768 plate sets onCPU through normal app queue; no image/video-model generation. Scheduled follow-up will inspect exact job, floor/contact masks, published scenes and UI before further integration work.
+
+## Strong house verification passed; final readiness/reverse-view job queued (2026-12-09)
+
+- Actual source/copy/rebuild schema3 fingerprints match. Both rooms' native passes validate with collision-free actor indices10000..10003 and correct selected proxies/axes; actual blocking previews viewed. Full camera audit checked132combinations. No generated-performance claim.
+- Appjob7c960735f0 now checks actual inherited reference projection, complete chair editability and CPU reverse view. It leaves v003 unapproved until that new image is actually reviewed. Scheduled follow-up will inspect exact output, then freeze/register only if all source-bound gates pass. Full Film/Director/cut audit remains.
+
+## Portable topology-order false positive corrected (2026-12-09)
+
+- Fresh verificationbf2e5b5f0a failed because Blender reordered sphere faces/cyclic starts; detailed actual dumps found no other differences and0oriented-topology mismatches after canonicalization. Failed evidence retained; saved set untouched.
+- Schema3 canonicalizes face order/start while retaining winding, materials, smoothing and connectivity. Tests114passed,1optional slow skipped. Fresh app verificationfa511996c0 queued for source/copy/rebuild plus actual camera/native-mask checks; scheduled follow-up will inspect it without chat waiting. No approval/full-completion claim.
+
+## V003 mixed lighting reviewed; fresh native/portable proof queued inside app (2026-12-09)
+
+- Completed v003 CPU review:180frames, four correct proxy-head positions, independent three-room light-energy checks, source unchanged. Actual mixed-light stills reviewed: reading stays day while study goes night. Index-collision proof remains separate.
+- Added/deployed Verify saved set (CPU) in the review page; actual phone UI queued bf2e5b5f0a. It runs stronger source/copy/rebuild fingerprints, all-camera geometry checks and corrected reading/study native mask passes. Tests111passed,1optional slow skipped. Next scheduled wake will inspect exact job and real outputs, without chat waiting.
+
+## Portable verifier now covers masking and materials (2026-12-09)
+
+- Added schema2 fingerprints for object/pass indices, mark/room/light bindings, camera intrinsics, topology/modifiers, material graph inputs and color management. This prepares a stronger fresh reproduction check; no new passing result is claimed.
+- Fresh Blender schema2 scan passed on v003 (179objects,4packedimages, none unpacked); full source/copy/rebuild comparison remains pending. Historical reports/approved artifacts retained. Existing v003 render not polled or restarted; scheduled follow-up must perform fresh schema2 reproduction and actual proxy/index verification after its visual output completes.
+
+## Reviewed housev002; app-queued multi-room v003 build/review (2026-12-09)
+
+- Housev002 actual180frame CPU review passed both doorway transitions, source immutability and visual corrections; retained as draft. New v003 adds four room marks,12cameras and independently selectable room-light states. Room rig restore/private-window behavior implemented; study table/bookcase fit corrected with solver-safe insert optics.
+- Tests109passed,1optional slow skipped before deployment; v003 normal appjob29172a84b3 is now building/rendering onCPU with logs/results app-visible. Scheduled monitor will inspect it without chat waiting.
+- Found legacy actor/furniture object-index collisions during static inspection; fixed future generator range and runtime in-memory remapping, with22focused checks passing after the change. Fresh actual native-mask verification remains mandatory; do not infer it from current pending v003 preview. All prior/approved sources retained unchanged.
+
+## Room-specific blocking and assigned-axis source fix (2026-12-09)
+
+- Added unique per-mark proxy names for repeated actors, selected-proxy activation shared by native/depth-guide/shadow tools, and scene axes based on assigned marks in stable saved order. Legacy approved sets preserved.
+- Tests104passed,1optional slow skipped. Real multi-mark Blender generation and live deployment remain pending; no source being rendered or approved artifact was changed. House CPU job stays with scheduled monitor. Next house draft must add room kits/marks and per-room light selection before full multi-room acceptance.
+
+## Full-scope acceptance audit and remaining multi-room gaps (2026-12-09)
+
+- Added `locations/ACCEPTANCE-AUDIT.md` with inspected evidence, scoped acceptance and concrete remaining work. Fresh approved-room/look tree verification still passes.
+- Identified missing useful multi-room actor marks/camera kits, per-mark blocking lookup/assigned-axis handling and selectable per-room light rigs. Three connected meshes alone do not complete app multi-room support.
+- Left scheduled house CPU render alone. Next visual review and remaining implementation must preserve its source and all approved versions, using a new draft for changes. Full plan incomplete.
+
+## Extended foreground proofs passed; CPU house preview queued inside app (2026-12-09)
+
+- Moving49native frames and two-proxy5frames pass foreground/rear ordering and exact protected backgrounds; actual sample composites reviewed. Reports `locations/foreground-proof-moving.json` and `foreground-proof-two_actor.json`. These remain blocking-proxy proofs, not likeness/model claims.
+- Added/deployed explicit CPU/GPU review choice. Tests99passed,1optional slow skipped. Actual phone browser selected CPU and submitted housev002 through the app as job71d94220da, initial status running; logs/results visible in 3D room renders and Activity. Old GPU-timeout worker retained, no live duplication.
+- Next20-minute scheduled check will inspect71d94220da actual180frame walkthrough/day-night/door-crossing evidence, then continue house approval and remaining full-plan audit. No chat waiting/repeated polling.
+
+## Scheduled observation: proofs live, house wait timed out (2026-12-09)
+
+- Checked once: moving proof cbfea9aef8 actually rendering frame17; two-actor92d743cffb queued. Left both intact for next scheduled check.
+- House GPU-headroom worker is terminal with its30-minute wait timeout; retained diagnostics, no identical restart. After current queue finishes, next action is an explicit CPU house-preview option through app queue with truthful hardware evidence. Full plan remains incomplete.
+
+## Static foreground proof passed; extended app checks queued (2026-12-09)
+
+- Actual CPU app proof0910558f10 passed:1706foreground overlap pixels restored exactly,1008rear overlap pixels retain actor, exact protected background. Actual composite visually reviewed; all five native passes validate. Proxy-only scope remains explicit.
+- Added moving49-frame and two-depth-actor proof modes with per-frame composite checks. Tests98passed,1optional slow skipped; mode wiring deployed and jobs queued through app: [{'mode': 'moving', 'id': 'cbfea9aef8', 'status': 'running'}, {'mode': 'two_actor', 'id': '92d743cffb', 'status': 'queued'}]. Scheduled checks will inspect them; no chat waiting. House worker remains untouched, waiting for GPU space. Full plan unfinished.
+
+## Saved foreground mask correction (2026-12-09)
+
+- Real proof a727e0e1c5 failed foreground restoration:1818pixels computed but empty PNG saved. Fixed Blender image colour-space/pixel assignment order and added metric-depth versus saved-mask validation; it detects all five failed frames. Retained failed outputs.
+- App CPU proof `0910558f10` queued with the changed diagnosis. Scheduled follow-up will inspect it; no repeated waiting/polling. House worker unchanged; full plan incomplete.
+
+## Foreground proof manifest correction (2026-12-09)
+
+- App proof ff3f9e376a rendered five frames but failed validation because its live log was included in the immutable manifest. Excluded `.log` files; retained failed evidence.
+- Queued a new CPU proof through the app as `a727e0e1c5`. Existing house worker still waits safely for GPU space. Results will be checked on schedule; no repeated chat polling or foreground pass claim.
+
+## Scheduled foreground proof handoff (2026-12-09)
+
+- Added automatic room-versus-blocking depth foreground masks and wired them into native keyframe/video paste-back. Tests98pass,1optional slow skipped; real proof is pending.
+- Submitted CPU blocking-proxy proof through the live app queue as `ff3f9e376a`; results/logs are app-visible. Existing house worker left untouched.
+- At the user's request, the existing20-minute follow-up now checks these exact jobs and promptly yields while they run/wait. No repeated chat polling. See the current scheduled handoff in `locations/EXECUTION.md` for exact handles and pending validation. Full plan unfinished.
+
+## 3D render results and logs visible in the app (2026-12-09)
+
+- Added and deployed **3D room renders** (`#/location-renders`): room previews/videos, explicit draft/approved status, final dialogue playback, live room activity, log tails and full-log links. Accessible from sidebar and Film → Cast & sets.
+- Existing house-v002 worker is visible in Activity with its actual GPU wait; no job duplicated. Future review renders use the normal app queue and save outside immutable sets. Duplicate submissions are disabled/rejected.
+- Restarted the idle app on8020 (PID2385767), deploying prior camera/static fixes too; existing house worker unaffected. Live desktop and phone browser checks pass, including video playback, log polling and no overflow/errors (`locations/live-room-review.json`). Tests:94 passed,1 optional slow skipped. Full plan still unfinished; continue existing worker and remaining audit.
+
+## Moving camera framing and locked-shot eligibility (2026-12-09)
+
+- Actual Blender audit found 16 blue-room camera/move combinations losing their subject. Fixed truck/pedestal target tracking and added per-native-frame shifted projection checks to the solver; retained the rejected evidence. Corrected blue-v002, reading-v003 and house-v002 audits pass all 198 combinations / 9,702 native poses against actual Blender projections, mesh sightlines, bounds and axis (`locations/*camera-coverage*.json`). Foreground compositing remains a separate pending check.
+- Locked shots now ignore animation on unused library cameras while rejecting animation in scenery/light data/materials/NLA and time-dependent simulation/textures. Verified on the actual house in fresh Blender: existing camera animation accepted, animated light rejected, saved set unchanged (`locations/house-static-hold.json`).
+- Focused tests: 88 passed, 1 optional slow skipped. Live Studio service not restarted; source fixes are not claimed deployed. House visual worker `reelwright-location-house-v002-check.service` remains live, waiting for actual GPU headroom; 20-minute follow-up active. Detailed next steps at top of `locations/EXECUTION.md`.
+
+## Corrected multi-room house and portable proof (2026-12-09)
+
+- Reviewed completed house v001 renders: rejected its down-facing final walkthrough camera, blocked study window and incorrect furniture-part rotations. Kept original draft/reports.
+- Built house v002 with the shared saved-spec generator and immutable reading-v003 input. Actual packed-source/portable-copy/saved-generator reproduction passes, including all 180 evaluated 30fps walkthrough camera poses and room-light presets (`locations/house-reproducibility.json`). Draft remains unapproved.
+- Existing `reelwright-location-house-v002-check.service` (invocation `6e4cb3a3ad3b4b5b9f8ea9c9815858f8`) completed reproduction and is waiting for free GPU headroom to render native walkthrough/day-night validation. Inspect exact handle before action; do not duplicate. The GPU helper now safely waits for non-ComfyUI VRAM occupancy within its existing deadline. Detailed failed-attempt diagnoses, logs and remaining requirements are in the current checkpoint at the top of `locations/EXECUTION.md`.
+- Targeted tests: 75 passed, 1 optional slow test skipped. Approved rooms/look remain hash-verified unchanged. No new image/video inference. Full goal and 20-minute follow-up active, full plan unfinished.
+- Earlier implementation checkpoint committed/pushed as `ce842fb` on `codex/3d-locations-checkpoint`; this continuation is not committed yet. Unrelated edits preserved.
+
 ## Resumed by the user (2026-12-09) — reading room v003 approved
 
 - Development resumed at the user's explicit request ("Start and continue where it paused"). This entry and the resume checkpoint in [EXECUTION.md](locations/EXECUTION.md) supersede the earlier pause and all older "running"/"not deployed"/"continuation active" entries below. App on 8020 remains running (`reelwright.service` PID 1766941, working dir `/home/hakon/RealAI/Reelwright`).
@@ -613,3 +714,16 @@ Local-first replacement for per-shot generation; the per-shot stages stay as the
 - Added explicit sensor shift to camera grammar, evaluated track export and metric intrinsics/lifting/projection. Verified the actual formulas against Blender's own projector at every pose of six camera scouts; all errors are below 0.00016 px. Scouts render only five sampled poses and are explicitly labelled incomplete geometry scouts, not complete model/native sequences.
 - The six scouts yielded 12/8/12/12/12/12 stable genuine surface landmarks across their moves. Selected scout 00 and launched `reelwright-location-native-landmark-proof.service` to render its full native 49-frame sequence, validate it, recheck sufficient features, and only then run Qwen/Wan/compositing. Qwen profile prompts now derive position and head size from the evaluated actor-mark projection, including different start/end scale and sensor shift. This addresses the diagnosed coverage/composition issue before spending video inference.
 - **33 offline tests pass**, compilation and diff checks pass. The new proof runs in the background with automatic continuation; app integration remains gated.
+
+## Actual dialogue cut delivered and verified (2026-12-09)
+
+- Existing normal app Film cut job43821a45d6 finished DONE; no duplicate inference/export submitted. The isolated Director/title/cut demonstration exported576×1024 MP4, SRT and EDL. Final3s edit is72frames24fps, explicitly resampled from the checked75frame25fps source. Source take SHA remainsa3ba32dd27895bc61f945dadfcb7d4d3711cd22a7a982c536b4f4868df9ba360.
+- Actual desktop1440×1000 and phone390×844 Cut playback advanced past1.25s with readyState4; no page errors or horizontal overflow. Viewed decoded0.25s and1.5s frames: title is present then absent, both actors and room remain coherent. Audio compared against checked source: correlation0.998771, zero lag at16kHz, peak0.824619 and zero clipped samples. SRT contains the actual line, EDL references the retained source. No new ASR, model inference or direct listening claimed. Evidence `docs/locations/dialogue-cut-export.json`; app `#/s/3d_dialogue_cut_verification/e/reviewed_dialogue_export/film/cut`.
+- Fresh complete approved-tree verification passes blue152, warm_reading_room137, house23 and camera look68files. `final-artifact-integrity.json`. Updated acceptance audit to reflect actual approved house, per-room marks/lights, Film native plates and delivered cut instead of stale pending work.
+- Expanded regression command: `.venv/bin/python -m pytest -q tests/test_locations3d.py tests/test_studio_locations3d.py tests/test_location_reviews.py tests/test_location_plates.py tests/test_film_cut.py`:92passed,1slow skipped,1existing image-only settings-path failure (partial settings lacks video in sizes_for_aspect). No whole-repository green claim. Full final requirement audit and isolated post-checkpoint commit/push remain.
+
+## Isolated multi-room/app checkpoint validation (2026-12-09)
+
+- Prepared the later3D checkpoint using a separate Git index and a reconstructed original mixed-worktree snapshot. Kept pre-existing aspect/checker, cloud, editing and other unrelated changes out of the checkpoint; no worktree files were replaced. Retained committed non3D/Vivix export behavior in the selected Film-cut change.
+- Extracted the exact candidate tree into `.runtime/locations/commit-preparation/checkout` and ran all location/camera/foreground/multi-room/review/static/mesh/floor tests, actual FFmpeg Film-cut tests and mobile browser integration: **122passed,1optional Blender test skipped** in5.10s. The same targeted suite on the live worktree passed122/1skip. This is separate from the recorded partial-settings image-only failure and is not a whole-repository claim.
+- Rehashed all9external-proof-gate evidence reports and all9recorded source candidates (8blue+1reading): all match original ledgers. Approved set/look trees remain unchanged. Checkpoint includes runtime evidence and documentation; large local media/models stay outside Git. Final exhaustive original-plan audit remains active.

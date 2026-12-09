@@ -1,0 +1,17 @@
+{
+  "passed": true,
+  "checks": [
+    {
+      "viewport": "desktop",
+      "study_location_light_marks_camera_correct": true,
+      "page_errors": []
+    },
+    {
+      "viewport": "phone",
+      "study_location_light_marks_camera_correct": true,
+      "page_errors": []
+    }
+  ],
+  "sid": "3d_multi_room_film_verification",
+  "eid": "reading_room_to_study"
+}

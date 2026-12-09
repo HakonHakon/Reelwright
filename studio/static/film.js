@@ -515,7 +515,7 @@ async function tabFilm(el, ctx) {
       ${f.animatic?.file ? `<h2>Animatic · ${fmtSec(f.animatic.seconds || 0)}</h2><video class="film-video" playsinline preload="metadata" controls src="${media(f.animatic.file)}"></video><a href="${media(f.animatic.file)}" download>animatic.mp4</a>` : `<p class="muted">Build a cheap preview from the approved stills, beat durations, and any existing voice or music.</p>`}
       <div class="row"><button id="film-animatic" data-director-action="make_animatic" ${busy || !n.beats ? "disabled" : ""}>Make stills animatic</button></div></section>` : ""}
     ${(section === "cut" || section === "timeline") ? `<section class="card film-cut-panel"><h2>${section === "timeline" ? "Timeline" : "Cut"}</h2><p class="muted small">Arrange beat clips, set in/out points and gaps, place dialogue, music and titles, then export.</p><div id="film-cut-editor">Loading Film cut…</div></section>` : ""}
-    ${section === "cast" ? `<section class="film-scene-list"><h2>Cast &amp; sets</h2>${f.scenes?.length ? `
+    ${section === "cast" ? `<section class="film-scene-list"><h2>Cast &amp; sets</h2><p><a href="#/location-renders">3D room renders and logs</a></p>${f.scenes?.length ? `
       <div class="film-card-grid">${f.scenes.map(sc => `<button type="button" class="film-browse-card" data-film-open="${esc(sc.id)}" data-ui-only aria-haspopup="dialog">
         ${sc.plate?.selected ? `<img loading="lazy" src="${media(sc.plate.selected)}" alt="">` : `<span class="film-card-placeholder" aria-hidden="true">${ic("image")}</span>`}
         <span><strong>${esc(sc.title)}</strong><small>${(sc.cast || []).length} cast</small></span></button>`).join("")}</div>`

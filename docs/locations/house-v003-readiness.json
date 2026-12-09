@@ -1,0 +1,88 @@
+{
+  "passed": true,
+  "source_blend_sha256": "e6c54844f2b4710fcd9af0b600723a9588c2ac664c72162cef0be71b24c83a4d",
+  "source_unchanged": true,
+  "reverse": {
+    "file": "/home/hakon/RealAI/Reelwright/studio_data/locations/_reviews/house/v003/7c960735f0/reverse.png",
+    "sha256": "b9dd60ae42852d1ac01d6bf005c44ed40e83990a9ec427f347ec696cf4671943",
+    "device": "CPU",
+    "visual_review_required": true
+  },
+  "reference": {
+    "passed": true,
+    "mean_error_px": 3.638983390759041,
+    "landmarks": [
+      {
+        "name": "rear.0",
+        "pixel": [
+          537.1558227539062,
+          181.24166107177734
+        ],
+        "error_px": 3.4415538267945287
+      },
+      {
+        "name": "rear.1",
+        "pixel": [
+          1177.5625305175781,
+          179.44688987731934
+        ],
+        "error_px": 3.5904504245464737
+      },
+      {
+        "name": "rear.2",
+        "pixel": [
+          1172.9812316894531,
+          643.2236766815186
+        ],
+        "error_px": 3.9113305506286795
+      },
+      {
+        "name": "rear.3",
+        "pixel": [
+          531.2163848876953,
+          628.2219829559326
+        ],
+        "error_px": 3.790121337211382
+      },
+      {
+        "name": "window.top_right",
+        "pixel": [
+          954.6064453125,
+          256.3560104370117
+        ],
+        "error_px": 2.6306464221393377
+      },
+      {
+        "name": "window.bottom_left",
+        "pixel": [
+          723.1447448730469,
+          488.5610160827637
+        ],
+        "error_px": 4.469797783233848
+      }
+    ],
+    "inherited_source_spec_sha256": "b3c1a8049abfa598aa62b400a43c88fa7a77068dd0f4b6a97de738404b464825",
+    "scope": "Actual saved house REF_MATCH projection of inherited reading-room landmarks; hall/study are invented."
+  },
+  "prop_edit": {
+    "passed": true,
+    "group": "study.chair",
+    "members": [
+      "study.chair.seat",
+      "study.chair.back",
+      "study.chair.arm.-1",
+      "study.chair.arm.1",
+      "study.chair.leg.-0.27.-0.24",
+      "study.chair.leg.-0.27.0.24",
+      "study.chair.leg.0.27.-0.24",
+      "study.chair.leg.0.27.0.24"
+    ],
+    "translation_m": [
+      0.2,
+      0,
+      0
+    ],
+    "maximum_child_translation_error_m": 1.9371509552001953e-07,
+    "source_saved": false
+  }
+}

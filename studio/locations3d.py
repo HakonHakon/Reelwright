@@ -182,6 +182,26 @@ def _invalidate(beat):
         beat['clip']['stale'] = True  # Existing takes/locks/history are retained until a replacement is chosen.
 
 
+def assigned_axis(spec, assignments):
+    """Use selected marks in saved order, keeping the same side when cast order changes."""
+    selected = [name for name in spec['marks'] if name in assignments.values()]
+    if len(selected) >= 2:
+        return selected[:2]
+    if len(selected) == 1:
+        first = selected[0]
+        mark = spec['marks'][first]
+        candidates = [name for name, other in spec['marks'].items()
+                      if name != first and other.get('actor') != mark.get('actor')]
+        candidates.sort(key=lambda name: spec['marks'][name].get('room') != mark.get('room'))
+        if candidates:
+            pair = {first, candidates[0]}
+            return [name for name in spec['marks'] if name in pair]
+    fallback = list(spec['marks'])[:2]
+    if len(fallback) != 2:
+        raise ValueError('Two saved marks are required for a scene axis')
+    return fallback
+
+
 def bind_scene(scene, location_id, version=None, *, light=None, marks=None, prop_state=None):
     """Apply a manual/Director location choice without deleting any generated media or take history."""
     if not location_id:
@@ -228,13 +248,14 @@ def bind_scene(scene, location_id, version=None, *, light=None, marks=None, prop
         used.add(supplied[cid])
     if set(supplied) != set(cast):
         raise ValueError('Mark assignments must match the scene cast')
+    axis = assigned_axis(spec, supplied)
     old = scene.get('set3d') or {}
     if old.get('prop_state', 'default') == prop_state and all(old.get(key) == value for key, value in {'location_id': location_id, 'version': version,
-           'light': light, 'marks': supplied, 'axis': list(spec['marks'])[:2]}.items()):
+           'light': light, 'marks': supplied, 'axis': axis}.items()):
         return scene
     scene['set3d'] = {'location_id': location_id, 'version': version, 'light': light,
                       'prop_state': prop_state,
-                      'marks': supplied, 'axis': list(spec['marks'])[:2],
+                      'marks': supplied, 'axis': axis,
                       'previous_location': old.get('previous_location', scene.get('location', '')),
                       'previous_location_id': old.get('previous_location_id', scene.get('location_id')),
                       'previous_plate': copy.deepcopy(old.get('previous_plate', scene.get('plate', {})))}
@@ -317,6 +338,8 @@ def solve_camera(scene, beat, *, engine='ltx', seconds=None, image=None):
             'marks': {cid: binding['marks'][cid] for cid in present},
             'axis': binding['axis'], 'axis_side': request['side'], 'evaluated_camera': 'camera_track.json',
             'depth': {'near_m': .1, 'far_m': 15., 'polarity': 'near_white', 'calibrated': False}}
+    if present:
+        shot['occlusion'] = {'method': 'blocking_depth_v1'}
     if continuation:
         shot['continuation_from'] = continuation
     if prop_state != 'default':
@@ -389,6 +412,11 @@ def _run_blender(job, saved, shot_path):
                '--python-exit-code', '1', '-P', str(ROOT / 'tools/locations/render_shot.py'),
                '-P', str(ROOT / 'tools/locations/render_map.py'), '--',
                '--shot', str(shot_path), '--samples', '16']
+    if getattr(job, 'render_device', 'gpu') == 'cpu':
+        command = [str(Path.home()/'.local/bin/blender'), '-b', str(saved['blend']), '-t', '4',
+                   '--python-exit-code', '1', '-P', str(ROOT/'tools/locations/render_shot.py'),
+                   '-P', str(ROOT/'tools/locations/render_map.py'), '--', '--shot', str(shot_path),
+                   '--samples', '16', '--device', 'cpu']
     if json.loads(shot_path.read_text())['camera']['preset'] == 'locked':
         command.append('--static-hold')
     log = shot_path.parent.parent / (shot_path.parent.name + '.blender.log')
@@ -437,6 +465,9 @@ def render_plates(job, sid, eid, scene_id=None, beat_ids=None, seconds_by_beat=N
     ep = store.get_episode(sid, eid)
     film = beatfilm.normalize(ep.get('film'))
     style = store.get_style(sid)
+    job.render_device = style.get('film_3d_device', 'gpu')
+    if job.render_device not in ('gpu', 'cpu'):
+        raise ValueError('Choose CPU or GPU room rendering')
     size = video_size(style)
     image = dict(zip(('width', 'height'), size))
     default_engine = style.get('film_video') or beatfilm.DEFAULT_FILM_VIDEO
@@ -463,7 +494,7 @@ def render_plates(job, sid, eid, scene_id=None, beat_ids=None, seconds_by_beat=N
         folder.mkdir(parents=True)
         path = folder / 'shot.json'
         path.write_text(json.dumps(shot, indent=2) + '\n')
-        job.say(f'{beat["id"]}: rendering {shot["range"]["last"]} camera frames at {shot["range"]["fps"]} fps')
+        job.say(f'{beat["id"]}: rendering {shot["range"]["last"]} camera frames at {shot["range"]["fps"]} fps on {job.render_device.upper()}')
         job.progress = [index, len(todo)]
         _run_blender(job, saved, path)
         if shot.get('contact_shadows'):
@@ -622,12 +653,21 @@ def paste_keyframe(job, scene, beat, generated, *, actor_refs=None):
     mask = work / 'actor_mask.png'
     cv2.imwrite(str(mask), alpha)
     result = composite(folder / 'first.png', resized, mask, destination,
-                       [path / '0001.png' for path in (folder / 'mattes').glob('occ.*')],
+                       occluder_paths(folder, '0001.png'),
                        contact_shadow=(folder / 'contact_shadow/0001.png') if (folder / 'contact_shadow').is_dir() else None)
     result.update(refinement=refinement, placement=placement, source_plate=plate['first'], source_generated=store.rel(str(raw)),
                   actor_mask=store.rel(str(mask)), camera_signature=plate['signature'])
     (work / 'composite.json').write_text(json.dumps(result, indent=2) + '\n')
     return str(destination), result
+
+
+def occluder_paths(folder, frame):
+    mattes = Path(folder) / 'mattes'
+    result = [path / frame for path in mattes.glob('occ.*') if path.is_dir()]
+    automatic = mattes / 'foreground_geometry' / frame
+    if automatic.is_file():
+        result.append(automatic)
+    return result
 
 
 def silent_start_frames(audio, fps, *, maximum_seconds=.2):
@@ -729,7 +769,7 @@ def paste_video(job, beat, generated, settings, *, startup_hold=None):
             if not all(row['passed'] for row in contacts):
                 raise ValueError(f'Frame{path.stem}: actor feet drift from their physical marks')
         result = composite(folder / 'rgb_clean' / path.name, path, masks / path.name, output,
-                           [occ / path.name for occ in (folder / 'mattes').glob('occ.*')],
+                           occluder_paths(folder, path.name),
                            contact_shadow=(folder / 'contact_shadow' / path.name) if shot.get('contact_shadows') else None)
         pixels.append({'frame': int(path.stem), **result, 'refinement': refinement, 'contacts': contacts})
     destination = work / 'composite.mp4'

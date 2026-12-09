@@ -1,0 +1,755 @@
+{
+  "passed": true,
+  "kind": "actual_cpu_blender_foreground_proof",
+  "job_id": "cbfea9aef8",
+  "mode": "moving",
+  "frames": [
+    {
+      "frame": 1,
+      "front_prop_restored_pixels": 1729,
+      "front_prop_restored_exactly": true,
+      "rear_prop_overlap_pixels": 834,
+      "rear_prop_stays_behind_actor": true,
+      "composite": {
+        "outside_mask_equal": true,
+        "allowed_fraction": 0.2618931361607143,
+        "bit_depth": 16,
+        "contact_shadow_fraction": 0.0
+      },
+      "passed": true
+    },
+    {
+      "frame": 2,
+      "front_prop_restored_pixels": 1717,
+      "front_prop_restored_exactly": true,
+      "rear_prop_overlap_pixels": 847,
+      "rear_prop_stays_behind_actor": true,
+      "composite": {
+        "outside_mask_equal": true,
+        "allowed_fraction": 0.261962890625,
+        "bit_depth": 16,
+        "contact_shadow_fraction": 0.0
+      },
+      "passed": true
+    },
+    {
+      "frame": 3,
+      "front_prop_restored_pixels": 1681,
+      "front_prop_restored_exactly": true,
+      "rear_prop_overlap_pixels": 896,
+      "rear_prop_stays_behind_actor": true,
+      "composite": {
+        "outside_mask_equal": true,
+        "allowed_fraction": 0.26206752232142855,
+        "bit_depth": 16,
+        "contact_shadow_fraction": 0.0
+      },
+      "passed": true
+    },
+    {
+      "frame": 4,
+      "front_prop_restored_pixels": 1692,
+      "front_prop_restored_exactly": true,
+      "rear_prop_overlap_pixels": 898,
+      "rear_prop_stays_behind_actor": true,
+      "composite": {
+        "outside_mask_equal": true,
+        "allowed_fraction": 0.26206752232142855,
+        "bit_depth": 16,
+        "contact_shadow_fraction": 0.0
+      },
+      "passed": true
+    },
+    {
+      "frame": 5,
+      "front_prop_restored_pixels": 1703,
+      "front_prop_restored_exactly": true,
+      "rear_prop_overlap_pixels": 906,
+      "rear_prop_stays_behind_actor": true,
+      "composite": {
+        "outside_mask_equal": true,
+        "allowed_fraction": 0.26217215401785715,
+        "bit_depth": 16,
+        "contact_shadow_fraction": 0.0
+      },
+      "passed": true
+    },
+    {
+      "frame": 6,
+      "front_prop_restored_pixels": 1713,
+      "front_prop_restored_exactly": true,
+      "rear_prop_overlap_pixels": 916,
+      "rear_prop_stays_behind_actor": true,
+      "composite": {
+        "outside_mask_equal": true,
+        "allowed_fraction": 0.2622767857142857,
+        "bit_depth": 16,
+        "contact_shadow_fraction": 0.0
+      },
+      "passed": true
+    },
+    {
+      "frame": 7,
+      "front_prop_restored_pixels": 1723,
+      "front_prop_restored_exactly": true,
+      "rear_prop_overlap_pixels": 924,
+      "rear_prop_stays_behind_actor": true,
+      "composite": {
+        "outside_mask_equal": true,
+        "allowed_fraction": 0.2623814174107143,
+        "bit_depth": 16,
+        "contact_shadow_fraction": 0.0
+      },
+      "passed": true
+    },
+    {
+      "frame": 8,
+      "front_prop_restored_pixels": 1740,
+      "front_prop_restored_exactly": true,
+      "rear_prop_overlap_pixels": 921,
+      "rear_prop_stays_behind_actor": true,
+      "composite": {
+        "outside_mask_equal": true,
+        "allowed_fraction": 0.262451171875,
+        "bit_depth": 16,
+        "contact_shadow_fraction": 0.0
+      },
+      "passed": true
+    },
+    {
+      "frame": 9,
+      "front_prop_restored_pixels": 1678,
+      "front_prop_restored_exactly": true,
+      "rear_prop_overlap_pixels": 989,
+      "rear_prop_stays_behind_actor": true,
+      "composite": {
+        "outside_mask_equal": true,
+        "allowed_fraction": 0.26248604910714285,
+        "bit_depth": 16,
+        "contact_shadow_fraction": 0.0
+      },
+      "passed": true
+    },
+    {
+      "frame": 10,
+      "front_prop_restored_pixels": 1688,
+      "front_prop_restored_exactly": true,
+      "rear_prop_overlap_pixels": 997,
+      "rear_prop_stays_behind_actor": true,
+      "composite": {
+        "outside_mask_equal": true,
+        "allowed_fraction": 0.26259068080357145,
+        "bit_depth": 16,
+        "contact_shadow_fraction": 0.0
+      },
+      "passed": true
+    },
+    {
+      "frame": 11,
+      "front_prop_restored_pixels": 1698,
+      "front_prop_restored_exactly": true,
+      "rear_prop_overlap_pixels": 1004,
+      "rear_prop_stays_behind_actor": true,
+      "composite": {
+        "outside_mask_equal": true,
+        "allowed_fraction": 0.26266043526785715,
+        "bit_depth": 16,
+        "contact_shadow_fraction": 0.0
+      },
+      "passed": true
+    },
+    {
+      "frame": 12,
+      "front_prop_restored_pixels": 1708,
+      "front_prop_restored_exactly": true,
+      "rear_prop_overlap_pixels": 1011,
+      "rear_prop_stays_behind_actor": true,
+      "composite": {
+        "outside_mask_equal": true,
+        "allowed_fraction": 0.26273018973214285,
+        "bit_depth": 16,
+        "contact_shadow_fraction": 0.0
+      },
+      "passed": true
+    },
+    {
+      "frame": 13,
+      "front_prop_restored_pixels": 1718,
+      "front_prop_restored_exactly": true,
+      "rear_prop_overlap_pixels": 1018,
+      "rear_prop_stays_behind_actor": true,
+      "composite": {
+        "outside_mask_equal": true,
+        "allowed_fraction": 0.2627650669642857,
+        "bit_depth": 16,
+        "contact_shadow_fraction": 0.0
+      },
+      "passed": true
+    },
+    {
+      "frame": 14,
+      "front_prop_restored_pixels": 1730,
+      "front_prop_restored_exactly": true,
+      "rear_prop_overlap_pixels": 1021,
+      "rear_prop_stays_behind_actor": true,
+      "composite": {
+        "outside_mask_equal": true,
+        "allowed_fraction": 0.26279994419642855,
+        "bit_depth": 16,
+        "contact_shadow_fraction": 0.0
+      },
+      "passed": true
+    },
+    {
+      "frame": 15,
+      "front_prop_restored_pixels": 1702,
+      "front_prop_restored_exactly": true,
+      "rear_prop_overlap_pixels": 1020,
+      "rear_prop_stays_behind_actor": true,
+      "composite": {
+        "outside_mask_equal": true,
+        "allowed_fraction": 0.262939453125,
+        "bit_depth": 16,
+        "contact_shadow_fraction": 0.0
+      },
+      "passed": true
+    },
+    {
+      "frame": 16,
+      "front_prop_restored_pixels": 1684,
+      "front_prop_restored_exactly": true,
+      "rear_prop_overlap_pixels": 1020,
+      "rear_prop_stays_behind_actor": true,
+      "composite": {
+        "outside_mask_equal": true,
+        "allowed_fraction": 0.2630092075892857,
+        "bit_depth": 16,
+        "contact_shadow_fraction": 0.0
+      },
+      "passed": true
+    },
+    {
+      "frame": 17,
+      "front_prop_restored_pixels": 1694,
+      "front_prop_restored_exactly": true,
+      "rear_prop_overlap_pixels": 1022,
+      "rear_prop_stays_behind_actor": true,
+      "composite": {
+        "outside_mask_equal": true,
+        "allowed_fraction": 0.26307896205357145,
+        "bit_depth": 16,
+        "contact_shadow_fraction": 0.0
+      },
+      "passed": true
+    },
+    {
+      "frame": 18,
+      "front_prop_restored_pixels": 1703,
+      "front_prop_restored_exactly": true,
+      "rear_prop_overlap_pixels": 960,
+      "rear_prop_stays_behind_actor": true,
+      "composite": {
+        "outside_mask_equal": true,
+        "allowed_fraction": 0.26318359375,
+        "bit_depth": 16,
+        "contact_shadow_fraction": 0.0
+      },
+      "passed": true
+    },
+    {
+      "frame": 19,
+      "front_prop_restored_pixels": 1713,
+      "front_prop_restored_exactly": true,
+      "rear_prop_overlap_pixels": 967,
+      "rear_prop_stays_behind_actor": true,
+      "composite": {
+        "outside_mask_equal": true,
+        "allowed_fraction": 0.2633579799107143,
+        "bit_depth": 16,
+        "contact_shadow_fraction": 0.0
+      },
+      "passed": true
+    },
+    {
+      "frame": 20,
+      "front_prop_restored_pixels": 1723,
+      "front_prop_restored_exactly": true,
+      "rear_prop_overlap_pixels": 974,
+      "rear_prop_stays_behind_actor": true,
+      "composite": {
+        "outside_mask_equal": true,
+        "allowed_fraction": 0.26339285714285715,
+        "bit_depth": 16,
+        "contact_shadow_fraction": 0.0
+      },
+      "passed": true
+    },
+    {
+      "frame": 21,
+      "front_prop_restored_pixels": 1739,
+      "front_prop_restored_exactly": true,
+      "rear_prop_overlap_pixels": 981,
+      "rear_prop_stays_behind_actor": true,
+      "composite": {
+        "outside_mask_equal": true,
+        "allowed_fraction": 0.26339285714285715,
+        "bit_depth": 16,
+        "contact_shadow_fraction": 0.0
+      },
+      "passed": true
+    },
+    {
+      "frame": 22,
+      "front_prop_restored_pixels": 1677,
+      "front_prop_restored_exactly": true,
+      "rear_prop_overlap_pixels": 988,
+      "rear_prop_stays_behind_actor": true,
+      "composite": {
+        "outside_mask_equal": true,
+        "allowed_fraction": 0.26339285714285715,
+        "bit_depth": 16,
+        "contact_shadow_fraction": 0.0
+      },
+      "passed": true
+    },
+    {
+      "frame": 23,
+      "front_prop_restored_pixels": 1688,
+      "front_prop_restored_exactly": true,
+      "rear_prop_overlap_pixels": 995,
+      "rear_prop_stays_behind_actor": true,
+      "composite": {
+        "outside_mask_equal": true,
+        "allowed_fraction": 0.26339285714285715,
+        "bit_depth": 16,
+        "contact_shadow_fraction": 0.0
+      },
+      "passed": true
+    },
+    {
+      "frame": 24,
+      "front_prop_restored_pixels": 1698,
+      "front_prop_restored_exactly": true,
+      "rear_prop_overlap_pixels": 1002,
+      "rear_prop_stays_behind_actor": true,
+      "composite": {
+        "outside_mask_equal": true,
+        "allowed_fraction": 0.26339285714285715,
+        "bit_depth": 16,
+        "contact_shadow_fraction": 0.0
+      },
+      "passed": true
+    },
+    {
+      "frame": 25,
+      "front_prop_restored_pixels": 1706,
+      "front_prop_restored_exactly": true,
+      "rear_prop_overlap_pixels": 1008,
+      "rear_prop_stays_behind_actor": true,
+      "composite": {
+        "outside_mask_equal": true,
+        "allowed_fraction": 0.26346261160714285,
+        "bit_depth": 16,
+        "contact_shadow_fraction": 0.0
+      },
+      "passed": true
+    },
+    {
+      "frame": 26,
+      "front_prop_restored_pixels": 1715,
+      "front_prop_restored_exactly": true,
+      "rear_prop_overlap_pixels": 1016,
+      "rear_prop_stays_behind_actor": true,
+      "composite": {
+        "outside_mask_equal": true,
+        "allowed_fraction": 0.26339285714285715,
+        "bit_depth": 16,
+        "contact_shadow_fraction": 0.0
+      },
+      "passed": true
+    },
+    {
+      "frame": 27,
+      "front_prop_restored_pixels": 1730,
+      "front_prop_restored_exactly": true,
+      "rear_prop_overlap_pixels": 1022,
+      "rear_prop_stays_behind_actor": true,
+      "composite": {
+        "outside_mask_equal": true,
+        "allowed_fraction": 0.26339285714285715,
+        "bit_depth": 16,
+        "contact_shadow_fraction": 0.0
+      },
+      "passed": true
+    },
+    {
+      "frame": 28,
+      "front_prop_restored_pixels": 1748,
+      "front_prop_restored_exactly": true,
+      "rear_prop_overlap_pixels": 949,
+      "rear_prop_stays_behind_actor": true,
+      "composite": {
+        "outside_mask_equal": true,
+        "allowed_fraction": 0.26339285714285715,
+        "bit_depth": 16,
+        "contact_shadow_fraction": 0.0
+      },
+      "passed": true
+    },
+    {
+      "frame": 29,
+      "front_prop_restored_pixels": 1765,
+      "front_prop_restored_exactly": true,
+      "rear_prop_overlap_pixels": 949,
+      "rear_prop_stays_behind_actor": true,
+      "composite": {
+        "outside_mask_equal": true,
+        "allowed_fraction": 0.263427734375,
+        "bit_depth": 16,
+        "contact_shadow_fraction": 0.0
+      },
+      "passed": true
+    },
+    {
+      "frame": 30,
+      "front_prop_restored_pixels": 1774,
+      "front_prop_restored_exactly": true,
+      "rear_prop_overlap_pixels": 954,
+      "rear_prop_stays_behind_actor": true,
+      "composite": {
+        "outside_mask_equal": true,
+        "allowed_fraction": 0.26339285714285715,
+        "bit_depth": 16,
+        "contact_shadow_fraction": 0.0
+      },
+      "passed": true
+    },
+    {
+      "frame": 31,
+      "front_prop_restored_pixels": 1783,
+      "front_prop_restored_exactly": true,
+      "rear_prop_overlap_pixels": 960,
+      "rear_prop_stays_behind_actor": true,
+      "composite": {
+        "outside_mask_equal": true,
+        "allowed_fraction": 0.2633579799107143,
+        "bit_depth": 16,
+        "contact_shadow_fraction": 0.0
+      },
+      "passed": true
+    },
+    {
+      "frame": 32,
+      "front_prop_restored_pixels": 1750,
+      "front_prop_restored_exactly": true,
+      "rear_prop_overlap_pixels": 967,
+      "rear_prop_stays_behind_actor": true,
+      "composite": {
+        "outside_mask_equal": true,
+        "allowed_fraction": 0.26321847098214285,
+        "bit_depth": 16,
+        "contact_shadow_fraction": 0.0
+      },
+      "passed": true
+    },
+    {
+      "frame": 33,
+      "front_prop_restored_pixels": 1713,
+      "front_prop_restored_exactly": true,
+      "rear_prop_overlap_pixels": 973,
+      "rear_prop_stays_behind_actor": true,
+      "composite": {
+        "outside_mask_equal": true,
+        "allowed_fraction": 0.26307896205357145,
+        "bit_depth": 16,
+        "contact_shadow_fraction": 0.0
+      },
+      "passed": true
+    },
+    {
+      "frame": 34,
+      "front_prop_restored_pixels": 1727,
+      "front_prop_restored_exactly": true,
+      "rear_prop_overlap_pixels": 980,
+      "rear_prop_stays_behind_actor": true,
+      "composite": {
+        "outside_mask_equal": true,
+        "allowed_fraction": 0.26297433035714285,
+        "bit_depth": 16,
+        "contact_shadow_fraction": 0.0
+      },
+      "passed": true
+    },
+    {
+      "frame": 35,
+      "front_prop_restored_pixels": 1743,
+      "front_prop_restored_exactly": true,
+      "rear_prop_overlap_pixels": 986,
+      "rear_prop_stays_behind_actor": true,
+      "composite": {
+        "outside_mask_equal": true,
+        "allowed_fraction": 0.262939453125,
+        "bit_depth": 16,
+        "contact_shadow_fraction": 0.0
+      },
+      "passed": true
+    },
+    {
+      "frame": 36,
+      "front_prop_restored_pixels": 1757,
+      "front_prop_restored_exactly": true,
+      "rear_prop_overlap_pixels": 992,
+      "rear_prop_stays_behind_actor": true,
+      "composite": {
+        "outside_mask_equal": true,
+        "allowed_fraction": 0.26279994419642855,
+        "bit_depth": 16,
+        "contact_shadow_fraction": 0.0
+      },
+      "passed": true
+    },
+    {
+      "frame": 37,
+      "front_prop_restored_pixels": 1763,
+      "front_prop_restored_exactly": true,
+      "rear_prop_overlap_pixels": 999,
+      "rear_prop_stays_behind_actor": true,
+      "composite": {
+        "outside_mask_equal": true,
+        "allowed_fraction": 0.2627650669642857,
+        "bit_depth": 16,
+        "contact_shadow_fraction": 0.0
+      },
+      "passed": true
+    },
+    {
+      "frame": 38,
+      "front_prop_restored_pixels": 1770,
+      "front_prop_restored_exactly": true,
+      "rear_prop_overlap_pixels": 1005,
+      "rear_prop_stays_behind_actor": true,
+      "composite": {
+        "outside_mask_equal": true,
+        "allowed_fraction": 0.2626953125,
+        "bit_depth": 16,
+        "contact_shadow_fraction": 0.0
+      },
+      "passed": true
+    },
+    {
+      "frame": 39,
+      "front_prop_restored_pixels": 1777,
+      "front_prop_restored_exactly": true,
+      "rear_prop_overlap_pixels": 1011,
+      "rear_prop_stays_behind_actor": true,
+      "composite": {
+        "outside_mask_equal": true,
+        "allowed_fraction": 0.26266043526785715,
+        "bit_depth": 16,
+        "contact_shadow_fraction": 0.0
+      },
+      "passed": true
+    },
+    {
+      "frame": 40,
+      "front_prop_restored_pixels": 1787,
+      "front_prop_restored_exactly": true,
+      "rear_prop_overlap_pixels": 1014,
+      "rear_prop_stays_behind_actor": true,
+      "composite": {
+        "outside_mask_equal": true,
+        "allowed_fraction": 0.26259068080357145,
+        "bit_depth": 16,
+        "contact_shadow_fraction": 0.0
+      },
+      "passed": true
+    },
+    {
+      "frame": 41,
+      "front_prop_restored_pixels": 1803,
+      "front_prop_restored_exactly": true,
+      "rear_prop_overlap_pixels": 982,
+      "rear_prop_stays_behind_actor": true,
+      "composite": {
+        "outside_mask_equal": true,
+        "allowed_fraction": 0.26248604910714285,
+        "bit_depth": 16,
+        "contact_shadow_fraction": 0.0
+      },
+      "passed": true
+    },
+    {
+      "frame": 42,
+      "front_prop_restored_pixels": 1814,
+      "front_prop_restored_exactly": true,
+      "rear_prop_overlap_pixels": 953,
+      "rear_prop_stays_behind_actor": true,
+      "composite": {
+        "outside_mask_equal": true,
+        "allowed_fraction": 0.262451171875,
+        "bit_depth": 16,
+        "contact_shadow_fraction": 0.0
+      },
+      "passed": true
+    },
+    {
+      "frame": 43,
+      "front_prop_restored_pixels": 1793,
+      "front_prop_restored_exactly": true,
+      "rear_prop_overlap_pixels": 957,
+      "rear_prop_stays_behind_actor": true,
+      "composite": {
+        "outside_mask_equal": true,
+        "allowed_fraction": 0.2623814174107143,
+        "bit_depth": 16,
+        "contact_shadow_fraction": 0.0
+      },
+      "passed": true
+    },
+    {
+      "frame": 44,
+      "front_prop_restored_pixels": 1768,
+      "front_prop_restored_exactly": true,
+      "rear_prop_overlap_pixels": 964,
+      "rear_prop_stays_behind_actor": true,
+      "composite": {
+        "outside_mask_equal": true,
+        "allowed_fraction": 0.2622767857142857,
+        "bit_depth": 16,
+        "contact_shadow_fraction": 0.0
+      },
+      "passed": true
+    },
+    {
+      "frame": 45,
+      "front_prop_restored_pixels": 1765,
+      "front_prop_restored_exactly": true,
+      "rear_prop_overlap_pixels": 970,
+      "rear_prop_stays_behind_actor": true,
+      "composite": {
+        "outside_mask_equal": true,
+        "allowed_fraction": 0.26217215401785715,
+        "bit_depth": 16,
+        "contact_shadow_fraction": 0.0
+      },
+      "passed": true
+    },
+    {
+      "frame": 46,
+      "front_prop_restored_pixels": 1771,
+      "front_prop_restored_exactly": true,
+      "rear_prop_overlap_pixels": 977,
+      "rear_prop_stays_behind_actor": true,
+      "composite": {
+        "outside_mask_equal": true,
+        "allowed_fraction": 0.26206752232142855,
+        "bit_depth": 16,
+        "contact_shadow_fraction": 0.0
+      },
+      "passed": true
+    },
+    {
+      "frame": 47,
+      "front_prop_restored_pixels": 1784,
+      "front_prop_restored_exactly": true,
+      "rear_prop_overlap_pixels": 984,
+      "rear_prop_stays_behind_actor": true,
+      "composite": {
+        "outside_mask_equal": true,
+        "allowed_fraction": 0.2620326450892857,
+        "bit_depth": 16,
+        "contact_shadow_fraction": 0.0
+      },
+      "passed": true
+    },
+    {
+      "frame": 48,
+      "front_prop_restored_pixels": 1799,
+      "front_prop_restored_exactly": true,
+      "rear_prop_overlap_pixels": 988,
+      "rear_prop_stays_behind_actor": true,
+      "composite": {
+        "outside_mask_equal": true,
+        "allowed_fraction": 0.261962890625,
+        "bit_depth": 16,
+        "contact_shadow_fraction": 0.0
+      },
+      "passed": true
+    },
+    {
+      "frame": 49,
+      "front_prop_restored_pixels": 1814,
+      "front_prop_restored_exactly": true,
+      "rear_prop_overlap_pixels": 994,
+      "rear_prop_stays_behind_actor": true,
+      "composite": {
+        "outside_mask_equal": true,
+        "allowed_fraction": 0.2618931361607143,
+        "bit_depth": 16,
+        "contact_shadow_fraction": 0.0
+      },
+      "passed": true
+    }
+  ],
+  "native_frame_count": 49,
+  "manifest": {
+    "passed": true,
+    "errors": [],
+    "sequences": {
+      "rgb_clean": {
+        "frames": 49,
+        "minimum_nonzero_fraction": 1.0,
+        "minimum_range": null
+      },
+      "blocking": {
+        "frames": 49,
+        "minimum_nonzero_fraction": 0.9881533668154762,
+        "minimum_range": null
+      },
+      "depth_raw": {
+        "frames": 49,
+        "minimum_nonzero_fraction": null,
+        "minimum_range": null
+      },
+      "depth_model": {
+        "frames": 49,
+        "minimum_nonzero_fraction": 1.0,
+        "minimum_range": 14731
+      },
+      "normals": {
+        "frames": 49,
+        "minimum_nonzero_fraction": 1.0,
+        "minimum_range": null
+      },
+      "mattes/floor": {
+        "frames": 49,
+        "minimum_nonzero_fraction": 0.35518973214285715,
+        "minimum_range": null
+      },
+      "mattes/actor.actor": {
+        "frames": 49,
+        "minimum_nonzero_fraction": 0.20445033482142858,
+        "minimum_range": null
+      },
+      "blocking_unoccluded": {
+        "frames": 49,
+        "minimum_nonzero_fraction": 0.9877348400297619,
+        "minimum_range": null
+      },
+      "actor_depth_raw": {
+        "frames": 49,
+        "minimum_nonzero_fraction": null,
+        "minimum_range": null
+      },
+      "mattes/foreground_geometry": {
+        "frames": 49,
+        "minimum_nonzero_fraction": 0.2962733677455357,
+        "minimum_range": null
+      }
+    },
+    "depth_calibrated": false
+  },
+  "image": "locations/_reviews/occlusion_probe/v001/cbfea9aef8/foreground_composite.png",
+  "source_manifest_sha256": "0a7f30ea0363dee3244dd13b0f459c73d0346918076ed367c04be07c45c2e28c",
+  "scope": "Real production native renderer and depth-ordered blocking proxies; no model, anatomy or likeness claim."
+}

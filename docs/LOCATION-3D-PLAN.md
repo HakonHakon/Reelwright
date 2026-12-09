@@ -7,22 +7,22 @@ Hardware this targets: one RTX 3090 (24 GB), local ComfyUI, no paid/cloud servic
 
 ### What has been done
 
-| Phase | Verified state at the pause |
+| Phase | Latest verified state |
 | --- | --- |
 | 0 — Setup | Blender installed and tested; local ComfyUI inventory recorded. |
 | 1 — Source image | Blue-room source generated locally, selected and preserved. Second reading-room source also generated and selected. |
 | 2 — Construction routes | Actual route comparisons and exclusions documented; assembled geometry selected. Unrun or licence-excluded models are not claimed as tested. |
 | 3 — Production set | Blue room v002 and one camera-specific surface look approved, frozen and hash-verified. |
-| 4 — Cameras | Named cameras, physical move presets, actor marks, axis/clearance checks and continuous-camera inheritance implemented. Full shot coverage audit remains. |
+| 4 — Cameras | Named cameras, physical move presets, actor marks, axis/clearance checks and continuous-camera inheritance implemented. Actual Blender camera/pose audit passes 198 combinations across three sets; foreground layering coverage remains. |
 | 5 — Passes | Native colour/depth/blocking/mattes/manifests, maps and floor contact shadows implemented and tested. Broader foreground-occlusion cases remain to be audited. |
 | 6 — External proof | Measured external proof gate passed. Successful and rejected model takes retained with evidence. |
-| 7 — App integration | Core Film/API/Director integration is live on 8020; actual mobile UI/job flow verified. Final locked dialogue passes all 75 native frames for identity, sole contacts and protected background, with objective audio checks. Broader integration audit remains. |
+| 7 — App integration | Core Film/API/Director integration is live on 8020; actual mobile UI/job flow verified. Final locked dialogue passes all 75 native frames for identity, sole contacts and protected background, with objective audio checks. Room previews, final dialogue video, live worker logs and app-queued review renders are now visible at `#/location-renders`. Actual Director/title/cut export and desktop/phone playback pass; final full-scope audit remains. |
 | 8 — Reuse | DONE: shared prop/material kit + named prop states; reading-room v003 APPROVED/FROZEN (137 files); portrait native plates (wide/MCU/OTS) verified through the production path; source-to-plates same day (one-day target met). |
-| 9 — House | In progress: modular house v001 built (3 room collections, 2 real connected doorways with both-side jambs, plan.json, per-room day/night lights, 90-frame walkthrough through both doors); validation/rendering underway. |
+| 9 — House | Housev003 APPROVED/FROZEN and available in Film/Director, with reading/study marks and cameras, connected hall/doorways and independent room-light states. Portable/native/reverse/prop checks pass. Actual two-scene Film integration passes; final full-scope audit remains. |
 
-Latest targeted tests: **72 passed, 1 slow test skipped**. An earlier combined run including actual Blender passed 71 tests; this is not a whole-repository test claim. This implementation checkpoint is being committed on `codex/3d-locations-checkpoint`; unrelated edits remain uncommitted. The complete objective is unfinished.
+Latest targeted tests: **116 passed, 1 slow test skipped**. An earlier combined run including actual Blender passed 71 tests; this is not a whole-repository test claim. Checkpoint `ce842fb` is pushed on `codex/3d-locations-checkpoint`; subsequent work and unrelated edits remain uncommitted. The complete objective is unfinished.
 
-Evidence: [live UI/job check](locations/live-integration-smoke.json), [production restyle](locations/app-restyle-proof.json), [final dialogue proof](locations/app-wide-final.json). The original plan below remains the scope for a future explicit resume.
+Evidence: [live UI/job check](locations/live-integration-smoke.json), [production restyle](locations/app-restyle-proof.json), [final dialogue proof](locations/app-wide-final.json). The original plan below remains the active full scope.
 
 ---
 

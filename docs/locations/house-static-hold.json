@@ -1,0 +1,17 @@
+{
+  "passed": true,
+  "source": "/home/hakon/RealAI/Reelwright/studio_data/locations/house/v002/house_v002.blend",
+  "source_sha256": "b3d5c8610680940894247979317283af388d9fec369f50b435d288fb10757566",
+  "source_unchanged": true,
+  "unused_camera_animation_accepted": [
+    "cam.house.MASTER",
+    "cam.house.hakon.MCU",
+    "cam.house.hakon.OTS",
+    "cam.house.maryam.MCU",
+    "cam.house.maryam.OTS",
+    "cam.house.INSERT",
+    "cam.house.WALKTHROUGH"
+  ],
+  "animated_light_rejected": "light.window",
+  "method": "Fresh Blender load; actual animation data; no render or file save"
+}

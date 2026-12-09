@@ -1,0 +1,33 @@
+{
+  "passed": true,
+  "url": "http://127.0.0.1:8020/#/location-renders",
+  "checks": [
+    {
+      "viewport": "desktop",
+      "video": {
+        "duration": 3,
+        "width": 576,
+        "height": 1024
+      },
+      "duplicate_render_disabled": true,
+      "no_horizontal_overflow": true,
+      "log_survives_poll": true,
+      "page_errors": []
+    },
+    {
+      "viewport": "phone",
+      "video": {
+        "duration": 3,
+        "width": 576,
+        "height": 1024
+      },
+      "duplicate_render_disabled": true,
+      "no_horizontal_overflow": true,
+      "log_survives_poll": true,
+      "page_errors": []
+    }
+  ],
+  "external_worker_reused": true,
+  "new_render_submitted": false,
+  "video_playback_advanced_past_1_25_seconds": true
+}

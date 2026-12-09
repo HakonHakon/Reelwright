@@ -32,6 +32,10 @@ def validate_manifest(folder):
     shot = json.loads((folder / 'shot.json').read_text())
     if shot.get('contact_shadows'):
         sequences += ['rgb_shadow', 'contact_shadow']
+    if shot.get('occlusion', {}).get('method') == 'blocking_depth_v1' and manifest.get('actors'):
+        sequences += ['blocking_unoccluded', 'actor_depth_raw', 'mattes/foreground_geometry']
+        if manifest.get('occlusion', {}).get('method') != 'blocking_depth_v1':
+            errors.append('missing automatic foreground evidence')
     for key in ('range', 'image', 'location', 'shot_id', 'depth'):
         if manifest.get(key) != shot.get(key):
             errors.append(f'manifest disagrees with shot: {key}')
@@ -48,7 +52,7 @@ def validate_manifest(folder):
     expected_actors = {name for name, mark in shot['marks'].items() if mark in shot['camera']['subject']}
     samples = {}
     for sequence in sequences:
-        ext = '.exr' if sequence == 'depth_raw' else '.png'
+        ext = '.exr' if sequence in ('depth_raw', 'actor_depth_raw') else '.png'
         files = sorted((folder / sequence).glob('*' + ext))
         try:
             actual = {int(p.stem) for p in files}
@@ -72,6 +76,19 @@ def validate_manifest(folder):
                             errors.append(f'raw depth size mismatch: {path.name}')
                             continue
                         valid = np.isfinite(arr) & (arr > 0) & (arr < 1e8)
+                        if sequence == 'actor_depth_raw':
+                            if not np.all(np.isfinite(arr)) or valid.mean() <= .001:
+                                errors.append(f'invalid actor-only depth: {path.name}')
+                            from tools.locations.occlusion import foreground_mask
+                            with OpenEXR.File(str(folder / 'depth_raw' / path.name)) as clean_exr:
+                                clean = next(iter(clean_exr.channels().values())).pixels
+                                if clean.ndim == 3:
+                                    clean = clean[:, :, 0]
+                            expected_mask = foreground_mask(clean, arr, radius=min(32, max(2, round(image['width']*.015))))
+                            saved_mask = cv2.imread(str(folder / 'mattes/foreground_geometry' / (path.stem+'.png')), cv2.IMREAD_GRAYSCALE)
+                            if saved_mask is None or not np.array_equal(saved_mask, expected_mask):
+                                errors.append(f'foreground matte disagrees with metric depth: {path.name}')
+                            continue
                         # Blender's background sentinel is 1e10: it must not make flat geometry pass.
                         if not np.all(np.isfinite(arr)) or valid.mean() < .95 or np.ptp(arr[valid]) < .01:
                             errors.append(f'invalid or flat metric depth: {path.name}')
@@ -91,7 +108,7 @@ def validate_manifest(folder):
                 errors.append(f'invalid image size: {sequence}/{path.name}')
                 continue
             nonempty.append(float((arr > 0).mean()))
-            if sequence in ('rgb_clean', 'blocking', 'rgb_shadow') and (arr.ndim != 3 or arr.shape[2] != 3 or arr.dtype != np.uint16):
+            if sequence in ('rgb_clean', 'blocking', 'rgb_shadow', 'blocking_unoccluded') and (arr.ndim != 3 or arr.shape[2] != 3 or arr.dtype != np.uint16):
                 errors.append(f'expected 16-bit RGB: {sequence}/{path.name}')
             if sequence == 'contact_shadow':
                 floor = cv2.imread(str(folder / 'mattes/floor' / path.name), cv2.IMREAD_GRAYSCALE)
@@ -107,6 +124,8 @@ def validate_manifest(folder):
             errors.append('flat model depth')
         if sequence.removeprefix('mattes/actor.') in expected_actors and nonempty and min(nonempty) <= .001:
             errors.append(f'actor outside framing: {sequence}')
+        if shot.get('contact_shadows') and sequence == 'mattes/floor' and nonempty and max(nonempty) == 0:
+            errors.append('contact-shadow shot has no visible floor matte')
         if sequence.startswith('mattes/occ.') and nonempty and max(nonempty) == 0:
             errors.append(f'empty expected occluder: {sequence}')
         samples[sequence] = {'frames': len(files), 'minimum_nonzero_fraction': min(nonempty, default=None),

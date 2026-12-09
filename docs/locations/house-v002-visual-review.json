@@ -1,0 +1,31 @@
+{
+  "passed": true,
+  "reviewer": "Codex under approved execution scope",
+  "location_id": "house",
+  "version": "v002",
+  "job_id": "71d94220da",
+  "frames": 180,
+  "fps": 30,
+  "door_crossing_frames": [
+    71,
+    133
+  ],
+  "reviewed": [
+    "room_reading",
+    "walkthrough71",
+    "walkthrough73",
+    "room_hall",
+    "walkthrough133",
+    "walkthrough135",
+    "room_study",
+    "room_study_night",
+    "overview"
+  ],
+  "findings": [
+    "Connected corridor/door trim and threshold remain coherent at both transitions.",
+    "Study window is visibly open/emissive rather than hidden behind a solid wall.",
+    "Final view remains eye-level, with global night window/light change visible.",
+    "Three-room overview has connected physical openings."
+  ],
+  "scope": "Visual geometry preview only. v002 is kept as a reviewed draft; v003 adds missing multi-room production behavior."
+}

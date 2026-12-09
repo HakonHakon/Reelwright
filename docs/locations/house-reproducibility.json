@@ -1,0 +1,150 @@
+{
+  "passed": true,
+  "location_id": "house",
+  "version": "v002",
+  "fingerprints": {
+    "source": {
+      "scene_sha256": "205f21d147dec24760b51a94a31c4076921929c5cbf2f2c63919438084d664be",
+      "packed_image_hashes": [
+        "1f2c623e87b0ee905f6f4ec8664dd19b4b135207c96e86198ff2919770b47166",
+        "2fa427b9196099c0ff72d1a1ab472e2a79ca2a76906a5c46d134f8a86e086d23",
+        "4dad2a214293f209fd48817bd94560861ed9cbccc0e382ef9cf58972d3b7c4f2",
+        "5754d2c2a91a288bb257e0fa8c697d97b48472c9fb77c4c7f0ffcc302f3f60a2"
+      ],
+      "unpacked_images": [],
+      "objects": 151,
+      "location_id": "house",
+      "version": "v002",
+      "walkthrough_sha256": "a9640616c8f07ec01b78d9fe9572ecb3adbe9659bbbf8aae295c759034f9ac20",
+      "walkthrough_frames": 180,
+      "room_lights": {
+        "light.fill": {
+          "room": "ROOM_READING",
+          "day": 180,
+          "night": 21.599999999999998
+        },
+        "light.hall": {
+          "room": "ROOM_READING",
+          "day": 100,
+          "night": 12.0
+        },
+        "light.hall.001": {
+          "room": "ROOM_HALL",
+          "day": 120,
+          "night": 14.399999999999999
+        },
+        "light.study.fill": {
+          "room": "ROOM_STUDY",
+          "day": 150,
+          "night": 18.0
+        },
+        "light.study.window": {
+          "room": "ROOM_STUDY",
+          "day": 500,
+          "night": 60.0
+        },
+        "light.window": {
+          "room": "ROOM_READING",
+          "day": 650,
+          "night": 78.0
+        }
+      }
+    },
+    "portable": {
+      "scene_sha256": "205f21d147dec24760b51a94a31c4076921929c5cbf2f2c63919438084d664be",
+      "packed_image_hashes": [
+        "1f2c623e87b0ee905f6f4ec8664dd19b4b135207c96e86198ff2919770b47166",
+        "2fa427b9196099c0ff72d1a1ab472e2a79ca2a76906a5c46d134f8a86e086d23",
+        "4dad2a214293f209fd48817bd94560861ed9cbccc0e382ef9cf58972d3b7c4f2",
+        "5754d2c2a91a288bb257e0fa8c697d97b48472c9fb77c4c7f0ffcc302f3f60a2"
+      ],
+      "unpacked_images": [],
+      "objects": 151,
+      "location_id": "house",
+      "version": "v002",
+      "walkthrough_sha256": "a9640616c8f07ec01b78d9fe9572ecb3adbe9659bbbf8aae295c759034f9ac20",
+      "walkthrough_frames": 180,
+      "room_lights": {
+        "light.fill": {
+          "room": "ROOM_READING",
+          "day": 180,
+          "night": 21.599999999999998
+        },
+        "light.hall": {
+          "room": "ROOM_READING",
+          "day": 100,
+          "night": 12.0
+        },
+        "light.hall.001": {
+          "room": "ROOM_HALL",
+          "day": 120,
+          "night": 14.399999999999999
+        },
+        "light.study.fill": {
+          "room": "ROOM_STUDY",
+          "day": 150,
+          "night": 18.0
+        },
+        "light.study.window": {
+          "room": "ROOM_STUDY",
+          "day": 500,
+          "night": 60.0
+        },
+        "light.window": {
+          "room": "ROOM_READING",
+          "day": 650,
+          "night": 78.0
+        }
+      }
+    },
+    "rebuilt": {
+      "scene_sha256": "205f21d147dec24760b51a94a31c4076921929c5cbf2f2c63919438084d664be",
+      "packed_image_hashes": [
+        "1f2c623e87b0ee905f6f4ec8664dd19b4b135207c96e86198ff2919770b47166",
+        "2fa427b9196099c0ff72d1a1ab472e2a79ca2a76906a5c46d134f8a86e086d23",
+        "4dad2a214293f209fd48817bd94560861ed9cbccc0e382ef9cf58972d3b7c4f2",
+        "5754d2c2a91a288bb257e0fa8c697d97b48472c9fb77c4c7f0ffcc302f3f60a2"
+      ],
+      "unpacked_images": [],
+      "objects": 151,
+      "location_id": "house",
+      "version": "v002",
+      "walkthrough_sha256": "a9640616c8f07ec01b78d9fe9572ecb3adbe9659bbbf8aae295c759034f9ac20",
+      "walkthrough_frames": 180,
+      "room_lights": {
+        "light.fill": {
+          "room": "ROOM_READING",
+          "day": 180,
+          "night": 21.599999999999998
+        },
+        "light.hall": {
+          "room": "ROOM_READING",
+          "day": 100,
+          "night": 12.0
+        },
+        "light.hall.001": {
+          "room": "ROOM_HALL",
+          "day": 120,
+          "night": 14.399999999999999
+        },
+        "light.study.fill": {
+          "room": "ROOM_STUDY",
+          "day": 150,
+          "night": 18.0
+        },
+        "light.study.window": {
+          "room": "ROOM_STUDY",
+          "day": 500,
+          "night": 60.0
+        },
+        "light.window": {
+          "room": "ROOM_READING",
+          "day": 650,
+          "night": 78.0
+        }
+      }
+    }
+  },
+  "source_unchanged": true,
+  "method": "Fresh loads of saved source, blend-only assets (JSON track sidecar only), and saved-generator rebuild; geometry plus every evaluated native camera pose and room-light presets."
+}

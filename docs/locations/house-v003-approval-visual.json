@@ -1,0 +1,54 @@
+{
+  "passed": true,
+  "reviewer": "Codex under full plan execution authorization",
+  "location_id": "house",
+  "version": "v003",
+  "source_blend_sha256": "e6c54844f2b4710fcd9af0b600723a9588c2ac664c72162cef0be71b24c83a4d",
+  "reviewed": [
+    "actual mixed-light images",
+    "both room blocking previews",
+    "walkthrough doorway frames71/73/133/135",
+    "overview"
+  ],
+  "scope": "Geometry/lighting/blocking visual approval; performance/model output is not inferred.",
+  "artifacts": [
+    {
+      "path": "/home/hakon/RealAI/Reelwright/studio_data/locations/_reviews/house/v003/29172a84b3/overview.png",
+      "sha256": "f1439c6bc4cf3a1703958ce371d7d73f5493b8d452678afc0c148f7cf97cf741"
+    },
+    {
+      "path": "/home/hakon/RealAI/Reelwright/studio_data/locations/_reviews/house/v003/29172a84b3/walkthrough.mp4",
+      "sha256": "43d528f3acc140066b3563b1742be79811a17e72b8b4604c6956e538433f91ab"
+    },
+    {
+      "path": "/home/hakon/RealAI/Reelwright/studio_data/locations/_reviews/house/v003/29172a84b3/room_study.png",
+      "sha256": "1983d25dda57a49ebafef76da29e81f9813efe86863de902e2dfbe4bd565876e"
+    },
+    {
+      "path": "/home/hakon/RealAI/Reelwright/studio_data/locations/_reviews/house/v003/29172a84b3/room_study_night.png",
+      "sha256": "25759e9f6da92772fb7bb2b5747617ed5ea4a4182ccf0bcdae46d669a2d718ff"
+    },
+    {
+      "path": "/home/hakon/RealAI/Reelwright/studio_data/locations/_reviews/house/v003/29172a84b3/room_study_only_night.png",
+      "sha256": "9f55fe7d863cb61f4396748613750b611d38a48808b60c4edfe5ce5eb339af6f"
+    },
+    {
+      "path": "/home/hakon/RealAI/Reelwright/studio_data/locations/_reviews/house/v003/29172a84b3/room_reading_stays_day.png",
+      "sha256": "d7bf64bfae89e5292c4bc3ba4b0bbf0824c1a206f5eb0c7ab344a12d74f4c9ab"
+    },
+    {
+      "path": "/home/hakon/RealAI/Reelwright/studio_data/locations/_reviews/house/v003/fa511996c0/room_reading_blocking.png",
+      "sha256": "87e3b3dcd23e6a715b48a8b8e2b0d68885ccc94bcfe22060979ef5cfdec9f1de"
+    },
+    {
+      "path": "/home/hakon/RealAI/Reelwright/studio_data/locations/_reviews/house/v003/fa511996c0/room_study_blocking.png",
+      "sha256": "5c3eb46077c0596282de4bb343f5ce68dd517765e33e0604fbac545e9a8c6790"
+    },
+    {
+      "path": "/home/hakon/RealAI/Reelwright/studio_data/locations/_reviews/house/v003/7c960735f0/reverse.png",
+      "sha256": "b9dd60ae42852d1ac01d6bf005c44ed40e83990a9ec427f347ec696cf4671943"
+    }
+  ],
+  "reverse_review": true,
+  "reverse_findings": "Actual reverse view inspected: both doorways form a continuous framed corridor back into the reading room; floor joins and both-side jambs are intact, without visible holes."
+}

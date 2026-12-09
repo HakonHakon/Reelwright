@@ -1,0 +1,75 @@
+{
+  "passed": true,
+  "kind": "actual_cpu_blender_foreground_proof",
+  "job_id": "0910558f10",
+  "front_prop_restored_pixels": 1706,
+  "front_prop_restored_exactly": true,
+  "rear_prop_overlap_pixels": 1008,
+  "rear_prop_stays_behind_actor": true,
+  "composite": {
+    "outside_mask_equal": true,
+    "allowed_fraction": 0.26346261160714285,
+    "bit_depth": 16,
+    "contact_shadow_fraction": 0.0
+  },
+  "manifest": {
+    "passed": true,
+    "errors": [],
+    "sequences": {
+      "rgb_clean": {
+        "frames": 5,
+        "minimum_nonzero_fraction": 1.0,
+        "minimum_range": null
+      },
+      "blocking": {
+        "frames": 5,
+        "minimum_nonzero_fraction": 0.9886648995535714,
+        "minimum_range": null
+      },
+      "depth_raw": {
+        "frames": 5,
+        "minimum_nonzero_fraction": null,
+        "minimum_range": null
+      },
+      "depth_model": {
+        "frames": 5,
+        "minimum_nonzero_fraction": 1.0,
+        "minimum_range": 14731
+      },
+      "normals": {
+        "frames": 5,
+        "minimum_nonzero_fraction": 1.0,
+        "minimum_range": null
+      },
+      "mattes/floor": {
+        "frames": 5,
+        "minimum_nonzero_fraction": 0.3570033482142857,
+        "minimum_range": null
+      },
+      "mattes/actor.actor": {
+        "frames": 5,
+        "minimum_nonzero_fraction": 0.21170479910714285,
+        "minimum_range": null
+      },
+      "blocking_unoccluded": {
+        "frames": 5,
+        "minimum_nonzero_fraction": 0.9880254836309523,
+        "minimum_range": null
+      },
+      "actor_depth_raw": {
+        "frames": 5,
+        "minimum_nonzero_fraction": null,
+        "minimum_range": null
+      },
+      "mattes/foreground_geometry": {
+        "frames": 5,
+        "minimum_nonzero_fraction": 0.2975551060267857,
+        "minimum_range": null
+      }
+    },
+    "depth_calibrated": false
+  },
+  "image": "locations/_reviews/occlusion_probe/v001/0910558f10/foreground_composite.png",
+  "source_manifest_sha256": "57854033e9f1aac17577938618d32d70358e073fa300ebe01272a93eeb255002",
+  "scope": "Real production native renderer and proxy-depth geometry matte; static camera, single blocking proxy, no model/likeness claim."
+}

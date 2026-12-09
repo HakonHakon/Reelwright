@@ -296,10 +296,15 @@ def render(job, sid, eid):
     if not cut["segments"]:
         raise ValueError("Make video before exporting the cut")
     cfg = settings.for_episode(settings.load(), episode)
-    aspect = (store.bible(sid).get("style") or {}).get("aspect") or "9:16"
-    width, height = beatfilm.sizes(aspect)["video"]
+    style = store.bible(sid).get("style") or {}
+    aspect = style.get("aspect") or "9:16"
+    if any(scene.get("set3d") for scene in film["scenes"]):
+        from .locations3d import video_size
+        width, height = video_size(style)
+    else:
+        width, height = beatfilm.sizes(aspect)["video"]
     beat_map = {b["id"]: b for _, _, b in beatfilm.beats(film)}
-    if any((_clip_for(beat_map[seg["beat"]], seg["file"]) or {}).get("engine") == "vivix"
+    if not any(scene.get("set3d") for scene in film["scenes"]) and any((_clip_for(beat_map[seg["beat"]], seg["file"]) or {}).get("engine") == "vivix"
            for seg in cut["segments"]):
         width, height = (720, 1280) if aspect == "9:16" else (1280, 720)
     video = {**cfg["video"], "width": width, "height": height}

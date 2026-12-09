@@ -238,6 +238,59 @@ def test_generated_room_repaint_is_removed_before_keyframe_publication(render_pr
     assert evidence['outside_mask_equal'] and raw.is_file()
 
 
+def test_aligned_cast_preserves_refined_alpha_over_black_padding(render_project, monkeypatch, tmp_path):
+    import cv2
+    import numpy as np
+    from studio import detect
+    from tools.locations import masks, retarget_actor
+
+    sid, eid, _ = render_project
+    loc.render_plates(Job(), sid, eid)
+    sc = store.get_episode(sid, eid)['film']['scenes'][0]
+    beat = sc['beats'][0]
+    folder = Path(store.abs_media(beat['plate3d']['shot'])).parent
+    beat['plate3d']['image'] = {'width': 128, 'height': 224}
+    shot = json.loads((folder / 'shot.json').read_text())
+    shot.pop('contact_shadows', None)
+    (folder / 'shot.json').write_text(json.dumps(shot))
+    (folder / 'camera_track.json').write_text(json.dumps([{'matrix_world': np.eye(4).tolist()}]))
+    base = np.full((224, 128, 3), 180, np.uint16) * 257
+    cv2.imwrite(str(folder / 'first.png'), base)
+    alpha = np.zeros((224, 128), np.uint8)
+    alpha[20:200, 15:45] = 255
+    alpha[20:200, 80:110] = 255
+    alpha[20:200, 14] = 85  # The transformed soft edge must survive too.
+    for cid in ['a', 'b']:
+        dest = folder / 'mattes' / f'actor.{cid}'
+        dest.mkdir(parents=True)
+        cv2.imwrite(str(dest / '0001.png'), alpha)
+    layer = np.zeros((224, 128, 3), np.uint8)
+    layer[alpha > 0] = (20, 40, 150)
+    raw = tmp_path / 'cast.png'
+    cv2.imwrite(str(raw), layer)
+
+    def segmentation(job, command, log):
+        out = Path(command[command.index('--out') + 1])
+        out.mkdir()
+        cv2.imwrite(str(out / 'actor.png'), alpha)
+
+    monkeypatch.setattr(loc, '_run_process', segmentation)
+    monkeypatch.setattr(detect, 'analyze', lambda *args: {'faces': [{}, {}]})
+    monkeypatch.setattr(retarget_actor, 'align_cast', lambda *a, **kw:
+                        (layer, alpha, {'aligned': True, 'actors': [{'actor': 'a'}, {'actor': 'b'}]}))
+    def reject_second_refinement(*args):
+        pytest.fail('Already-refined cast alpha must not be refit against black padding')
+    monkeypatch.setattr(masks, 'refine_actor_edges', reject_second_refinement)
+
+    output, evidence = loc.paste_keyframe(Job(), sc, beat, raw, actor_refs={'a': [], 'b': []})
+    final = cv2.imread(output, cv2.IMREAD_UNCHANGED)
+    saved_alpha = cv2.imread(store.abs_media(evidence['actor_mask']), 0)
+    assert np.array_equal(saved_alpha, alpha)
+    assert np.array_equal(final[alpha == 0], base[alpha == 0])
+    assert np.array_equal(final[alpha == 255], layer[alpha == 255].astype(np.uint16) * 257)
+    assert evidence['refinement']['refined_before_alignment']
+
+
 @pytest.mark.parametrize('is3d', [False, True])
 def test_drawing_checks_the_composite_and_keeps_the_2d_path(render_project, monkeypatch, tmp_path, is3d):
     from PIL import Image

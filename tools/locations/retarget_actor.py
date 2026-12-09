@@ -42,6 +42,26 @@ def similarity(source_anchor, target_anchor, scale):
     return np.array([[scale, 0, offset[0]], [0, scale, offset[1]]], dtype=np.float64)
 
 
+def reject_exposed_source_crop(mask, transform, size):
+    """A source-frame cut may stay offscreen, but must not become a body edge inside the shot."""
+    height, width = mask.shape
+    edges = [('top', np.column_stack([np.arange(width), np.zeros(width)]), mask[0]),
+             ('bottom', np.column_stack([np.arange(width), np.full(width, height - 1)]), mask[-1]),
+             ('left', np.column_stack([np.zeros(height), np.arange(height)]), mask[:, 0]),
+             ('right', np.column_stack([np.full(height, width - 1), np.arange(height)]), mask[:, -1])]
+    out_width, out_height = size
+    for name, points, alpha in edges:
+        points = points[alpha > 127]
+        if not len(points):
+            continue
+        moved = points @ transform[:, :2].T + transform[:, 2]
+        inside = ((moved[:, 0] > 2) & (moved[:, 0] < out_width - 3) &
+                  (moved[:, 1] > 2) & (moved[:, 1] < out_height - 3))
+        if int(inside.sum()) >= 8:
+            raise ValueError(f'Source actor cropped at {name}; alignment exposes the cut inside the shot. '
+                             'Regenerate with body coverage beyond the intended frame')
+
+
 def align_single(image, mask, mark, pose, sensor_height, *, physical_face_height=.228):
     """Align an isolated detectable face to its mark; independently re-detect after resampling.
 
@@ -73,6 +93,7 @@ def align_single(image, mask, mark, pose, sensor_height, *, physical_face_height
     scale_error = abs(float(result[3] / pixels_per_metre) / physical_face_height - 1)
     if error > 8 or scale_error > .15:
         raise ValueError(f'Actor placement failed independent detection: {error:.2f}px, scale error{scale_error:.1%}')
+    reject_exposed_source_crop(mask, transform, size)
     moved_mask = cv2.warpAffine(mask, transform, size, flags=cv2.INTER_NEAREST)
     return moved, moved_mask, {'aligned': True, 'method': 'Planar whole-actor similarity transform',
         'target_eye_px': target.tolist(), 'detected_eye_px': measured.tolist(), 'eye_error_px': error,
@@ -153,6 +174,7 @@ def align_cast(image, mask, marks, pose, sensor_height, identities, *, full_body
             row.update(source_sole_px=foot.tolist(), target_sole_px=target_foot.tolist())
         else:
             transform = similarity(eye, target_eye, float(mark.get('face_height_m', .228)) * ppm / float(face[3]))
+        reject_exposed_source_crop(alpha, transform, size)
         moved = cv2.warpAffine(image, transform, size, flags=cv2.INTER_CUBIC)
         moved_alpha = cv2.warpAffine(alpha, transform, size, flags=cv2.INTER_LINEAR)
         support = moved_alpha > 0

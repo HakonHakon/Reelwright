@@ -67,6 +67,29 @@ def test_wide_actor_retarget_preserves_proportions_and_rejects_rotated_source():
         two_anchor_transform(eye, sole, np.array([280, 50]), wanted_sole)
 
 
+@pytest.mark.parametrize('edge,offset', [('top', (0, 10)), ('bottom', (0, -10)),
+                                       ('left', (10, 0)), ('right', (-10, 0))])
+def test_actor_source_crop_must_not_be_moved_inside_output(edge, offset):
+    from tools.locations.retarget_actor import reject_exposed_source_crop
+    mask = np.zeros((100, 80), np.uint8)
+    if edge == 'top':
+        mask[:30, 20:60] = 255
+    elif edge == 'bottom':
+        mask[70:, 20:60] = 255
+    elif edge == 'left':
+        mask[20:80, :30] = 255
+    else:
+        mask[20:80, 50:] = 255
+    identity = np.array([[1., 0, 0], [0, 1., 0]])
+    reject_exposed_source_crop(mask, identity, (80, 100))  # A deliberate camera crop is valid.
+    moved = identity.copy()
+    moved[:, 2] = offset
+    with pytest.raises(ValueError, match=f'cropped at {edge}'):
+        reject_exposed_source_crop(mask, moved, (80, 100))
+    moved[:, 2] = -np.array(offset)
+    reject_exposed_source_crop(mask, moved, (80, 100))  # Source cut remains beyond the frame.
+
+
 def test_camera_look_cannot_be_approved_from_a_name_without_review(tmp_path):
     from tools.locations.approve_look import approve
     look = tmp_path / 'look.json'

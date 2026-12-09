@@ -616,6 +616,7 @@ def paste_keyframe(job, scene, beat, generated, *, actor_refs=None):
     _run_process(job, command, work / 'segmentation.log')
     segmented = cv2.imread(str(work / 'masks/actor.png'), cv2.IMREAD_GRAYSCALE)
     placement = {'aligned': False, 'reason': 'Multi-actor planar alignment requires individual actor layers'}
+    refined_cast = False
     if len(beat['present']) == 1 or actor_refs:
         from tools.locations.retarget_actor import align_single, align_cast
         shot = json.loads((folder / 'shot.json').read_text())
@@ -632,10 +633,20 @@ def paste_keyframe(job, scene, beat, generated, *, actor_refs=None):
             else:
                 image, segmented, placement = align_cast(image, segmented, marks, pose, shot['camera']['sensor_height_mm'],
                                                           identities, full_body=bool(shot.get('contact_shadows')))
+                refined_cast = True
         else:
             image, segmented, placement = align_single(image, segmented, next(iter(marks.values())), pose, shot['camera']['sensor_height_mm'])
         cv2.imwrite(str(resized), image)
-    alpha, refinement = refine_actor_edges(image, segmented)
+    if refined_cast:
+        # align_cast already refines each actor on the original photograph before
+        # transforming its alpha. Its returned RGB has black padding, not a room
+        # background: running GrabCut again can promote that padding to opaque
+        # foreground and create rectangular black pieces beside the actor.
+        alpha = segmented
+        refinement = {'method': 'Preserve per-actor refined alpha after cast alignment',
+                      'refined_before_alignment': True}
+    else:
+        alpha, refinement = refine_actor_edges(image, segmented)
     shot = json.loads((folder / 'shot.json').read_text())
     if shot.get('contact_shadows'):
         from tools.locations.proof_wide_dialogue import contact_measurements
